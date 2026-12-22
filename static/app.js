@@ -1,0 +1,3166 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   پارکینگ هوشمند — app.js
+   Single-file vanilla JS: no build step, no framework.
+   Sections: utils · api · audio · views · stats · cameras · pipeline · sounds
+             residents/vehicles · log · settings · boot
+   ═══════════════════════════════════════════════════════════════════════════ */
+'use strict';
+
+/* ───────────────────────────── utils ───────────────────────────── */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const fa = (n) => String(n ?? '').replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[+d]);
+const en = (s) => String(s ?? '').replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtNum = (n, d = 2) => fa(Number(n ?? 0).toFixed(d));
+/* Gregorian -> Jalali (no dependency) */
+function toJalali(g_y, g_m, g_d) {
+  const g_days_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  let jy = g_y <= 1600 ? 0 : 979;
+  g_y -= g_y <= 1600 ? 621 : 1600;
+  const gy2 = g_m > 2 ? g_y + 1 : g_y;
+  let days = 365 * g_y + Math.floor((gy2 + 3) / 4) - Math.floor((gy2 + 99) / 100) + Math.floor((gy2 + 399) / 400) - 80 + g_d + g_days_m[g_m - 1];
+  jy += 33 * Math.floor(days / 12053); days %= 12053;
+  jy += 4 * Math.floor(days / 1461); days %= 1461;
+  if (days > 365) { jy += Math.floor((days - 1) / 365); days = (days - 1) % 365; }
+  const jm = days < 186 ? 1 + Math.floor(days / 31) : 7 + Math.floor((days - 186) / 30);
+  const jd = 1 + (days < 186 ? days % 31 : (days - 186) % 30);
+  return [jy, jm, jd];
+}
+const fmtTime = (t) => {
+  try {
+    const d = new Date(String(t).replace(' ', 'T'));
+    if (isNaN(d)) return t;
+    const [jy, jm, jd] = toJalali(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    const p = (n) => fa(String(n).padStart(2, '0'));
+    return `${p(jd)}/${p(jm)}/${fa(jy)} · ${p(d.getHours())}:${p(d.getMinutes())}`;
+  } catch { return t; }
+};
+const fmtClock = (t) => {
+  try { return new Intl.DateTimeFormat('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(String(t).replace(' ', 'T'))); }
+  catch { return t; }
+};
+const frameUrl = (f) => (f ? '/frames/' + String(f).split('/').pop() : '');
+const photoUrl = (p) => (p ? '/photos/' + String(p).split('/').pop() : '');
+const dirLabel = (d) => (d === 'exit' ? 'خروج' : d === 'entry' ? 'ورود' : '—');
+
+const STATUS = {
+  1: { cls: 's1', label: 'مجاز', icon: '✓', color: 'var(--ok)' },
+  0: { cls: 's0', label: 'غیرمجاز', icon: '✕', color: 'var(--bad)' },
+  2: { cls: 's2', label: 'ثبت‌نشده', icon: '!', color: 'var(--warn)' },
+};
+
+function toast(msg, kind = '') {
+  const wrap = $('#toastWrap');
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; setTimeout(() => el.remove(), 300); }, 3200);
+}
+
+/* ── «دفتر خطاها»: هر خطایی که اپراتور می‌بیند، اینجا هم ثبت می‌شود ───────── */
+const _errSeen = new Map();
+function logError(source, title, detail = '', code = '', hint = '', severity = 'error') {
+  const key = code + '|' + title;
+  const now = Date.now();
+  const last = _errSeen.get(key) || 0;
+  _errSeen.set(key, now);
+  if (now - last < 5 * 60000) return;        // same problem within 5 min → server counts it instead
+  try {
+    fetch('/api/errors', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source, title, detail: String(detail || '').slice(0, 500), code, hint, severity }),
+    }).then(() => refreshErrBadge()).catch(() => {});
+  } catch { /* logging must never break the page */ }
+}
+
+/* خطای سرور/شبکه را به زبان آدمیزاد درمی‌آورد */
+function humanErr(e, url = '') {
+  const msg = String((e && e.message) || e || '');
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(msg)) {
+    return 'ارتباط با سامانه قطع شد — مطمئن شوید برنامه روشن است (پنجرهٔ run.bat باز باشد) و صفحه را با F5 تازه کنید';
+  }
+  if (/^HTTP 5/.test(msg) || /Internal Server Error/i.test(msg)) {
+    return 'خطای داخلی سامانه — جزئیات در صفحهٔ «خطاهای سامانه» ثبت شد';
+  }
+  if (/^HTTP 4/.test(msg)) return 'درخواست پذیرفته نشد — ' + msg;
+  return msg || 'خطای نامشخص';
+}
+
+async function api(url, opts = {}) {
+  const o = { ...opts };
+  if (o.body && !(o.body instanceof FormData) && typeof o.body === 'object') {
+    o.body = JSON.stringify(o.body);
+    o.headers = { 'Content-Type': 'application/json', ...(o.headers || {}) };
+  }
+  let r;
+  try {
+    r = await fetch(url, o);
+  } catch (netErr) {
+    const msg = humanErr(netErr, url);
+    logError('مرورگر', 'ارتباط با سامانه برقرار نشد', `${o.method || 'GET'} ${url} — ${netErr.message || netErr}`, 'net', 'بررسی کنید برنامه روشن باشد (پنجرهٔ run.bat) و آدرس درست باز شده باشد؛ بعد F5 بزنید.');
+    throw new Error(msg);
+  }
+  const txt = await r.text();
+  let data = null;
+  try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
+  if (!r.ok) {
+    let msg = (data && (data.detail || data.message)) || '';
+    if (Array.isArray(msg)) msg = msg.map((x) => x.msg || '').filter(Boolean).join('، ');
+    if (!msg) msg = r.status >= 500 ? 'خطای داخلی سامانه' : (r.statusText || 'خطای سرور');
+    if (r.status >= 500) logError('سرور', 'خطای داخلی سامانه', `${o.method || 'GET'} ${url} → ${r.status} ${typeof msg === 'string' ? msg : ''}`, 'server');
+    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  }
+  return data;
+}
+
+/* ───────────────────────────── state ───────────────────────────── */
+const state = {
+  view: 'scan',
+  cams: [],
+  camTimer: null,
+  tileTimer: null,
+  refreshTimer: null,
+  sound: { enabled: true, volume: 0.8, selected: {}, muted: {}, files: [] },
+  lastDecision: null,
+  session: 'web-' + Math.random().toString(36).slice(2, 9),
+  webcamActive: false,
+  voteProgress: 0,
+  liveOutside: [],
+  stats: {},
+  simple: true,           // «حالت ساده» برای کاربر غیرفنی (پیش‌فرض روشن)
+  big: false,             // «نوشته‌های بزرگ‌تر»
+  errCount: 0,
+};
+
+/* ───────────────────────────── حالت ساده / بزرگ‌نمایی ───────────────────────────── */
+const LS_SIMPLE = 'parking.simple';
+const LS_BIG = 'parking.big';
+
+function applySeniorMode() {
+  document.body.classList.toggle('simple', state.simple);
+  document.documentElement.dataset.big = state.big ? '1' : '0';
+  const sChk = $('#simpleChk'); if (sChk) sChk.checked = state.simple;
+  const bBtn = $('#btnBig'); if (bBtn) bBtn.textContent = state.big ? '🔠 کوچک‌تر' : '🔠 بزرگ';
+  // the giant start/stop buttons follow whatever source is selected
+  syncBigButtons();
+}
+
+function bigSource() {
+  const v = $('#cameraSel')?.value || 'webcam';
+  if (String(v).startsWith('cam:')) {
+    const id = Number(String(v).slice(4));
+    const c = state.cams.find((x) => Number(x.id) === id);
+    const st = (c && c.status) || {};
+    return { kind: 'cam', id, name: c ? c.name : 'دوربین', on: st.state === 'live' || st.state === 'connecting' };
+  }
+  return { kind: 'webcam', name: 'وب‌کم', on: !!state.webcamActive };
+}
+
+function syncBigButtons() {
+  const bs = $('#btnBigStart'), bp = $('#btnBigStop'), lbl = $('#bigSourceLbl');
+  if (!bs || !bp) return;
+  const src = bigSource();
+  bs.disabled = src.on;
+  bp.disabled = !src.on;
+  bs.textContent = src.kind === 'cam' ? `▶ شروع ${src.name}` : '▶ شروع وب‌کم';
+  if (lbl) lbl.textContent = src.kind === 'cam' ? src.name : 'وب‌کم این دستگاه';
+}
+
+async function bigStart() {
+  const src = bigSource();
+  if (src.kind === 'cam') return startCam(src.id);
+  return startCamFeed();
+}
+
+async function bigStop() {
+  const src = bigSource();
+  if (src.kind === 'cam') return stopCam(src.id);
+  return stopCamFeed();
+}
+
+function setSimple(on) {
+  state.simple = !!on;
+  try { localStorage.setItem(LS_SIMPLE, state.simple ? '1' : '0'); } catch { /* ignore */ }
+  applySeniorMode();
+  if (state.simple) { refreshEasy(); return; }
+  if (!['scan', 'cameras', 'residents', 'log', 'errors'].includes(state.view)) switchView('scan');
+}
+
+function setBig(on) {
+  state.big = !!on;
+  try { localStorage.setItem(LS_BIG, state.big ? '1' : '0'); } catch { /* ignore */ }
+  applySeniorMode();
+  toast(state.big ? 'نوشته‌ها بزرگ‌تر شد' : 'نوشته‌ها به اندازهٔ معمولی برگشت', 'ok');
+}
+
+/* «این چیست؟» — توضیح حالت ساده با زبان خیلی ساده */
+function simpleHelpModal() {
+  const html = `
+    <div class="simple-help">
+      <div class="help-hero">
+        <span class="b">👴</span>
+        <div><b>حالت ساده</b> برای کسی نوشته شده که با کامپیوتر راحت نیست: دکمه‌ها بزرگ‌تر، گزینه‌ها کمتر،
+        و همه‌چیز با جمله‌های کوتاه فارسی.</div>
+      </div>
+      <h3>در حالت ساده چه چیزی می‌بینید؟</h3>
+      <ol>
+        <li>یک دکمهٔ بزرگ <b>«▶ شروع دوربین»</b> و یک دکمهٔ <b>«■ توقف دوربین»</b>.</li>
+        <li>کادر <b>«نتیجهٔ تشخیص»</b> که با حروف درشت می‌گوید: <b>مجاز</b>، <b>غیرمجاز</b> یا <b>ثبت‌نشده</b> — و زیرش می‌نویسد چه کار کنید.</li>
+        <li>صفحهٔ <b>«خطاهای سامانه»</b> که هر مشکلی را با زبان ساده توضیح می‌دهد.</li>
+      </ol>
+      <h3>سؤال‌های رایج</h3>
+      <div class="q">دوربین تصویر نمی‌دهد، چه کار کنم؟</div>
+      <div class="a">۱) دکمهٔ سبز «شروع دوربین» را بزنید. ۲) اگر پیام خطا آمد، همان پیام را بخوانید — دقیقاً می‌گوید مشکل چیست.
+      ۳) اگر نوشته بود «اجازهٔ دوربین داده نشد»، در مرورگر روی 🔒 کنار آدرس بزنید و «دوربین» را روی «اجازه» بگذارید.
+      برای دوربین گوشی یا دوربین IP به صفحهٔ «دوربین‌ها» بروید.</div>
+      <div class="q">نوشته‌ها را نمی‌بینم!</div>
+      <div class="a">دکمهٔ <b>«🔠 بزرگ»</b> بالای صفحه را بزنید؛ همه‌چیز بزرگ‌تر می‌شود.</div>
+      <div class="q">حالت ساده را از کجا خاموش کنم؟</div>
+      <div class="a">در نوار کنار صفحه (سمت راست) سوییچ <b>«حالت ساده»</b> را بردارید تا همهٔ بخش‌های فنی و تنظیمات دیده شود.</div>
+      <div class="q">«مجاز» و «غیرمجاز» یعنی چه؟</div>
+      <div class="a"><b>مجاز</b>: پلاک ثبت شده و اجازهٔ ورود دارد (صدای تأیید). <b>غیرمجاز</b>: پلاک ثبت شده ولی مجوز ندارد یا مسدود است.
+      <b>ثبت‌نشده</b>: این پلاک اصلاً در سامانه نیست.</div>
+    </div>`;
+  openModal('راهنمای ساده', html, null);
+}
+
+/* ───────────────────────────── audio ───────────────────────────── */
+const audio = new Audio();
+audio.preload = 'auto';
+
+function soundFileFor(state_) {
+  const s = state.sound;
+  return s.selected[String(state_)] || (state_ === 1 ? 'confirm_chime.wav' : state_ === 0 ? 'denied_low.wav' : 'warn_triple.wav');
+}
+function playSoundForState(st) {
+  if (!$('#soundChk')?.checked) return;
+  if (st === 0 && state.sound.muted?.['0']) return;
+  if (state.sound.enabled === false) return;
+  playFile(soundFileFor(st));
+}
+function playFile(file) {
+  if (!file) return;
+  try {
+    audio.pause();
+    audio.src = '/sounds/' + encodeURIComponent(file) + '?t=' + Date.now();
+    audio.volume = Number(state.sound.volume ?? 0.8);
+    audio.play().catch(() => {});
+  } catch (e) { /* autoplay blocked until a user gesture — harmless */ }
+}
+
+async function loadSounds() {
+  try {
+    const d = await api('/api/sounds');
+    state.sound = {
+      enabled: d.enabled !== false,
+      volume: Number(d.volume ?? 0.8),
+      selected: d.selected || {},
+      muted: d.muted_states || {},
+      builtin: d.builtin || [],
+      custom: d.custom || [],
+    };
+  } catch (e) { /* keep defaults */ }
+}
+
+/* ───────────────────────────── views ───────────────────────────── */
+const TITLES = {
+  scan: 'تردد و تشخیص', cameras: 'دوربین‌ها', residents: 'ساکنان و خودروها',
+  log: 'سوابق تردد', sounds: 'صداها', settings: 'تنظیمات', errors: 'خطاهای سامانه',
+};
+
+function switchView(name) {
+  if (!TITLES[name]) name = 'scan';
+  state.view = name;
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+  $$('.side-nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  $('#pageTitle').textContent = TITLES[name];
+  closeSide();
+  if (name === 'scan') { loadStats(); loadRecent(); loadCameras(); }
+  if (name === 'cameras') loadCamerasTable();
+  if (name === 'residents') { loadResidents(); loadVehicles(); loadUnregistered(); }
+  if (name === 'log') loadLog();
+  if (name === 'sounds') loadSoundsPage();
+  if (name === 'settings') loadSettings();
+  if (name === 'errors') loadErrors();
+}
+
+function openSide() { $('#sidebar').classList.add('open'); $('#sideBackdrop').classList.add('open'); }
+function closeSide() { $('#sidebar').classList.remove('open'); $('#sideBackdrop').classList.remove('open'); }
+
+/* ───────────────────────────── KPI + charts ───────────────────────────── */
+async function loadStats() {
+  try {
+    const s = await api('/api/stats');
+    state.stats = s;
+    state.liveOutside = s.inside_list || [];
+    const cap = Math.max(1, Number(s.capacity || 40));
+    const pct = Math.min(100, Math.round((s.inside / cap) * 100));
+    $('#statsRow').innerHTML = `
+      <div class="kpi info"><div class="n">${fa(s.inside)}<span style="font-size:13px;color:var(--faint);font-weight:500"> / ${fa(s.capacity)}</span></div>
+        <div class="t">داخل پارکینگ</div><div class="bar"><i style="width:${pct}%"></i></div></div>
+      <div class="kpi ok"><div class="n">${fa(s.today_allowed)}</div><div class="t">مجاز امروز</div></div>
+      <div class="kpi bad"><div class="n">${fa(s.today_denied)}</div><div class="t">غیرمجاز امروز</div></div>
+      <div class="kpi warn"><div class="n">${fa(s.today_unregistered)}</div><div class="t">ثبت‌نشده امروز</div></div>
+      <div class="kpi"><div class="n">${fa(s.vehicles)}</div><div class="t">خودروی ثبت‌شده</div></div>
+      <div class="kpi"><div class="n">${fa(s.residents)}</div><div class="t">ساکن فعال</div></div>`;
+    // donut
+    const tot = Math.max(1, s.today_total || 0);
+    const okD = (s.today_allowed / tot) * 360;
+    const badD = okD + (s.today_denied / tot) * 360;
+    const donut = $('#donut');
+    donut.style.setProperty('--ok-d', okD + 'deg');
+    donut.style.setProperty('--bad-d', badD + 'deg');
+    $('#donutTotal').textContent = fa(s.today_total || 0);
+    $('#lgOk').textContent = fa(s.today_allowed || 0);
+    $('#lgBad').textContent = fa(s.today_denied || 0);
+    $('#lgWarn').textContent = fa(s.today_unregistered || 0);
+    renderInside();
+  } catch (e) { /* silent */ }
+}
+
+function renderInside() {
+  const box = $('#insideList');
+  const rows = state.liveOutside || [];
+  if (!rows.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<span class="lbl" style="width:100%;margin-bottom:2px">اکنون داخل:</span>` +
+    rows.slice(0, 30).map((r) => `<span class="pill">${esc(r.plate_display || r.plate_key || r.plate || '—')}</span>`).join('');
+}
+
+async function loadHourChart() {
+  try {
+    const rows = await api('/api/events?limit=400');
+    const bins = new Array(12).fill(0);      // 2-hour bins over the last 24h
+    const now = Date.now();
+    for (const e of rows) {
+      const t = new Date(String(e.ts).replace(' ', 'T')).getTime();
+      const h = (now - t) / 3600000;
+      if (h >= 0 && h < 24) bins[Math.min(11, Math.floor((23 - h) / 2))] += 1;
+    }
+    const max = Math.max(1, ...bins);
+    $('#hourChart').innerHTML = bins.map((v, i) => {
+      const pct = Math.max(4, (v / max) * 100);
+      const h1 = String(24 - i * 2 - 2).padStart(2, '0');
+      const h2 = String(24 - i * 2 - 4).padStart(2, '0');
+      const label = `ساعت ${fa(h1)} تا ${fa(h2)} پیش`;
+      return `<div class="bar" style="height:${pct}%" title="${label}: ${fa(v)}"><b>${fa(v)}</b></div>`;
+    }).join('');
+  } catch (e) { /* silent */ }
+}
+
+/* ───────────────────────────── recent feed ───────────────────────────── */
+async function loadRecent() {
+  try {
+    const rows = await api('/api/events?limit=7');
+    const box = $('#recentBody');
+    if (!rows.length) { box.innerHTML = '<div class="empty">فعلاً رخدادی ثبت نشده است</div>'; return; }
+    box.innerHTML = rows.map((e) => {
+      const st = STATUS[e.status] || { cls: 'muted', label: e.status_text || '—' };
+      const src = e.decision_source === 'manual' ? ' · ثبت دستی' : (e.camera && e.camera !== 'manual' ? ' · ' + esc(e.camera) : '');
+      return `<div class="item">
+        ${e.frame ? `<img class="thumb" src="${frameUrl(e.frame)}" loading="lazy" onerror="this.style.visibility='hidden'" onclick="showFrame('${frameUrl(e.frame)}')" alt="">`
+                  : '<div class="thumb" style="display:grid;place-items:center;color:#334">—</div>'}
+        <div class="body">
+          ${plateInlineHtml(e.plate_display || e.plate_key || '—', { size: 'xs' })}
+          <div class="small">${fmtTime(e.ts)} · ${dirLabel(e.direction)}${src}</div>
+        </div>
+        <span class="chip ${st.cls}">${esc(st.label)}</span>
+      </div>`;
+    }).join('');
+  } catch (e) { /* silent */ }
+}
+
+function showFrame(src) {
+  if (!src) return;
+  openModal('تصویر رخداد', `<img src="${src}" style="width:100%;border-radius:14px;border:1px solid var(--line)" alt="">`, null, '');
+}
+
+/* ───────────────────────────── خطاهای سامانه ───────────────────────────── */
+const ERR_SRC_ICON = { 'دوربین': '📷', 'تشخیص': '🔎', 'سرور': '🖥', 'مرورگر': '🌐', 'تصمیم': '⚖️' };
+
+async function refreshErrBadge() {
+  try {
+    const d = await api('/api/errors?limit=1');
+    state.errCount = Number(d.count || 0);
+    const b = $('#navErrBadge');
+    if (b) { b.textContent = state.errCount ? fa(state.errCount) : ''; b.classList.toggle('on', !!state.errCount); }
+  } catch { /* silent */ }
+}
+
+async function loadErrors() {
+  const box = $('#errList');
+  if (!box) return;
+  box.innerHTML = '<div class="err-empty">در حال خواندن…</div>';
+  try {
+    const d = await api('/api/errors?limit=200');
+    state.errCount = Number(d.count || 0);
+    const b = $('#navErrBadge');
+    if (b) { b.textContent = state.errCount ? fa(state.errCount) : ''; b.classList.toggle('on', !!state.errCount); }
+    const items = d.items || [];
+    if (!items.length) {
+      box.innerHTML = '<div class="err-empty">✅ هیچ خطایی ثبت نشده — سامانه سالم است.</div>';
+      return;
+    }
+    box.innerHTML = items.map((e) => {
+      const sev = e.severity === 'warn' ? 'warn' : e.severity === 'info' ? 'info' : '';
+      const icon = ERR_SRC_ICON[e.source] || '⚠';
+      return `<div class="err-item ${sev}">
+        <div class="eh">
+          <span>${icon}</span>
+          <span class="et">${esc(e.title || 'خطا')}</span>
+          <span class="es">${esc(e.source || '')}</span>
+          <span class="es" dir="ltr" style="font-variant-numeric:tabular-nums">${esc(e.ts || '')}</span>
+          ${e.count && e.count > 1 ? `<span class="es ecount">${fa(e.count)} بار</span>` : ''}
+        </div>
+        ${e.detail ? `<div class="ed">${esc(e.detail)}</div>` : ''}
+        ${e.hint ? `<div class="ehint">👉 چه کار کنید: ${esc(e.hint)}</div>` : ''}
+      </div>`;
+    }).join('');
+  } catch (e) {
+    box.innerHTML = `<div class="err-empty">خواندن فهرست خطاها ممکن نشد: ${esc(humanErr(e))}</div>`;
+  }
+}
+
+/* ───────────────────────────── cameras ───────────────────────────── */
+const CAM_TYPE_LABEL = { rtsp: 'RTSP', http: 'HTTP', mjpeg: 'MJPEG', file: 'فایل', webcam: 'وب‌کم' };
+const CAM_PRESETS = [
+  { key: 'phone_ipwebcam', label: '📱 IP Webcam (اندروید)', type: 'mjpeg', url: 'http://PHONE-IP:8080/video' },
+  { key: 'phone_droidcam', label: '📱 DroidCam (اندروید/iOS)', type: 'mjpeg', url: 'http://PHONE-IP:4747/video' },
+  { key: 'hikvision', label: 'Hikvision', type: 'rtsp', url: 'rtsp://admin:PASSWORD@192.168.1.64:554/Streaming/Channels/101' },
+  { key: 'dahua', label: 'Dahua', type: 'rtsp', url: 'rtsp://admin:PASSWORD@192.168.1.65:554/cam/realmonitor?channel=1&subtype=0' },
+  { key: 'axis', label: 'Axis', type: 'rtsp', url: 'rtsp://admin:PASSWORD@192.168.1.66:554/axis-media/media.amp' },
+  { key: 'mjpeg', label: 'MJPEG', type: 'mjpeg', url: 'http://192.168.1.67:8080/video' },
+  { key: 'webcam', label: 'وب‌کم', type: 'webcam', url: '0' },
+];
+
+async function loadCameras() {
+  try {
+    state.cams = await api('/api/cameras');
+    renderCamGrid();
+    renderCamSelect();
+    updateCamBadge();
+  } catch (e) { /* silent */ }
+}
+
+function camLastDecision(st) {
+  // server sends last_decision = {ts, plate, key, decision:{status, display, status_text, ...}}
+  const ld = (st || {}).last_decision;
+  if (!ld) return null;
+  const d = ld.decision || {};
+  return { plate: d.display || ld.plate || '', status: d.status, ts: ld.ts || 0 };
+}
+
+function renderCamGrid() {
+  const grid = $('#camGrid');
+  if (!state.cams.length) {
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1">هیچ دوربینی ثبت نشده — «افزودن دوربین IP» را بزنید.</div>`;
+    return;
+  }
+  grid.innerHTML = state.cams.map((c) => {
+    const st = c.status || {};
+    const stateTxt = ((c.status || {}).state || 'stopped');
+    const live = stateTxt === 'live';
+    const connecting = stateTxt === 'connecting' || stateTxt === 'reconnecting';
+    const failed = stateTxt === 'error';
+    const name = c.name || 'دوربین';
+    const badge = live ? `${fa(((st.fps ?? 0)).toFixed(1))} fps`
+      : connecting ? 'در حال اتصال…'
+      : failed ? 'وصل نشد'
+      : 'خاموش';
+    return `<div class="cam-tile ${live ? 'live' : connecting ? 'connecting' : 'off'}" data-cam="${c.id}">
+      ${live ? `<img src="/api/cameras/${c.id}/frame?t=${Date.now()}" alt="" loading="lazy"
+                    onerror="this.onerror=null;this.src='/api/cameras/${c.id}/snapshot?t='+Date.now()">`
+             : failed ? `<div class="ph"><div><b>${esc(name)}</b><span style="color:var(--bad)">اتصال برقرار نشد</span>
+                    <small style="display:block;margin-top:4px;color:var(--muted)">دوربین را روشن کنید یا آدرس را بررسی کنید</small></div></div>`
+             : connecting ? `<div class="ph"><div><b>${esc(name)}</b>در حال اتصال به دوربین…</div></div>`
+             : `<div class="ph"><div><b>${esc(name)}</b>خاموش است — «▶» را بزنید</div></div>`}
+      <span class="badge-live ${failed ? 'err' : connecting ? 'warn' : ''}"><i></i><span>${badge}</span></span>
+      <span class="tile-act">
+        ${live || connecting ? `<button title="توقف" data-act="stop" data-id="${c.id}">■</button>`
+               : `<button title="اتصال" data-act="start" data-id="${c.id}">▶</button>`}
+        <button title="تشخیص فوری" data-act="scan" data-id="${c.id}">◎</button>
+      </span>
+      <div class="name">${esc(name)}<div class="meta">${(() => {
+        const ld = camLastDecision(st);
+        if (!ld || !ld.plate) return 'بدون تصمیم';
+        const m = STATUS[ld.status] || {};
+        return `${esc(ld.plate)} <span class="chip ${m.cls || 'muted'}" style="margin-inline-start:4px">${esc(m.label || '')}</span>`;
+      })()}</div></div>
+    </div>`;
+  }).join('');
+}
+
+function renderCamSelect() {
+  const sel = $('#cameraSel');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = `<option value="webcam">وب‌کم این دستگاه</option>` +
+    state.cams.map((c) => `<option value="cam:${c.id}">${esc(c.name)}</option>`).join('');
+  if (cur) sel.value = cur;
+  syncBigButtons();
+}
+
+function updateCamBadge() {
+  const live = state.cams.filter((c) => (c.status || {}).state === 'live' || c.running).length;
+  const badge = $('#navCamBadge');
+  badge.textContent = live ? fa(live) : '';
+  badge.classList.toggle('on', live > 0);
+}
+
+async function startCam(id) {
+  try {
+    await api(`/api/cameras/${id}/start`, { method: 'POST' });
+    toast('دوربین در حال اتصال… چند ثانیه صبر کنید');
+    await loadCameras(); startTileLoop(); syncBigButtons();
+  } catch (e) { toast(humanErr(e), 'err'); logError('دوربین', 'روشن کردن دوربین ممکن نشد', e.message || String(e), 'cam_connect'); }
+}
+async function stopCam(id) {
+  try {
+    await api(`/api/cameras/${id}/stop`, { method: 'POST' });
+    toast('دوربین خاموش شد');
+    await loadCameras(); syncBigButtons();
+    if (state.view === 'cameras') loadCamerasTable();
+  } catch (e) { toast(humanErr(e), 'err'); }
+}
+async function scanCamNow(id) {
+  try {
+    toast('در حال گرفتن یک تصویر و تشخیص پلاک…');
+    const r = await api(`/api/cameras/${id}/recognize`, { method: 'POST' });
+    if (r && r.decision) { renderDecision(r); toast('تصمیم صادر شد', 'ok'); }
+    else {
+      const why = (r && r.read && r.read.reason) || 'پلاک واضحی در تصویر نبود';
+      toast('تصمیمی صادر نشد — ' + why, 'err');
+      logError('تشخیص', 'در تصویر دوربین پلاکی خوانده نشد', why, 'frame_read', '', 'warn');
+    }
+  } catch (e) { toast(humanErr(e), 'err'); logError('دوربین', 'گرفتن تصویر از دوربین ممکن نشد', e.message || String(e), 'cam_no_frame'); }
+}
+
+const _camErrLogged = new Map();
+
+function startTileLoop() {
+  if (state.tileTimer) return;
+  state.tileTimer = setInterval(async () => {
+    if (state.view !== 'scan' && state.view !== 'cameras') return;
+    const live = state.cams.filter((c) => (c.status || {}).state === 'live');
+    for (const c of live) {
+      const img = document.querySelector(`.cam-tile[data-cam="${c.id}"] img`);
+      if (img) img.src = `/api/cameras/${c.id}/frame?t=${Date.now()}`;
+    }
+    try {
+      const fresh = await api('/api/cameras');
+      const keyOf = (c) => [c.id, c.running, (c.status || {}).state, (c.status || {}).last_error || '',
+                            (camLastDecision(c.status || {}) || {}).ts || 0];
+      const changed = JSON.stringify(fresh.map(keyOf)) !== JSON.stringify(state.cams.map(keyOf));
+      // a camera that just failed gets ONE plain-language line in the error log
+      for (const c of fresh) {
+        const st = c.status || {};
+        const sig = `${c.id}|${st.last_error || ''}`;
+        if (st.state === 'error' && st.last_error) {
+          if (_camErrLogged.get(c.id) !== sig) {
+            _camErrLogged.set(c.id, sig);
+            logError('دوربین', `دوربین «${c.name}» وصل نشد`, st.last_error, 'cam_connect');
+          }
+        } else if (st.state === 'live') {
+          _camErrLogged.delete(c.id);
+        }
+      }
+      state.cams = fresh;
+      if (changed) { renderCamGrid(); renderCamSelect(); updateCamBadge(); if (state.view === 'cameras') loadCamerasTable(); }
+    } catch (e) { /* silent */ }
+  }, 1800);
+}
+
+/* ───────────────────────────── cameras table ───────────────────────────── */
+async function loadCamerasTable() {
+  try {
+    const list = await api('/api/cameras');
+    state.cams = list;
+    const body = $('#camTableBody');
+    if (!list.length) { body.innerHTML = '<tr><td colspan="8" class="empty">دوربینی ثبت نشده است</td></tr>'; return; }
+    body.innerHTML = list.map((c) => {
+      const st = c.status || {};
+      const stateTxt = st.state || 'stopped';
+      const live = stateTxt === 'live';
+      const connecting = stateTxt === 'connecting' || stateTxt === 'reconnecting';
+      const failed = stateTxt === 'error';
+      const ld = camLastDecision(st);
+      return `<tr>
+        <td><b>${esc(c.name)}</b>${c.note ? `<div class="small" style="color:var(--faint)">${esc(c.note)}</div>` : ''}</td>
+        <td><span class="chip muted">${CAM_TYPE_LABEL[c.type] || c.type}</span></td>
+        <td class="mono" style="font-size:11.5px;direction:ltr;text-align:left;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.url)}">${esc(c.url)}</td>
+        <td>${c.direction === 'exit' ? 'خروج' : c.direction === 'entry' ? 'ورود' : 'دوجهته'}</td>
+        <td><span class="chip ${live ? 'ok' : failed ? 's0' : connecting ? 's2' : 'muted'}">${live ? 'زنده' : connecting ? 'در حال اتصال' : failed ? 'وصل نشد' : 'خاموش'}</span>
+            ${st.last_error ? `<div class="small" style="color:var(--bad);max-width:230px;line-height:1.7" title="${esc(st.last_error)}">${esc(st.last_error)}</div>` : ''}
+            ${live && st.resolution ? `<div class="small" style="color:var(--faint)">${esc(st.resolution)}</div>` : ''}</td>
+        <td class="num">${live ? fa((st.fps ?? 0).toFixed(1)) : '—'}</td>
+        <td>${ld && ld.plate ? `<span class="plate-cell" style="font-size:13px">${esc(ld.plate)}</span>
+              <span class="chip ${STATUS[ld.status]?.cls || 'muted'}" style="margin-inline-start:6px">${STATUS[ld.status]?.label || ''}</span>` : '—'}</td>
+        <td style="white-space:nowrap;text-align:end">
+          <button class="btn sm ${live ? '' : 'ok'}" data-act="${live ? 'stop' : 'start'}" data-id="${c.id}">${live ? 'توقف' : 'اتصال'}</button>
+          <button class="btn sm ghost" data-act="test" data-id="${c.id}">تست</button>
+          <button class="btn sm ghost" data-act="edit" data-id="${c.id}">ویرایش</button>
+          <button class="btn sm ghost" data-act="del" data-id="${c.id}">حذف</button>
+        </td>
+      </tr>`;
+    }).join('');
+  } catch (e) { /* silent */ }
+}
+
+async function testCam(id) {
+  toast('در حال تست اتصال… (تا ۱۰ ثانیه صبر کنید)');
+  try {
+    const r = await api(`/api/cameras/${id}/test`, { method: 'POST' });
+    if (r.ok) {
+      toast(`اتصال برقرار است — ${r.elapsed_ms ?? '?'} میلی‌ثانیه${r.resolution ? ' · ' + r.resolution : ''}`, 'ok');
+    } else {
+      const msg = r.error || 'خطای نامشخص';
+      toast('اتصال برقرار نشد: ' + msg, 'err');
+      logError('دوربین', 'تست اتصال دوربین ناموفق بود', msg + (r.detail ? ' — ' + r.detail : ''), 'cam_connect');
+    }
+  } catch (e) { toast(humanErr(e), 'err'); logError('دوربین', 'تست اتصال دوربین ناموفق بود', e.message || String(e), 'cam_connect'); }
+}
+
+/* ───────────────────────────── pipeline (frames) ───────────────────────────── */
+const TARGET_FPS = 4;
+
+function setNextStep(text, kind = '') {
+  const el = $('#verdictNext');
+  if (!el) return;
+  if (!text) { el.classList.add('hidden'); el.textContent = ''; el.className = 'next-step hidden'; return; }
+  el.className = 'next-step ' + kind;
+  el.textContent = text;
+  el.classList.remove('hidden');
+}
+
+function renderIdle(msg, sub) {
+  $('#verdict').className = 'verdict idle';
+  $('#verdictIcon').textContent = '◌';
+  $('#verdictBig').textContent = msg || 'در انتظار تصویر';
+  $('#verdictSub').textContent = sub || '';
+  $('#charsWrap').classList.add('hidden');
+  $('#residentBox').innerHTML = '';
+  $('#steps').innerHTML = '';
+  $('#voteHint').textContent = '';
+  $('#soundTag').classList.add('hidden');
+  setNextStep('');
+}
+
+const FRAME_ERR_TEXT = {
+  plate_not_found: 'در این فریم پلاکی دیده نشد — دوربین را کمی نزدیک‌تر یا مقابل خودرو بگیرید',
+  low_plate_confidence: 'پلاک دیده شد ولی هنوز واضح نیست — چند لحظه صبر کنید',
+  empty_plate_crop: 'کادر پلاک خالی بود — دوباره تلاش می‌کنیم',
+  no_characters: 'پلاک پیدا شد ولی کاراکترها خوانده نشد',
+  plate_incomplete: 'پلاک ناقص خوانده شد — چند فریم دیگر لازم است',
+  blurry: 'تصویر تار است — دوربین را ثابت نگه دارید',
+};
+
+function renderPending(read, plateTxt) {
+  $('#verdict').className = 'verdict idle';
+  $('#verdictIcon').textContent = '◌';
+  $('#verdictBig').textContent = 'در حال تأیید…';
+  $('#verdictSub').textContent = read?.reason || 'چند فریم دیگر لازم است';
+  const why = FRAME_ERR_TEXT[read?.error || read?.reason] || '';
+  if (why) $('#verdictSub').textContent = why;
+  setNextStep('خودرو را مقابل دوربین نگه دارید تا پلاک کامل خوانده شود…');
+  $('#soundTag').classList.add('hidden');
+  $('#residentBox').innerHTML = '';
+  if (plateTxt) {
+    $('#charsWrap').classList.remove('hidden');
+    $('#plateWidget').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(plateTxt, { plain: true })}
+      <div class="plate-caption">در حال تأیید — چند فریم دیگر</div></div>`;
+  }
+  renderSteps({ read, decision: null });
+}
+
+/* ---- پلاک ایران: تبدیل متن به قطعه‌های ویجت --------------------------------
+   ورودی می‌تواند «۲۸ ی ۶۸۹ - ۲۳» یا «28-ی-689-23» باشد.                     */
+function plateParts(plateText) {
+  const t = String(plateText || '').replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+  const digits = (t.match(/\d/g) || []);
+  const letters = (t.match(/[\u0600-\u06FFA-Za-z]/g) || []).filter((c) => c.trim());
+  if (digits.length < 7 || !letters.length) return null;
+  return { a: digits.slice(0, 2).join(''), letter: letters[0], c: digits.slice(2, 5).join(''), code: digits.slice(5, 7).join('') };
+}
+
+const PLATE_TYPE_CLASS = {
+  'شخصی': '', 'تاکسی': 'type-taxi', 'دولتی': 'type-red', 'دیپلماتیک': 'type-diplomatic',
+  'معلولین و جانبازان': 'type-green', 'عمومی': 'type-yellow', 'کشاورزی': 'type-yellow',
+  'پلیس': 'type-green', 'نظامی': 'type-green', 'سپاه': 'type-green', 'سازمانی': 'type-green',
+};
+
+function plateWidgetHtml(plateText, opts = {}) {
+  const p = plateParts(plateText);
+  const cls = ['plate-widget', opts.size || '', PLATE_TYPE_CLASS[opts.type] || '', opts.plain ? 'plain' : ''].filter(Boolean).join(' ');
+  if (!p) return `<div class="${cls}"><div class="digits">${esc(plateText || '—')}</div></div>`;
+  const d = (x) => fa(x);
+  return `<div class="${cls}" title="${esc(plateText)}" dir="ltr">
+    <div class="pw-flag"><i></i><span>I.R.<br>IRAN</span></div>
+    <div class="digits">${d(p.a)}</div>
+    <div class="letter">${esc(p.letter)}</div>
+    <div class="digits">${d(p.c)}</div>
+    <div class="pw-prov"><b>ایران</b><span class="code">${p.code ? d(p.code) : '<span class="q">؟</span>'}</span></div>
+  </div>`;
+}
+
+/* ویجت کوچک برای استفاده داخل جدول‌ها */
+function plateInlineHtml(plateText, opts = {}) {
+  return `<span class="plate-inline">${plateWidgetHtml(plateText, { ...opts, size: opts.size || 'xs', plain: true })}</span>`;
+}
+
+function renderDecision(out) {
+  const d = out.decision;
+  if (!d) { return; }
+  state.lastDecision = out;
+  const meta = STATUS[d.status] || { cls: 'muted', label: d.status_text || '—' };
+  const cls = d.status === 1 ? 'allowed' : d.status === 0 ? 'denied' : 'unreg';
+  $('#verdict').className = 'verdict ' + cls;
+  $('#verdictIcon').textContent = d.status === 1 ? '✓' : d.status === 0 ? '✕' : '!';
+  $('#verdictBig').textContent = (d.status_text || meta.label) + (d.duplicate ? ' (تکراری)' : '');
+  $('#verdictSub').textContent = d.reason || '';
+  const tag = $('#soundTag');
+  tag.classList.remove('hidden');
+  tag.textContent = d.sound === 'confirm' ? 'صدای تأیید' : d.sound === 'warning' ? 'صدای هشدار' : 'بدون صدا';
+
+  // یک جملهٔ روشن: اپراتور باید بداند الان چه کار کند
+  if (d.status === 1) {
+    const who = d.resident && d.resident.full_name ? ` — ${d.resident.full_name}` : '';
+    setNextStep(`این خودرو مجاز است${who}. اجازهٔ ورود بدهید.`, 'ok');
+  } else if (d.status === 0) {
+    setNextStep('این خودرو مجوز ندارد. اجازهٔ ورود ندهید.', 'bad');
+  } else if (d.status === 2) {
+    setNextStep('این پلاک در سامانه ثبت نشده است. اگر باید وارد شود، از پایین همین صفحه «ثبت خودرو» را بزنید.', 'warn');
+  } else {
+    setNextStep('');
+  }
+
+  $('#charsWrap').classList.remove('hidden');
+  const ptype = (out.grammar && out.grammar.type) || '';
+  const ptext = d.plate || out.plate || '';
+  $('#plateWidget').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(ptext, { type: ptype })}
+    <div class="plate-caption"><span class="dot" style="background:${meta.color || 'var(--muted)'}"></span>${esc(ptype || d.status_text || '')}${out.grammar && out.grammar.province ? ' · ' + esc(out.grammar.province) : ''}${out.grammar && out.grammar.code ? ' · کد ' + fa(out.grammar.code) : ''}</div></div>`;
+
+  const lat = $('#latencyTag');
+  if (lat && out.elapsed_ms != null) lat.textContent = fa(out.elapsed_ms) + ' میلی‌ثانیه';
+
+  renderSteps(out);
+  renderOwner(d);
+  renderFullMedia(out);
+  showManual(d);
+  playSoundForState(d.status);
+  loadStats(); loadRecent(); loadHourChart();
+}
+
+/* v1.9.2 — عکس خودروی خوانده‌شده + عکس صاحب خودرو + دقت تشخیص در حالت کامل */
+function renderFullMedia(out) {
+  const box = $('#fcMedia');
+  if (!box) return;
+  const d = out.decision || {};
+  const key = d.key || out.canonical || '';
+  const carUrl = out.car_photo || out.frame ? frameUrl(out.car_photo || out.frame) : '';
+  const ownerPhoto = out.owner_photo || (d.resident && d.resident.photo) || '';
+  const ownerUrl = ownerPhoto ? photoUrl(ownerPhoto) + '?role=staff' : '';
+  if (!carUrl && !key) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+
+  const car = $('#fcCarImg');
+  if (car) {
+    if (carUrl) { car.src = carUrl; car.style.display = ''; } else { car.removeAttribute('src'); car.style.display = 'none'; }
+  }
+  const oImg = $('#fcOwnerImg'), oPh = $('#fcOwnerPh');
+  if (oImg && oPh) {
+    if (ownerUrl) { oImg.src = ownerUrl; oImg.style.display = ''; oPh.style.display = 'none'; }
+    else { oImg.removeAttribute('src'); oImg.style.display = 'none'; oPh.style.display = ''; }
+  }
+  const nm = $('#fcOwnerName'), cf = $('#fcOwnerConf');
+  if (nm) nm.textContent = (d.resident && d.resident.full_name) || (d.status === 1 ? 'مالک ثبت نشده' : '—');
+  if (cf) {
+    const sc = typeof (out.read && out.read.score) === 'number' ? out.read.score : d.confidence;
+    cf.textContent = (sc != null && isFinite(sc)) ? `دقت تشخیص: ${fa(Math.round(Number(sc) * 100))}٪` : '';
+  }
+  state._fcKey = key;
+  state._fcPlate = d.plate || out.plate || key;
+}
+
+function renderSteps(out) {
+  const d = out.decision;
+  const read = out.read || {};
+  const steps = [
+    { label: 'خواندن پلاک', ok: !!out.plate, run: !out.plate },
+    { label: `تأیید چندفریمی (${fa(read.n_reads ?? 0)} قرائت)`, ok: read.status === 'confirmed', fail: read.status === 'unreadable' },
+    { label: 'اعتبارسنجی گرامر پلاک', ok: out.grammar ? out.grammar.ok : !!d, fail: out.grammar && !out.grammar.ok },
+    { label: 'تصمیم موتور تردد', ok: !!d, fail: false },
+  ];
+  $('#steps').innerHTML = steps.map((s) => `<div class="step ${s.ok ? 'done' : s.fail ? 'fail' : s.run ? 'run' : ''}">
+    <i>${s.ok ? '✓' : s.fail ? '✕' : '·'}</i><span>${esc(s.label)}</span></div>`).join('');
+  $('#voteHint').textContent = read.reason || '';
+  const p = read.status === 'confirmed' ? 100 : Math.min(90, (read.n_reads ?? 0) * 25);
+  const bar = $('#voteProgress');
+  bar.style.display = read.status === 'confirmed' ? 'none' : 'block';
+  bar.firstElementChild.style.width = p + '%';
+}
+
+function renderOwner(d) {
+  const box = $('#residentBox');
+  if (d.status !== 1 || !d.reveal_owner || !d.resident) { box.innerHTML = ''; return; }
+  const r = d.resident;
+  const photo = r.photo ? `<img src="${photoUrl(r.photo)}?role=staff" alt="">` : `<div class="avatar">${esc((r.full_name || '؟').slice(0, 1))}</div>`;
+  box.innerHTML = `<div class="owner-box">
+    ${photo}
+    <div><b>${esc(r.full_name || '—')}</b><small>${esc(r.unit || '')}</small>
+      ${r.phone ? `<small dir="ltr" style="text-align:right">${esc(r.phone)}</small>` : ''}</div>
+    <span class="chip ok" style="margin-inline-start:auto">${esc(d.reason || 'مجاز')}</span>
+  </div>`;
+}
+
+function showManual(d) {
+  const box = $('#manualBox');
+  if (d.status === 2 || d.status === 0) {
+    box.classList.remove('hidden');
+    $('#manualHint').textContent = d.status === 2
+      ? 'این پلاک در پایگاه داده نیست. اگر باید مجاز باشد، ابتدا آن را در «ساکنان و خودروها» ثبت کنید.'
+      : 'این پلاک مجوز معتبر ندارد یا مسدود است.';
+    ensureManualPlateInput();
+    const pre = plateParts(d.plate || '');
+    if (pre) {
+      $('#pi-manual-a').value = pre.a;
+      $('#pi-manual-letter').value = pre.letter;
+      $('#pi-manual-c').value = pre.c;
+      $('#pi-manual-code').value = pre.code;
+      $('#pi-manual-code').dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      ['a', 'letter', 'c', 'code'].forEach((n) => { const el = $('#pi-manual-' + n); if (el) el.value = ''; });
+      $('#pi-manual-a')?.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  } else box.classList.add('hidden');
+}
+
+async function sendFrame(b64, opts = {}) {
+  // /api/stream/frame takes JSON (it used to be sent as multipart → every frame 422'd)
+  const val = $('#cameraSel')?.value || 'webcam';
+  let selLabel = $('#cameraSel')?.selectedOptions[0]?.textContent?.trim() || 'وب‌کم';
+  const payload = {
+    image_b64: b64,
+    session: state.session,
+    camera: opts.camera || selLabel,
+    mode: opts.mode || $('#modeSel')?.value || 'live',
+  };
+  if (opts.camera_id) payload.camera_id = Number(opts.camera_id);
+  else if (!opts.camera && String(val).startsWith('cam:')) payload.camera_id = Number(String(val).slice(4));
+  if (opts.direction) payload.direction = opts.direction;
+  const r = await fetch('/api/stream/frame', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    let msg = 'خطا در پردازش فریم (' + r.status + ')';
+    try { const j = await r.json(); if (j && j.detail) msg += ' — ' + (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)); } catch { /* keep */ }
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+async function submitFile(file, isVideo = false) {
+  if (!file) return;
+  if (isVideo) return scanVideoFile(file);
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('mode', $('#modeSel')?.value || 'live');
+  fd.append('single', '1');
+  setLive('آپلود تصویر');
+  try {
+    const out = await api('/api/recognize', { method: 'POST', body: fd });
+    if (out.decision) renderDecision(out); else renderPending(out.read, out.plate);
+  } catch (e) { toast(e.message, 'err'); renderIdle('خواندن تصویر ممکن نشد', e.message); }
+  finally { setLive('آماده'); }
+}
+
+function setLive(txt) {
+  const el = $('#liveText');
+  if (el) el.textContent = txt;
+  const d = $('#liveDot');
+  if (d) d.querySelector('i').style.background = txt === 'آماده' ? 'var(--faint)' : 'var(--ok)';
+}
+
+function showFrameInBox(src) {
+  $('#previewCard').classList.remove('hidden');
+  const img = $('#still'), vid = $('#video'), ph = $('#videoPlaceholder');
+  ph.classList.add('hidden');
+  vid.classList.add('hidden');
+  img.classList.remove('hidden');
+  img.src = src;
+  // a still is a frozen frame, not a live view — say so honestly
+  if ($('#sourceTag')) $('#sourceTag').textContent = (src || '').startsWith('blob:') ? 'فیلم (فریم ثابت)' : 'تصویر';
+  setLive('آماده');
+}
+
+const grabFrame = () => {
+  const video = $('#video');
+  if (!video || !video.videoWidth) return null;
+  const c = document.createElement('canvas');
+  c.width = video.videoWidth; c.height = video.videoHeight;
+  c.getContext('2d').drawImage(video, 0, 0);
+  return c.toDataURL('image/jpeg', 0.9);
+};
+
+/* Live webcam loop with back-pressure: never more than one frame in flight, and an
+   adaptive interval (4 fps → down to ~1 fps) when the server/CPU is slow. Without this
+   a slow machine queues frames faster than it can read them and the whole tab crawls. */
+let _camBusy = false;
+const _camBackoff = { ms: 1000 / 4, min: 1000 / 4, max: 1100, errs: 0 };
+
+async function tick() {
+  if (state.view !== 'scan' || !state.webcamActive || _camBusy) return;
+  const b64 = grabFrame();
+  if (!b64) return;
+  _camBusy = true;
+  const t0 = performance.now();
+  try {
+    const out = await sendFrame(b64);
+    _camBackoff.errs = 0;
+    if (out.decision) renderDecision(out);
+    else if (out.read) renderPending(out.read, out.plate);
+  } catch (e) {
+    _camBackoff.errs += 1;
+    if (_camBackoff.errs === 3) toast('پردازش فریم‌ها کند است — فاصلهٔ فریم‌ها بیشتر شد', 'err');
+  } finally {
+    _camBusy = false;
+  }
+  const took = performance.now() - t0;
+  // aim for a gap of at least one frame-time; slow down if a read takes longer than 700 ms
+  const want = Math.min(_camBackoff.max, Math.max(_camBackoff.min, took * 1.15));
+  if (want !== _camBackoff.ms) {
+    _camBackoff.ms = want;
+    scheduleCamTick();
+  }
+}
+
+function scheduleCamTick() {
+  clearTimeout(state.camTimer);
+  state.camTimer = null;
+  if (!state.webcamActive) return;
+  state.camTimer = setTimeout(async () => { await tick(); scheduleCamTick(); }, _camBackoff.ms);
+}
+
+/* ═══════════ وب‌کم: چرا کار نمی‌کند و چطور راهش بیندازیم ═══════════ */
+function camRequirement() {
+  // getUserMedia only exists in a secure context (https, or http on localhost/127.0.0.1)
+  const host = location.hostname;
+  const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host) || location.protocol === 'https:';
+  return { ok: local, host, secure: window.isSecureContext !== false };
+}
+
+function showCamProblem(html) {
+  const box = $('#camProblem');
+  if (!box) return;
+  if (!html) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.innerHTML = html;
+  box.classList.remove('hidden');
+}
+
+function camErrText(err) {
+  const name = (err && err.name) || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError')
+    return ['دسترسی وب‌کم رد شد', 'در نوار آدرس مرورگر روی آیکون 🔒 / دوربین بزنید و «دوربین» را روی Allow (اجازه) بگذارید، بعد صفحه را رفرش کنید. اگر ویندوز اجازه را بسته، از Settings → Privacy & security → Camera هم روشنش کنید.'];
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError')
+    return ['وب‌کمی پیدا نشد', 'هیچ دوربینی به این دستگاه وصل نیست یا ویندوز آن را نمی‌بیند. یک وب‌کم USB وصل کنید، یا از «تصویر» / «فیلم کوتاه» / «تصویر نمونه» استفاده کنید (همه بدون دوربین کار می‌کنند).'];
+  if (name === 'NotReadableError' || name === 'TrackStartError')
+    return ['وب‌کم مشغول است', 'یک برنامهٔ دیگر (Teams، Zoom، Camera، مرورگر دیگر) دارد از دوربین استفاده می‌کند. آن را ببندید و دوباره «شروع وب‌کم» را بزنید.'];
+  return ['وب‌کم باز نشد', String((err && err.message) || err || 'خطای ناشناخته')];
+}
+
+async function listCamDevices() {
+  const sel = $('#camDeviceSel');
+  if (!sel || !navigator.mediaDevices?.enumerateDevices) return [];
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const cams = all.filter((d) => d.kind === 'videoinput');
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">— خودکار —</option>' + cams.map((d, i) =>
+      `<option value="${esc(d.deviceId)}">${esc(d.label || ('دوربین ' + fa(i + 1)))}</option>`).join('');
+    if (cur) sel.value = cur;
+    return cams;
+  } catch { return []; }
+}
+
+async function startCamFeed() {
+  stopCamFeed(true);                                   // never stack two streams
+  const req = camRequirement();
+  if (!req.ok || !navigator.mediaDevices?.getUserMedia) {
+    const msg = req.secure ? 'این مرورگر از وب‌کم پشتیبانی نمی‌کند.'
+      : `برای وب‌کم باید برنامه را از <b dir="ltr">http://localhost:8000</b> یا <b dir="ltr">https</b> باز کنید، نه از <b dir="ltr">${esc(req.host)}</b>. مرورگرها روی آدرس IP معمولی اجازهٔ دوربین نمی‌دهند.`;
+    showCamProblem(`<b>وب‌کم روی این آدرس کار نمی‌کند.</b><br>${msg}`);
+    toast('وب‌کم روی این آدرس مجاز نیست — روی همین کامپیوتر localhost:8000 را باز کنید', 'err');
+    return;
+  }
+  const wantId = $('#camDeviceSel')?.value || '';
+  $('#btnCam').disabled = true;
+  try {
+    // زنجیرهٔ جایگزین (v1.9.1): اگر محدودیت سخت‌گیرانه رد شد، ساده‌تر امتحان می‌کنیم.
+    // قبلاً روی خیلی از وب‌کم‌های دسکتاپ OverconstrainedError می‌داد و «وب‌کم باز نشد».
+    const stream = await ezOpenUserCamera(wantId);
+    showCamProblem('');
+    $('#previewCard').classList.remove('hidden');
+    const video = $('#video');
+    video.srcObject = stream;
+    video.classList.remove('hidden');
+    video.muted = true;
+    video.setAttribute('playsinline', '');
+    $('#still').classList.add('hidden');
+    $('#videoPlaceholder').classList.add('hidden');
+    const track = stream.getVideoTracks()[0];
+    const lbl = (track?.label || '').replace(/\s*\(.*?\)\s*$/, '');
+    $('#sourceTag').textContent = lbl ? 'وب‌کم: ' + lbl : 'وب‌کم';
+    state.webcamActive = true;
+    $('#btnStopCam').disabled = false;
+    applySeniorMode();
+    setLive('زنده');
+    try { await video.play(); } catch { /* autoplay may still settle */ }
+    listCamDevices();
+    _camBackoff.ms = _camBackoff.min; _camBackoff.errs = 0; _camBusy = false;
+    scheduleCamTick();
+    toast(lbl ? `وب‌کم فعال شد (${lbl}) — تشخیص آغاز شد` : 'وب‌کم فعال شد — تشخیص آغاز شد', 'ok');
+  } catch (e) {
+    const [title, help] = camErrText(e);
+    showCamProblem(`<b>${esc(title)}</b><br>${esc(help)}`);
+    toast(title + ' — راهنما زیر دکمه‌ها آمد', 'err');
+    logError('دوربین', title, (e && (e.name || e.message)) || String(e), 'webcam', help);
+    $('#btnCam').disabled = false;
+    applySeniorMode();
+  }
+}
+
+function stopCamFeed(silent = false) {
+  state.webcamActive = false;
+  clearInterval(state.camTimer); clearTimeout(state.camTimer); state.camTimer = null; _camBusy = false;
+  const video = $('#video');
+  if (video?.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
+  if (video) { video.srcObject = null; video.classList.add('hidden'); }
+  if ($('#btnCam')) $('#btnCam').disabled = false;
+  if ($('#btnStopCam')) $('#btnStopCam').disabled = true;
+  applySeniorMode();
+  if ($('#sourceTag')) $('#sourceTag').textContent = 'غیرفعال';
+  if (!silent) {
+    setLive('آماده');
+    $('#previewCard').classList.add('hidden');
+  }
+}
+
+/* راهنمای وب‌کم: تشخیص گام‌به‌گام و بررسی محیط */
+function camHelpModal() {
+  const req = camRequirement();
+  const supported = !!(navigator.mediaDevices?.getUserMedia);
+  const onPhone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  const rows = [
+    ['آدرس باز شده', `<b dir="ltr">${esc(location.href.split('#')[0])}</b> ${req.ok ? '<span class="chip ok">مجاز</span>' : '<span class="chip bad">غیرمجاز</span>'}`],
+    ['پشتیبانی مرورگر از دوربین', supported ? '<span class="chip ok">بله</span>' : '<span class="chip bad">خیر</span>'],
+    ['محیط امن (secure context)', req.secure ? '<span class="chip ok">بله</span>' : '<span class="chip bad">خیر</span>'],
+  ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+
+  const html = `
+    <div class="table-wrap"><table class="tight"><tbody>${rows}</tbody></table></div>
+    <h3 style="margin-top:16px">اگر وب‌کم باز نمی‌شود</h3>
+    <ol class="help-list">
+      <li>برنامه را روی <b dir="ltr">http://localhost:8000</b> باز کنید (نه با IP مثل <span dir="ltr">192.168.x.x</span>). مرورگرها دوربین را فقط روی localhost یا https می‌دهند.</li>
+      <li>کنار نوار آدرس روی آیکون قفل/دوربین بزنید → «دوربین» را <b>اجازه (Allow)</b> کنید → صفحه را با <b>F5</b> تازه کنید.</li>
+      <li>در ویندوز: <b>Settings → Privacy &amp; security → Camera</b> → «Camera access» و «Let apps access your camera» روشن باشد، و اجازهٔ Desktop apps هم روی On.</li>
+      <li>اگر برنامهٔ دیگری (Teams/Zoom/Camera/مرورگر دیگر) از دوربین استفاده می‌کند، ببندیدش.</li>
+      <li>در «دوربین (وب‌کم) این دستگاه» دوربین درست را انتخاب کنید (لپ‌تاپ‌ها گاهی دو دوربین دارند).</li>
+      <li>اگر باز هم نشد، اصلاً لازم نیست: از دکمه‌های <b>«تصویر»</b>، <b>«فیلم کوتاه»</b> یا <b>«تصویر نمونه»</b> استفاده کنید — همه بدون وب‌کم کار می‌کنند.</li>
+    </ol>
+    <h3 style="margin-top:14px">برای استفادهٔ واقعی در پارکینگ</h3>
+    <p class="hint">به‌جای وب‌کم، یک <b>دوربین IP</b> (RTSP/HTTP/MJPEG) در صفحهٔ «دوربین‌ها» ثبت کنید؛ آنجا روی سرور کار می‌کند،
+      به مرورگر و اجازهٔ دوربین نیازی ندارد و از گوشی هم می‌توانید ببینید.
+      <br><b>دوربین گوشی؟</b> با برنامهٔ <b>IP Webcam</b> گوشی را به یک دوربین IP تبدیل کنید —
+      در «دوربین‌ها» → «افزودن دوربین IP» → دکمهٔ <b>«راهنمای کامل دوربین گوشی»</b>.</p>
+    ${onPhone ? `<div class="warn-note" style="margin-top:12px"><b>شما این صفحه را از گوشی باز کرده‌اید.</b>
+      مرورگرها روی گوشی فقط در اتصال <b>https</b> اجازهٔ دوربین می‌دهند؛ پس دکمهٔ «شروع وب‌کم» روی گوشی معمولاً کار نمی‌کند.
+      برای دوربین گوشی از راه <b>IP Webcam</b> (بالا) استفاده کنید، یا همین صفحه را روی کامپیوتر با
+      <span dir="ltr">http://localhost:8000</span> باز کنید.</div>` : ''}`;
+  openModal('راهنمای وب‌کم', html, null);
+}
+
+/* ═══════════ فیلم کوتاه: پخش + خط زمان نتایج ═══════════ */
+const clipState = { url: null, dur: 0, frames: [], out: null, local: null };
+
+function clearClip() {
+  const v = $('#clipVideo');
+  if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+  if (clipState.url) { URL.revokeObjectURL(clipState.url); clipState.url = null; }
+  clipState.frames = []; clipState.dur = 0; clipState.out = null; clipState.local = null;
+  $('#clipCard')?.classList.add('hidden');
+  $('#clipCard')?.classList.remove('no-video');
+}
+
+function clipStatusMeta(st) {
+  if (st === 1) return { cls: 'ok', label: 'مجاز' };
+  if (st === 0) return { cls: 'bad', label: 'غیرمجاز' };
+  if (st === 2) return { cls: 'warn', label: 'ثبت‌نشده' };
+  return { cls: 'muted', label: 'بدون تصمیم' };
+}
+
+function showClipPlayer(file, out) {
+  const vid = out.video || {};
+  const dur = Number(vid.duration_s || 0);
+  clearClip();
+  clipState.dur = dur;
+  clipState.frames = vid.frames || [];
+  clipState.out = out;
+  clipState.local = file || null;
+  const v = $('#clipVideo');
+  const card = $('#clipCard');
+  card.classList.remove('hidden');
+  card.classList.remove('no-video');
+  $('#clipInfo').textContent = `مدت ${fa(dur.toFixed(1))} ثانیه · ${fa(vid.frames_sampled || 0)} فریم بررسی شد`;
+  $('#clipSeek').value = '0';
+  $('#clipTime').textContent = `0.0 / ${dur.toFixed(1)}`;
+  v.loop = $('#clipLoop')?.checked || false;
+  $('#clipWarn').classList.add('hidden');
+  $('#clipThumbs').innerHTML = '';
+
+  drawTimeline();
+  wireClipPlayer();
+
+  // Prefer what the server kept (same file, guaranteed same as what was analysed);
+  // if the server did not keep it, fall back to the local file the user picked.
+  if (vid.src) {
+    clipState.url = null;
+    v.src = vid.src;
+  } else if (file) {
+    clipState.url = URL.createObjectURL(file);
+    v.src = clipState.url;
+  }
+  probeClip();
+}
+
+/* If this browser cannot decode the clip (e.g. HEVC/MKV or a codec Chrome lacks),
+   say so plainly and show the frames we did read instead of an empty black box. */
+async function probeClip() {
+  const v = $('#clipVideo');
+  const ok = await new Promise((resolve) => {
+    let done = false;
+    const finish = (val) => { if (!done) { done = true; resolve(val); } };
+    const good = () => { if (v.readyState >= 1) finish(true); };
+    v.addEventListener('loadedmetadata', good, { once: true });
+    v.addEventListener('loadeddata', good, { once: true });
+    v.addEventListener('canplay', good, { once: true });
+    v.addEventListener('error', () => finish(false), { once: true });
+    if (v.readyState >= 1) finish(true);
+    // metadata arrives in a few hundred ms for a decodable clip; give it a fair chance
+    setTimeout(() => finish(v.readyState >= 1), 4500);
+  });
+  if (ok) {
+    $('#clipCard').classList.remove('no-video');
+    $('#clipWarn').classList.add('hidden');
+    v.play().catch(() => {});
+    return;
+  }
+  $('#clipCard').classList.add('no-video');
+  showClipThumbs();
+}
+
+function showClipThumbs() {
+  const frames = clipState.frames || [];
+  const box = $('#clipThumbs');
+  box.innerHTML = frames.length ? frames.map((f, i) => {
+    const m = clipStatusMeta(f.status ?? null);
+    const disp = (f.display || f.plate || '').trim() || '—';
+    return `<button class="clip-thumb" data-clip-t="${f.t != null ? f.t : i}">
+      ${f.thumb ? `<img src="${frameUrl(f.thumb)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '<span class="ph">—</span>'}
+      <span class="ct-time">${fa((Number(f.t) || 0).toFixed(1))}s</span>
+      <span class="ct-plate">${esc(disp)}</span>
+      <span class="chip ${m.cls}">${m.label}</span>
+    </button>`;
+  }).join('') : '<div class="empty">فریمی ذخیره نشده است</div>';
+  box.querySelectorAll('[data-clip-t]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const t = Number(b.dataset.clipT) || 0;
+      const v = $('#clipVideo');
+      if (v?.src && !$('#clipCard').classList.contains('no-video')) v.currentTime = t;
+    });
+  });
+  $('#clipWarn').classList.remove('hidden');
+  $('#clipWarn').innerHTML = `<b>این مرورگر نمی‌تواند این فرمت فیلم را پخش کند.</b><br>
+    فایل شما ذخیره شد و تشخیص انجام شد؛ فقط پخش تصویری در مرورگر ممکن نشد.
+    برای پخش، فیلم را با فرمت <b dir="ltr">MP4 (H.264)</b> ذخیره کنید. فریم‌هایی که برنامه واقعاً خواند این پایین است:`;
+  box.classList.remove('hidden');
+}
+
+function drawTimeline() {
+  const tl = $('#clipTimeline');
+  const span = Math.max(1, clipState.dur || 1);
+  const marks = (clipState.frames || []).map((f, i) => {
+    const m = clipStatusMeta(f.status ?? null);
+    const t = f.t != null ? Number(f.t) : (span * (i + 0.5) / Math.max(1, clipState.frames.length));
+    const pct = Math.min(100, Math.max(0, (t / span) * 100));
+    const disp = (f.display || f.plate || '').trim() || '—';
+    const tip = `${disp} · ${m.label}${f.elapsed_ms != null ? ' · ' + f.elapsed_ms + 'ms' : ''}${f.reason ? ' · ' + f.reason : ''}`;
+    // labels near the start/end are anchored inward so they don't spill out of the track;
+    // neighbouring labels alternate rows so close markers never overlap
+    const align = pct < 9 ? 'left:0;transform:translateY(-6px);' : (pct > 91 ? 'right:0;transform:translateY(-6px);' : '');
+    const row = i % 2 ? 'cm-label low' : '';
+    return `<button class="clip-mark ${m.cls}" style="left:${pct.toFixed(2)}%" data-clip-t="${t}" title="${esc(tip)}">
+      <span class="cm-dot"></span>
+      <span class="cm-label ${row}" style="${align}">${esc(disp)}</span>
+    </button>`;
+  }).join('');
+  tl.innerHTML = marks + '<div class="clip-cursor" id="clipCursor" style="left:0%"></div>';
+  tl.querySelectorAll('[data-clip-t]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const t = Number(b.dataset.clipT) || 0;
+      const v = $('#clipVideo');
+      if (v && v.src && !$('#clipCard').classList.contains('no-video')) {
+        v.currentTime = Math.max(0, Math.min(t, (isFinite(v.duration) ? v.duration : span) - 0.05));
+        v.pause();
+        $('#btnClipPlay').textContent = '▶ پخش';
+      }
+    });
+  });
+}
+
+function wireClipPlayer() {
+  const v = $('#clipVideo');
+  if (!v || v.dataset.wired) return;
+  v.dataset.wired = '1';
+  const dur = () => (isFinite(v.duration) && v.duration > 0 ? v.duration : (clipState.dur || 1));
+  const sync = () => {
+    const d = dur();
+    const t = v.currentTime || 0;
+    const pct = Math.min(100, Math.max(0, (t / d) * 100));
+    const cur = $('#clipCursor');
+    if (cur) cur.style.left = pct.toFixed(2) + '%';
+    if ($('#clipSeek') && !$('#clipSeek').matches(':active')) $('#clipSeek').value = String(pct);
+    if ($('#clipTime')) $('#clipTime').textContent = `${t.toFixed(1)} / ${d.toFixed(1)}`;
+  };
+  v.addEventListener('timeupdate', sync);
+  v.addEventListener('loadedmetadata', () => { if (v.duration) clipState.dur = v.duration; sync(); });
+  v.addEventListener('ended', () => { if ($('#btnClipPlay')) $('#btnClipPlay').textContent = '▶ پخش'; });
+  v.addEventListener('play', () => { if ($('#btnClipPlay')) $('#btnClipPlay').textContent = '⏸ توقف'; });
+  v.addEventListener('pause', () => { if ($('#btnClipPlay')) $('#btnClipPlay').textContent = '▶ پخش'; });
+  $('#btnClipPlay')?.addEventListener('click', () => {
+    if ($('#clipCard').classList.contains('no-video')) return;
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+  });
+  $('#clipSeek')?.addEventListener('input', (e) => {
+    if ($('#clipCard').classList.contains('no-video')) return;
+    const d = dur();
+    v.currentTime = Math.max(0, Math.min(d - 0.02, (Number(e.target.value) / 100) * d));
+  });
+  $('#clipLoop')?.addEventListener('change', (e) => { v.loop = e.target.checked; });
+  $('#btnClipClose')?.addEventListener('click', clearClip);
+}
+
+async function scanVideoFile(file) {
+  if (!file) return;
+  toast('در حال پردازش فیلم روی سرور…');
+  setLive('پردازش فیلم');
+  try { showFrameInBox(URL.createObjectURL(file)); } catch { /* preview only */ }
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('mode', $('#modeSel')?.value || 'live');
+  fd.append('session', state.session);
+  try {
+    const out = await api('/api/recognize-video', { method: 'POST', body: fd });
+    if (out.decision) renderDecision(out); else renderPending(out.read, out.plate);
+    showClipPlayer(file, out);
+    wireClipPlayer();
+    if (out.video) toast(`فیلم بررسی شد — ${fa(out.video.frames_sampled)} فریم از ${fa(out.video.duration_s)} ثانیه`, 'ok');
+    $('#clipCard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) { toast(e.message, 'err'); }
+  setLive('آماده');
+}
+
+/* ───────────────────────────── sounds page ───────────────────────────── */
+const SOUND_STATES = [
+  { id: 1, title: 'مجاز', hint: 'پلاک ثبت‌شده با مجوز فعال', color: 'var(--ok)' },
+  { id: 0, title: 'غیرمجاز', hint: 'بدون مجوز معتبر یا مسدود — پیش‌فرض بی‌صدا', color: 'var(--bad)' },
+  { id: 2, title: 'ثبت‌نشده', hint: 'پلاک در سامانه ثبت نشده است', color: 'var(--warn)' },
+];
+
+async function loadSoundsPage() {
+  await loadSounds();
+  const S = state.sound;
+  const all = (S.builtin || []).map((f) => ({ file: f, label: f.replace(/\.wav$/, '') }))
+    .concat((S.custom || []).map((c) => ({ file: c.file, label: c.label || c.file, custom: true, id: c.id })));
+
+  $('#soundStates').innerHTML = SOUND_STATES.map((st) => {
+    const cur = S.selected[String(st.id)] || '';
+    const opts = all.map((s) => `<option value="${esc(s.file)}" ${s.file === cur ? 'selected' : ''}>${esc(s.label)}</option>`).join('');
+    return `<div class="sound-card">
+      <h4><i class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${st.color}"></i>${st.title}</h4>
+      <select data-snd-state="${st.id}">${opts}</select>
+      <div class="small" style="color:var(--faint)">${st.hint}</div>
+      <div class="toolbar">
+        <button class="btn sm ghost" data-snd-play="${st.id}">▶ پخش</button>
+        ${st.id === 0 ? `<label class="switch" style="font-size:12px"><input type="checkbox" data-snd-mute="0" ${S.muted?.['0'] ? 'checked' : ''}><i></i><span>بی‌صدا</span></label>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  const listHtml = (arr) => arr.map((s) => `<div class="sound-item">
+      <b title="${esc(s.label)}">${esc(s.label)}</b>
+      <button data-play-file="${esc(s.file)}" title="پخش">▶</button>
+      ${s.custom ? `<button data-del-file="${esc(s.file)}" title="حذف">✕</button>` : ''}
+    </div>`).join('');
+
+  $('#soundList').innerHTML = listHtml((S.builtin || []).map((f) => ({ file: f, label: f.replace(/\.wav$/, '').replace(/_/g, ' ') })));
+  $('#customSoundList').innerHTML = (S.custom || []).length
+    ? listHtml((S.custom || []).map((c) => ({ file: c.file, label: c.label || c.file, custom: true })))
+    : '<div class="empty" style="grid-column:1/-1">صدای شخصی اضافه نکرده‌اید</div>';
+
+  const vol = $('#volRange');
+  vol.value = S.volume ?? 0.8;
+  $('#volLabel').textContent = fa(Math.round((S.volume ?? 0.8) * 100)) + '٪';
+}
+
+async function setSoundState(st, file) {
+  try {
+    // JSON endpoint (it accepts form data too, but JSON lets api() surface a
+    // proper Persian error instead of silently throwing away a 4xx response)
+    await api('/api/sounds/select', { method: 'POST', body: { state: Number(st), file } });
+    await loadSounds();
+    toast('صدا ذخیره شد', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function uploadSound() {
+  const f = $('#sndFile')?.files?.[0];
+  if (!f) return toast('ابتدا یک فایل صوتی انتخاب کنید', 'err');
+  const fd = new FormData();
+  fd.append('file', f);
+  fd.append('label', $('#sndLabel')?.value?.trim() || 'صدای شخصی');
+  fd.append('state', $('#sndForState')?.value || '1');
+  try {
+    const r = await api('/api/sounds/upload', { method: 'POST', body: fd });
+    toast('صدا آپلود شد: ' + (r.label || ''), 'ok');
+    $('#sndLabel').value = ''; $('#sndFile').value = '';
+    await loadSoundsPage();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ───────────────────────────── residents / vehicles ───────────────────────────── */
+const ROLE_LABEL = { resident: 'ساکن', tenant: 'مستأجر', owner: 'مالک', guest: 'مهمان', staff: 'کارمند' };
+
+async function loadResidents() {
+  try {
+    const rows = await api('/api/residents');
+    const body = $('#residentsBody');
+    if (!rows.length) { body.innerHTML = '<tr><td colspan="7" class="empty">ساکنی ثبت نشده است</td></tr>'; return; }
+    body.innerHTML = rows.map((r) => `<tr>
+      <td><b>${esc(r.full_name)}</b>
+        <div class="small" style="color:var(--faint)">${ROLE_LABEL[r.role] || r.role || '—'}${r.active ? '' : ' · غیرفعال'}</div></td>
+      <td class="wrap">${esc(r.unit || '—')}</td>
+      <td class="mono small" dir="ltr" style="text-align:right">${esc(r.phone || '—')}</td>
+      <td class="num">${fa(r.vehicle_count ?? 0)}</td>
+      <td class="acts">
+        <button class="btn sm ghost" data-res-edit="${r.id}" title="ویرایش">✎</button>
+        <button class="btn sm ghost" data-res-del="${r.id}" title="حذف">🗑</button>
+      </td>
+    </tr>`).join('');
+  } catch (e) { /* silent */ }
+}
+
+async function loadVehicles() {
+  try {
+    const rows = await api('/api/vehicles');
+    state.vehicles = rows;
+    const body = $('#vehiclesBody');
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="6" class="empty">خودرویی ثبت نشده است — «+ خودرو جدید» را بزنید</td></tr>';
+      loadResidentsExtra(rows);
+      return;
+    }
+    // v1.9.2 — هر ردیف: عکس مالک، پلاک، مالک/واحد، تلفن، وضعیت و دکمه‌ها (یک قالب واحد)
+    body.innerHTML = rows.map((v) => {
+      const ph = v.resident_photo
+        ? `<img class="thumb ov-thumb" src="${photoUrl(v.resident_photo)}?role=staff" alt="" loading="lazy"
+                onclick="ownerPhotoModal(${v.resident_id || 0}, '${esc(v.resident_name || '')}', '${esc(v.plate_key || '')}')">`
+        : `<div class="avatar ov-thumb" title="بدون عکس — برای افزودن کلیک کنید"
+                onclick="ownerPhotoModal(${v.resident_id || 0}, '${esc(v.resident_name || '')}', '${esc(v.plate_key || '')}')">${esc((v.resident_name || '؟').slice(0, 1))}</div>`;
+      return `<tr>
+      <td>${ph}</td>
+      <td>${plateInlineHtml(v.plate_display, { type: v.plate_type })}
+        <div class="small" style="color:var(--faint);margin-top:4px">${esc(v.make || '')} ${esc(v.color || '')}${v.plate_type ? ' · ' + esc(v.plate_type) : ''}</div></td>
+      <td class="wrap">${esc(v.resident_name || '—')}<div class="small" style="color:var(--faint)">${esc(v.unit || '')}</div></td>
+      <td class="mono small" dir="ltr" style="text-align:right">${esc(v.resident_phone || '—')}</td>
+      <td>${v.active_permits ? `<span class="chip ok">مجوز فعال</span>` : `<span class="chip s0">بدون مجوز</span>`}
+          ${v.blocked ? `<span class="chip bad" style="margin-top:4px">مسدود</span>` : ''}</td>
+      <td class="acts">
+        <button class="btn sm ghost" data-veh-permits="${v.id}" title="مجوزها">🎫</button>
+        <button class="btn sm ghost" data-veh-edit="${v.id}" title="ویرایش">✎</button>
+        <button class="btn sm ghost" data-veh-toggle="${v.id}" title="${v.blocked ? 'رفع مسدودی' : 'مسدود کردن'}">${v.blocked ? '🔓' : '🔒'}</button>
+        <button class="btn sm ghost" data-veh-del="${v.id}" title="حذف">🗑</button>
+      </td>
+    </tr>`; }).join('');
+    loadResidentsExtra(rows);
+  } catch (e) { /* silent */ }
+}
+
+/* مالکانی که خودرو دارند در جدول بالا دیده می‌شوند؛ این کارت فقط مالکان بی‌خودرو
+   (یا اگر چیزی جز آن‌ها نبود، همه) را نشان می‌دهد تا صفحه شلوغ نشود. */
+function loadResidentsExtra(vehicles) {
+  const card = $('#residentsCard');
+  const body = $('#residentsBody');
+  if (!card || !body) return;
+  api('/api/residents').then((rows) => {
+    const withCar = new Set((vehicles || []).map((v) => Number(v.resident_id)).filter(Boolean));
+    const lonely = rows.filter((r) => !withCar.has(Number(r.id)));
+    // v1.9.2: only owners WITHOUT a car appear here; when everyone already has a
+    // vehicle this card stays closed (the unified table above already shows them)
+    if (!lonely.length) { card.classList.add('hidden'); return; }
+    const list = lonely;
+    card.classList.remove('hidden');
+    body.innerHTML = list.map((r) => `<tr>
+      <td><b>${esc(r.full_name)}</b>
+        <div class="small" style="color:var(--faint)">${ROLE_LABEL[r.role] || r.role || '—'}${r.active ? '' : ' · غیرفعال'}</div></td>
+      <td class="wrap">${esc(r.unit || '—')}</td>
+      <td class="mono small" dir="ltr" style="text-align:right">${esc(r.phone || '—')}</td>
+      <td class="num">${fa(r.vehicle_count ?? 0)}</td>
+      <td class="acts">
+        <button class="btn sm ghost" data-res-edit="${r.id}" title="ویرایش">✎</button>
+        <button class="btn sm ghost" data-res-del="${r.id}" title="حذف">🗑</button>
+      </td>
+    </tr>`).join('');
+  }).catch(() => {});
+}
+
+/* ——— عکس مالک: دیدن / آپلود / حذف از همان جدول ——— */
+function ownerPhotoModal(rid, name, plateKey) {
+  const key = plateKey || '';
+  const html = `<div class="owner-ph-wrap" id="opWrap"></div>
+    <div class="hint" style="margin-top:10px">
+      عکس فقط در حالت مجاز و برای نگهبان/مدیر نمایش داده می‌شود. عکس بزرگ‌تر از ۶۴۰ پیکسل
+      خودکار کوچک می‌شود.
+    </div>
+    <input id="opFile" type="file" accept="image/*" class="hidden">`;
+  openModal(`عکس صاحب خودرو${name ? ' — ' + name : ''}`, html, async () => true, 'بستن');
+  const wrap = $('#opWrap');
+  const loadPhoto = async () => {
+    try {
+      const rows = await api('/api/residents');
+      const me = rows.find((r) => Number(r.id) === Number(rid)) || null;
+      const p = me && me.photo ? `/photos/${String(me.photo).split('/').pop()}?role=staff` : '';
+      renderOwnerPhotoBox(wrap, p, me, plateKey);
+    } catch { renderOwnerPhotoBox(wrap, '', null, plateKey); }
+  };
+  loadPhoto();
+}
+
+function renderOwnerPhotoBox(wrap, photoUrl_, me, plateKey) {
+  if (!wrap) return;
+  wrap.innerHTML = `
+    <div style="display:grid;grid-template-columns:140px 1fr;gap:14px;align-items:center">
+      ${photoUrl_ ? `<img src="${photoUrl_}?t=${Date.now()}" style="width:140px;height:140px;object-fit:cover;border-radius:16px;border:1px solid var(--line-2)">`
+                  : `<div class="avatar" style="width:140px;height:140px;font-size:44px;border-radius:16px;display:grid;place-items:center">${esc((me && me.full_name || '؟').slice(0, 1))}</div>`}
+      <div>
+        <div style="font-weight:800;margin-bottom:4px">${esc((me && me.full_name) || 'بدون نام')}</div>
+        <div class="small" style="color:var(--muted)">${esc((me && me.unit) || '')}</div>
+        <div class="toolbar" style="margin-top:12px">
+          <button class="btn primary sm" id="opPick" type="button">${photoUrl_ ? 'تغییر عکس' : 'افزودن عکس'}</button>
+          ${photoUrl_ ? '<button class="btn danger sm" id="opDel" type="button">حذف عکس</button>' : ''}
+        </div>
+      </div>
+    </div>`;
+  $('#opPick')?.addEventListener('click', () => {
+    const inp = $('#opFile');
+    if (!inp) return;
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0];
+      inp.value = '';
+      if (!f) return;
+      const fd = new FormData();
+      if (me && me.id) { fd.append('file', f); await sendResidentPhoto(me.id, fd, wrap, me, plateKey); }
+      else { fd.append('plate', plateKey); fd.append('file', f); await sendPlatePhoto(plateKey, fd, wrap, me, plateKey); }
+    };
+    inp.click();
+  });
+  $('#opDel')?.addEventListener('click', async () => {
+    if (!me || !me.id) return;
+    try {
+      await api(`/api/residents/${me.id}`, { method: 'PUT', body: { photo: null } });
+      toast('عکس حذف شد', 'ok');
+      renderOwnerPhotoBox(wrap, '', me, plateKey);
+      loadVehicles();
+    } catch (e) { toast(e.message, 'err'); }
+  });
+}
+
+async function sendResidentPhoto(rid, fd, wrap, me, plateKey) {
+  try {
+    const r = await api(`/api/residents/${rid}/photo`, { method: 'POST', body: fd });
+    toast('عکس ذخیره شد', 'ok');
+    renderOwnerPhotoBox(wrap, r.url || `/photos/${r.photo}?role=staff`, me, plateKey);
+    loadVehicles();
+  } catch (e) { toast(e.message || 'ذخیرهٔ عکس ممکن نشد', 'err'); }
+}
+
+async function sendPlatePhoto(plateKey, fd, wrap, me, plateKey2) {
+  try {
+    const r = await api('/api/owner-photo', { method: 'POST', body: fd });
+    toast('عکس ذخیره شد', 'ok');
+    renderOwnerPhotoBox(wrap, r.url || `/photos/${r.photo}?role=staff`, me, plateKey2);
+    loadVehicles();
+  } catch (e) { toast(e.message || 'ذخیرهٔ عکس ممکن نشد', 'err'); }
+}
+
+async function loadUnregistered() {
+  try {
+    const rows = await api('/api/unregistered?only_open=true');
+    const card = $('#unregisteredCard');
+    if (!rows.length) { card.classList.add('hidden'); return; }
+    card.classList.remove('hidden');
+    $('#unregBody').innerHTML = rows.map((u) => `<tr>
+      <td class="small">${fmtTime(u.ts)}</td>
+      <td>${plateInlineHtml(u.plate_display || u.plate_key, { size: 'xs' })}</td>
+      <td class="num">${fmtNum(u.confidence ?? 0)}</td>
+      <td>${u.frame ? `<img class="thumb" style="width:46px;height:32px;border-radius:7px;object-fit:cover;cursor:zoom-in" loading="lazy" onerror="this.style.visibility='hidden'" src="${frameUrl(u.frame)}" onclick="showFrame('${frameUrl(u.frame)}')" alt="">` : '—'}</td>
+      <td style="white-space:nowrap"><button class="btn sm primary" data-unreg-add="${u.id}" data-plate="${esc(u.plate_display || '')}">ثبت خودرو</button>
+        <button class="btn sm ghost" data-unreg-resolve="${u.id}" title="بستن بدون ثبت">حل شد</button></td>
+    </tr>`).join('');
+  } catch (e) { /* silent */ }
+}
+
+/* ───────────────────────────── log ───────────────────────────── */
+async function loadLog() {
+  try {
+    const p = new URLSearchParams({ limit: '300' });
+    const st = $('#fStatus').value, dir = $('#fDir').value, plate = en($('#fPlate').value.trim()), days = $('#fDays').value;
+    if (st !== '') p.set('status', st);
+    if (dir) p.set('direction', dir);
+    if (plate) p.set('plate', plate);
+    if (days) p.set('days', days);
+    const rows = await api('/api/events?' + p.toString());
+    state.logRows = rows;
+    const body = $('#logBody');
+    if (!rows.length) { body.innerHTML = '<tr><td colspan="10" class="empty">رخدادی یافت نشد</td></tr>'; return; }
+    body.innerHTML = rows.map((e) => {
+      const stt = STATUS[e.status] || { cls: 'muted', label: e.status_text || '—' };
+      const src = e.decision_source === 'manual' ? 'دستی' : e.decision_source === 'auto-single' ? 'تک‌فریم' : 'خودکار';
+      return `<tr>
+        <td class="small mono" style="white-space:nowrap">${fmtTime(e.ts)}</td>
+        <td>${plateInlineHtml(e.plate_display || e.plate_key || '—', { size: 'xs' })}</td>
+        <td>${dirLabel(e.direction)}</td>
+        <td><span class="chip ${stt.cls}">${esc(stt.label)}</span></td>
+        <td><span class="chip muted">${src}</span></td>
+        <td class="num">${e.confidence != null ? fmtNum(e.confidence) : '—'}</td>
+        <td class="small wrap" style="max-width:300px">${esc(e.reason || '—')}</td>
+        <td class="small">${e.decision_source === 'manual' ? 'اپراتور' : esc(e.camera || '—')}</td>
+        <td>${e.frame ? `<img class="thumb" style="width:46px;height:32px;border-radius:7px;object-fit:cover;cursor:zoom-in" loading="lazy" onerror="this.style.visibility='hidden'" src="${frameUrl(e.frame)}" onclick="showFrame('${frameUrl(e.frame)}')" alt="">` : '—'}</td>
+        <td class="num">${e.duration_minutes != null ? fa(Math.round(e.duration_minutes)) + ' دقیقه' : '—'}</td>
+      </tr>`;
+    }).join('');
+  } catch (e) { /* silent */ }
+}
+
+function exportLogCsv() {
+  const rows = state.logRows || [];
+  if (!rows.length) return toast('داده‌ای برای خروجی نیست', 'err');
+  const head = ['زمان', 'پلاک', 'جهت', 'وضعیت', 'منبع', 'اطمینان', 'توضیح', 'دوربین', 'مدت توقف'];
+  const lines = [head.join(',')].concat(rows.map((e) => [
+    e.ts, e.plate_display || e.plate_key || '', dirLabel(e.direction), STATUS[e.status]?.label || e.status_text || '',
+    e.decision_source || '', e.confidence ?? '', (e.reason || '').replace(/,/g, ' '), e.camera || '', e.duration_minutes ?? '',
+  ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'parking-log-' + new Date().toISOString().slice(0, 10) + '.csv';
+  a.click();
+  toast('فایل CSV ساخته شد', 'ok');
+}
+
+/* ───────────────────────────── settings ───────────────────────────── */
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    $('#setSiteName').value = s.site_name || '';
+    $('#setCapacity').value = en(s.capacity || '40');
+    $('#setRetention').value = en(s.retention_days || '30');
+    $('#setMinAgree').value = en(s.min_agree || '2');
+    $('#setMinScore').value = en(s.min_score || '0.62');
+    $('#setCamMinConf').value = en(s.camera_min_conf || '0.55');
+    $('#setDedupe').value = en(s.dedupe_seconds || '20');
+    $('#setSpeed').value = s.speed_profile || 'fast';
+    $('#setEngine').value = s.engine || 'yolo11';
+    // v1.9.2 — «چند ثانیه صبر» و اینکه در کارت نتیجه چه دیده شود
+    if ($('#setHold')) $('#setHold').value = en(s.hold_seconds ?? '6');
+    if ($('#setVoteWindow')) $('#setVoteWindow').value = en(s.vote_window ?? '12');
+    if ($('#setHoldSkip')) $('#setHoldSkip').value = String(s.hold_skip_on_new_plate ?? '1');
+    const _chk = (id, key, dflt) => { const el = $(id); if (el) el.checked = String(s[key] ?? dflt) === '1'; };
+    _chk('#setShowOwnerPhoto', 'show_owner_photo', '1');
+    _chk('#setShowCarPhoto', 'show_car_photo', '1');
+    _chk('#setShowConfidence', 'show_confidence', '1');
+    _chk('#setShowPlateCard', 'show_plate_card', '1');
+    updateEngineHint();
+    updateSpeedHint();
+    const h = await api('/api/health');
+    let ver = {};
+    try { ver = await api('/api/version'); } catch (e) { /* optional */ }
+    const hist = (ver.history || []).slice().reverse();
+    $('#sysInfo').innerHTML = `
+      <div>وضعیت موتور: <b class="chip ${h.ok ? 'ok' : 'bad'}">${h.ok ? 'فعال' : 'خطا'}</b></div>
+      <div>نسخه سامانه: <b>${esc(ver.version || h.version || '—')}</b></div>
+      <div>موتور تشخیص: <b>${esc(h.engine === 'yolo26' ? 'YOLO26 (موتور دوم)' : 'YOLO11 (موتور اصلی)')}</b></div>
+      <div>پروفایل سرعت: <b>${esc(h.speed_profile || '—')}</b></div>
+      <div>هسته‌های پردازشی موتور: <b>${fa(h.threads ?? '—')}</b></div>
+      <div>مدل‌های بارگذاری‌شده: <b>${fa((h.models || []).length)}</b></div>
+      ${hist.length ? `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><b style="color:var(--txt-2)">تاریخچه نسخه‌ها</b>
+        ${hist.map((x) => `<div style="font-size:11.5px;color:var(--muted);margin-top:4px"><b style="color:var(--txt-2)">v${esc(x.version)}</b> — ${esc(x.title || '')}</div>`).join('')}
+      </div>` : ''}`;
+  } catch (e) { /* silent */ }
+}
+
+function updateEngineHint() {
+  const hints = {
+    yolo11: 'موتور اصلی: سه مرحلهٔ خودرو ← پلاک ← کاراکتر با YOLO11 و رأی‌گیری چندفریمی؛ دقت خوب و سازگار با همهٔ تنظیمات قبلی.',
+    yolo26: 'موتور دوم: تشخیص ماشین/پلاک و کاراکترها با YOLO26 بدون NMS؛ سریع‌تر و مقاوم‌تر به تاری و کم‌نوری. اگر مشکلی دیدید، موتور اصلی را برگردانید.',
+  };
+  const el = $('#engineHint');
+  if (el) el.textContent = hints[$('#setEngine') && $('#setEngine').value] || '';
+}
+
+function updateSpeedHint() {
+  const hints = {
+    fast: 'سریع: تشخیص با اندازه‌های کوچک‌تر انجام می‌شود؛ برای دوربین زنده و CPU معمولی بهترین گزینه است (تقریباً ۲ برابر سریع‌تر).',
+    balanced: 'متعادل: تعادل خوبی بین سرعت و خواندن پلاک‌های دورتر.',
+    accurate: 'دقیق: ابتدا با اندازه کامل و در صورت نیاز یکبار دیگر تلاش می‌کند؛ برای عکس‌های سخت و پلاک‌های دور.',
+  };
+  $('#speedHint').textContent = hints[$('#setSpeed').value] || '';
+}
+
+async function saveSettings() {
+  const body = {
+    site_name: $('#setSiteName').value.trim(),
+    capacity: en($('#setCapacity').value),
+    retention_days: en($('#setRetention').value),
+    min_agree: en($('#setMinAgree').value),
+    min_score: en($('#setMinScore').value),
+    camera_min_conf: en($('#setCamMinConf').value),
+    dedupe_seconds: en($('#setDedupe').value),
+    speed_profile: $('#setSpeed').value,
+    engine: $('#setEngine').value,
+    hold_seconds: en($('#setHold')?.value ?? '6'),
+    vote_window: en($('#setVoteWindow')?.value ?? '12'),
+    hold_skip_on_new_plate: $('#setHoldSkip')?.value ?? '1',
+    show_owner_photo: $('#setShowOwnerPhoto')?.checked ? '1' : '0',
+    show_car_photo: $('#setShowCarPhoto')?.checked ? '1' : '0',
+    show_confidence: $('#setShowConfidence')?.checked ? '1' : '0',
+    show_plate_card: $('#setShowPlateCard')?.checked ? '1' : '0',
+  };
+  try {
+    await api('/api/settings', { method: 'PUT', body });
+    const s = await api('/api/settings');
+    $('#siteName').textContent = s.site_name || 'پارکینگ مجتمع';
+    toast('تنظیمات ذخیره شد', 'ok');
+    loadSettings();
+    ez._cfgLoaded = false;
+    if (state.simple) refreshEasy();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ───────────────────────────── modal ───────────────────────────── */
+let _modalSave = null;
+function openModal(title, html, onSave, saveLabel = 'ذخیره') {
+  _modalSave = onSave;
+  const root = $('#modalRoot');
+  root.innerHTML = `<div class="modal-back" id="modalBack">
+    <div class="modal" role="dialog" aria-modal="true">
+      ${onSave ? '' : `<button class="modal-close" id="modalClose">×</button>`}
+      <h2>${esc(title)}</h2>
+      ${html}
+      ${onSave ? `<div class="toolbar"><button class="btn primary" id="modalSave">${esc(saveLabel)}</button>
+        <button class="btn" id="modalClose">انصراف</button></div>` : ''}
+    </div></div>`;
+  const close = () => { root.innerHTML = ''; _modalSave = null; };
+  $('#modalClose')?.addEventListener('click', close);
+  $('#modalBack')?.addEventListener('click', (e) => { if (e.target.id === 'modalBack') close(); });
+  const save = $('#modalSave');
+  if (save) save.addEventListener('click', async () => {
+    try { const ok = await _modalSave?.(); if (ok !== false) close(); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  root.querySelector('input,select,textarea')?.focus();
+}
+
+/* ───────────────────────────── global events ───────────────────────────── */
+function bind() {
+  $$('.side-nav button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+  $('#hamburger')?.addEventListener('click', openSide);
+  $('#sideClose')?.addEventListener('click', closeSide);
+  $('#sideBackdrop')?.addEventListener('click', closeSide);
+  $$('[data-goto]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.goto)));
+
+  $('#btnAddCam')?.addEventListener('click', () => openCamModal());
+  $('#btnAddCamQuick')?.addEventListener('click', () => openCamModal());
+  $('#btnRefreshCams')?.addEventListener('click', () => { loadCameras(); if (state.view === 'cameras') loadCamerasTable(); });
+
+  // اگر آدرس امن نیست (با IP باز شده)، همان اول به اپراتور بگوییم — نه بعد از کلیک
+  (function warnIfWebcamCannotWork() {
+    const req = camRequirement();
+    if (!req.ok || !navigator.mediaDevices?.getUserMedia) {
+      const msg = req.secure === false
+        ? 'این مرورگر از دوربین پشتیبانی نمی‌کند.'
+        : `وب‌کم فقط روی <b dir="ltr">http://localhost:8000</b> کار می‌کند — صفحه با <b dir="ltr">${esc(req.host)}</b> باز شده است. برای دوربین گوشی/دوربین IP به «دوربین‌ها» بروید.`;
+      showCamProblem(`<b>وب‌کم روی این آدرس کار نمی‌کند.</b><br>${msg}`);
+    }
+  })();
+  $('#btnCam')?.addEventListener('click', startCamFeed);
+  $('#btnStopCam')?.addEventListener('click', () => stopCamFeed());
+  $('#btnBigStart')?.addEventListener('click', bigStart);
+  $('#btnBigStop')?.addEventListener('click', bigStop);
+  $('#cameraSel')?.addEventListener('change', syncBigButtons);
+  $('#btnHelp')?.addEventListener('click', simpleHelpModal);
+  $('#btnBig')?.addEventListener('click', () => setBig(!state.big));
+  $('#simpleChk')?.addEventListener('change', (e) => { setSimple(e.target.checked); toast(state.simple ? 'حالت ساده روشن شد' : 'همهٔ بخش‌ها نمایش داده می‌شود', 'ok'); });
+  $('#btnSimpleHelp')?.addEventListener('click', simpleHelpModal);
+  $('#btnRefreshErr')?.addEventListener('click', loadErrors);
+  $('#btnClearErr')?.addEventListener('click', async () => {
+    if (!confirm('فهرست خطاها پاک شود؟')) return;
+    try { await api('/api/errors', { method: 'DELETE' }); toast('فهرست خطاها پاک شد', 'ok'); loadErrors(); refreshErrBadge(); }
+    catch (e) { toast(humanErr(e), 'err'); }
+  });
+  $('#btnCamHelp')?.addEventListener('click', camHelpModal);
+  // enumerate devices on load so the picker is populated before the first click
+  listCamDevices();
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => listCamDevices());
+  $('#fileImg')?.addEventListener('change', (e) => submitFile(e.target.files[0], false));
+  $('#fileVid')?.addEventListener('change', (e) => submitFile(e.target.files[0], true));
+  $('#btnSample')?.addEventListener('click', async () => {
+    const fd = new FormData();
+    fd.append('session', state.session);
+    fd.append('mode', $('#modeSel')?.value || 'live');
+    try {
+      const out = await api('/api/sample', { method: 'POST', body: fd });
+      if (out.decision) renderDecision(out); else renderPending(out.read, out.plate);
+      if (out.frame) showFrameInBox(frameUrl(out.frame));
+    } catch (e) { toast(e.message, 'err'); }
+  });
+  $('#btnReset')?.addEventListener('click', async () => {
+    const fd = new FormData(); fd.append('session', state.session);
+    await fetch('/api/stream/reset', { method: 'POST', body: fd });
+    state.voteProgress = 0;
+    renderIdle('قرائت‌ها پاک شد', 'آماده دریافت تصویر جدید');
+  });
+  // v1.9.2 — افزودن عکس مالک از کارت نتیجهٔ حالت کامل
+  $('#fcCarAdd')?.addEventListener('click', () => $('#fcPhotoFile')?.click());
+  $('#fcPhotoFile')?.addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const plate = state._fcPlate || '';
+    if (!plate) { toast('اول پلاک خوانده شود', 'err'); return; }
+    const fd = new FormData();
+    fd.append('plate', plate);
+    fd.append('file', f);
+    try {
+      const r = await api('/api/owner-photo', { method: 'POST', body: fd });
+      toast('عکس ذخیره شد', 'ok');
+      if (state.lastDecision) {
+        state.lastDecision.owner_photo = r.photo;
+        if (state.lastDecision.decision && state.lastDecision.decision.resident) {
+          state.lastDecision.decision.resident.photo = r.photo;
+        }
+        renderFullMedia(state.lastDecision);
+      }
+    } catch (err) { toast(err.message || 'ذخیرهٔ عکس ممکن نشد', 'err'); }
+  });
+  $('#btnManualApprove')?.addEventListener('click', () => manualDecision(true));
+  $('#btnManualDeny')?.addEventListener('click', () => manualDecision(false));
+  $('#btnRefreshLog')?.addEventListener('click', loadLog);
+  $('#fPlate')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLog(); });
+  ['fStatus', 'fDir', 'fDays'].forEach((id) => $('#' + id)?.addEventListener('change', loadLog));
+  $('#btnExportLog')?.addEventListener('click', exportLogCsv);
+  $('#btnAddResident')?.addEventListener('click', () => openResidentModal());
+  $('#btnAddVehicle')?.addEventListener('click', () => openVehicleModal());
+  $('#btnSaveSettings')?.addEventListener('click', saveSettings);
+  $('#setSpeed')?.addEventListener('change', updateSpeedHint);
+  $('#btnTestSound')?.addEventListener('click', () => {
+    playObjectionDemo();
+  });
+  $('#btnPurge')?.addEventListener('click', async () => {
+    if (!confirm('تصاویر قدیمی‌تر از مدت نگهداری پاک شوند؟')) return;
+    try { const r = await api('/api/maintenance/purge', { method: 'POST' }); toast('پاک‌سازی انجام شد', 'ok'); } catch (e) { toast(e.message, 'err'); }
+  });
+
+  // sounds page interactions
+  $('#btnUploadSound')?.addEventListener('click', uploadSound);
+  $('#volRange')?.addEventListener('input', async (e) => {
+    const v = Number(e.target.value);
+    $('#volLabel').textContent = fa(Math.round(v * 100)) + '٪';
+    audio.volume = v;
+    state.sound.volume = v;
+    try {
+      await api('/api/settings', { method: 'PUT', body: { sound_volume: String(v) } });
+    } catch (err) { /* ignore */ }
+  });
+}
+
+function playObjectionDemo() {
+  const S = state.sound;
+  const list = [1, 0, 2];
+  let i = 0;
+  const next = () => {
+    if (i >= list.length) return;
+    const st = list[i++];
+    if (st === 0 && S.muted?.['0']) { next(); return; }
+    audio.src = '/sounds/' + encodeURIComponent(soundFileFor(st)) + '?t=' + Date.now();
+    audio.volume = Number(S.volume ?? 0.8);
+    audio.play().catch(() => {});
+    audio.onended = () => setTimeout(next, 300);
+    setTimeout(() => { if (audio.paused) next(); }, 2500);
+  };
+  next();
+}
+
+let manualPlateWired = false;
+function ensureManualPlateInput() {
+  const host = $('#manualPlateHost');
+  if (!host) return;
+  if (!manualPlateWired) {
+    host.innerHTML = plateInputHtml('pi-manual');
+    wirePlateInput('pi-manual');
+    manualPlateWired = true;
+  }
+}
+
+async function manualDecision(approve) {
+  ensureManualPlateInput();
+  const key = plateInputValue('pi-manual');
+  if (!key) return toast('پلاک کامل نیست — هر چهار خانه را کامل کنید', 'err');
+  try {
+    await api('/api/manual', { method: 'POST', body: { key, approve, operator: 'اپراتور' } });
+    toast(approve ? 'ثبت دستی انجام شد' : 'رد دستی ثبت شد', 'ok');
+    $('#manualBox').classList.add('hidden');
+    loadStats(); loadRecent(); loadLog();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ثبت سریع پلاک از پاپ‌آپ «ثبت‌نشده» — همان ورودی بخش‌بندی‌شده */
+function openQuickRegister(prefill = '') {
+  const html = `
+    <div class="lbl" style="margin-bottom:6px">پلاک خودرو</div>
+    ${plateInputHtml('pi-quick', prefill)}
+    <div class="form-grid" style="margin-top:14px">
+      <div><label>نام مالک</label><input id="qrName" type="text" placeholder="مثلاً علی رضایی"></div>
+      <div><label>واحد</label><input id="qrUnit" type="text" placeholder="۱۲"></div>
+      <div><label>مدل خودرو</label><input id="qrMake" type="text" placeholder="پژو 207"></div>
+    </div>
+    <div class="hint">خودرو ثبت می‌شود، مالک به آن وصل می‌شود و مجوز «ساکن» صادر می‌گردد.</div>`;
+  openModal('ثبت سریع خودرو', html, async () => {
+    const key = plateInputValue('pi-quick');
+    if (!key) { toast('پلاک کامل نیست', 'err'); return false; }
+    let residentId = null;
+    const name = $('#qrName').value.trim();
+    if (name) {
+      const r = await api('/api/residents', { method: 'POST', body: { full_name: name, unit: $('#qrUnit').value.trim() } });
+      residentId = r.id;
+    }
+    await api('/api/vehicles', { method: 'POST', body: { plate: key, resident_id: residentId, make: $('#qrMake').value.trim() } });
+    toast('خودرو ثبت شد و مجوز ساکن صادر گردید', 'ok');
+    loadVehicles(); loadResidents(); loadUnregistered(); loadStats();
+    return true;
+  }, 'ثبت و صدور مجوز');
+  wirePlateInput('pi-quick');
+  setTimeout(() => $('#pi-quick-a')?.focus(), 60);
+}
+
+
+/* ═══════════════ ورودی پلاک بخش‌بندی‌شده (ثبت راحت پلاک) ═══════════════
+   چهار خانه: ۲ رقم | حرف | ۳ رقم | کد استان  — با پیشروی خودکار.
+   خروجی: canonical انگلیسی مثل "28-ی-689-23"                          */
+const PLATE_LETTERS = ['ب', 'ج', 'د', 'س', 'ص', 'ط', 'ق', 'ل', 'م', 'ن', 'و', 'ه', 'ی'];
+const MORE_PLATE_LETTERS = ['ت', 'ع', 'الف', 'پ', 'ث', 'ک', 'ژ', 'گ', 'ز', 'ش'];
+
+function plateInputHtml(idPrefix, initial = '') {
+  const p = plateParts(initial) || {};
+  const cell = (cls, name, label, val, maxlen) => `
+    <div class="pi-cell ${cls}" data-cell="${name}">
+      <label>${label}</label>
+      <input id="${idPrefix}-${name}" data-pi="${name}" type="text" inputmode="numeric" autocomplete="off"
+             maxlength="${maxlen}" value="${esc(val || '')}" placeholder="">
+    </div>`;
+  // visual order (LTR) matches a real Iranian plate: [province] [3 digits] [letter] [2 digits]
+  return `<div class="plate-input" id="${idPrefix}">
+      ${cell('', 'code', 'کد استان', p.code, 2)}
+      ${cell('', 'c', '۳ رقم', p.c, 3)}
+      ${cell('pi-letter', 'letter', 'حرف', p.letter, 1)}
+      ${cell('', 'a', '۲ رقم', p.a, 2)}
+    </div>
+    <div class="plate-preview" id="${idPrefix}-preview"></div>
+    <div class="plate-keys" id="${idPrefix}-keys">
+      ${PLATE_LETTERS.map((l) => `<button type="button" data-pk="${l}">${l}</button>`).join('')}
+      ${MORE_PLATE_LETTERS.map((l) => `<button type="button" data-pk="${l}" style="opacity:.55">${l}</button>`).join('')}
+    </div>`;
+}
+
+function plateInputValue(idPrefix) {
+  const g = (n) => ($('#' + idPrefix + '-' + n)?.value || '').trim();
+  const digits = (s) => en(s).replace(/\D/g, '');
+  const a = digits(g('a')), c = digits(g('c')), code = digits(g('code'));
+  const letter = g('letter').slice(0, 2);
+  if (a.length !== 2 || !letter || c.length !== 3 || code.length !== 2) return null;
+  return `${a}-${letter}-${c}-${code}`;
+}
+
+function plateInputText(idPrefix) {
+  const v = plateInputValue(idPrefix);
+  if (!v) return '';
+  const parts = v.split('-');
+  return fa(`${parts[0]} ${parts[1]} ${parts[2]} - ${parts[3]}`);
+}
+
+/* پیشروی خودکار + پیش‌نمایش زنده + رنگ‌بندی خانه‌ها */
+function wirePlateInput(idPrefix) {
+  const root = $('#' + idPrefix);
+  if (!root) return;
+  const inputs = $$('input', root);
+  const order = ['a', 'letter', 'c', 'code'];
+
+  const refresh = () => {
+    const p = plateParts((() => {
+      const v = plateInputValue(idPrefix);
+      return v || '';
+    })());
+    const keys = (() => {
+      const g = (n) => ($('#' + idPrefix + '-' + n)?.value || '').trim();
+      const digits = (x) => en(x).replace(/\D/g, '');
+      return g('a').replace(/\D/g, '').length === 2 && g('letter') && g('c').replace(/\D/g, '').length === 3 && g('code').replace(/\D/g, '').length === 2
+        ? 'ok' : 'part';
+    })();
+    order.forEach((n) => {
+      const cell = $(`[data-cell="${n}"]`, root);
+      const val = (root.querySelector(`#${idPrefix}-${n}`).value || '').trim();
+      const want = n === 'letter' ? val.length >= 1 : val.length === (n === 'a' || n === 'code' ? 2 : n === 'c' ? 3 : 1);
+      cell.classList.toggle('good', want);
+      cell.classList.toggle('bad', val.length > 0 && !want && keys === 'part');
+    });
+    const prev = $('#' + idPrefix + '-preview');
+    if (prev) {
+      const txt = plateInputText(idPrefix);
+      prev.innerHTML = txt
+        ? `<div class="plate-wrap">${plateWidgetHtml(txt, { size: 'sm', plain: true })}</div>`
+        : '<span class="hint">پلاک را در چهار خانه وارد کنید — پیش‌نمایش همان‌جا ساخته می‌شود</span>';
+    }
+  };
+
+  const next = (name) => {
+    const i = order.indexOf(name);
+    if (i >= 0 && i < order.length - 1) $('#' + idPrefix + '-' + order[i + 1])?.focus();
+  };
+
+  inputs.forEach((inp) => {
+    inp.addEventListener('input', (e) => {
+      const name = inp.dataset.pi;
+      let v = en(e.target.value);
+      if (name === 'letter') {
+        v = v.replace(/[^\u0600-\u06FFA-Za-z]/g, '').slice(0, 2);
+        // common latin look-alikes people type by mistake
+        v = v.replace(/B/gi, 'ب').replace(/[Nn]/g, 'ن').replace(/[Ww]/g, 'و').replace(/[Hh]/g, 'ه').replace(/[Yy]/g, 'ی');
+      } else {
+        v = v.replace(/\D/g, '').slice(0, name === 'c' ? 3 : 2);
+      }
+      e.target.value = v;
+      const max = name === 'c' ? 3 : 2;
+      if (name === 'letter' ? v.length >= 1 : v.length === max) next(name);
+      refresh();
+    });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !inp.value) {
+        const i = order.indexOf(inp.dataset.pi);
+        if (i > 0) { const prev = $('#' + idPrefix + '-' + order[i - 1]); prev?.focus(); prev?.select?.(); }
+      }
+      if (e.key === 'Enter') ($('#modalSave') || $('#' + idPrefix + '-save'))?.click();
+    });
+    inp.addEventListener('paste', (e) => {
+      const txt = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+      const p = plateParts(txt);
+      if (p) {
+        e.preventDefault();
+        $('#' + idPrefix + '-a').value = p.a;
+        $('#' + idPrefix + '-letter').value = p.letter;
+        $('#' + idPrefix + '-c').value = p.c;
+        $('#' + idPrefix + '-code').value = p.code;
+        refresh();
+        $('#' + idPrefix + '-code').focus();
+      }
+    });
+    inp.addEventListener('focus', (e) => e.target.select());
+  });
+
+  // Persian letter keyboard chips
+  $$('[data-pk]', $('#' + idPrefix + '-keys') || root.parentElement).forEach((b) => {
+    b.addEventListener('click', () => {
+      const li = $('#' + idPrefix + '-letter');
+      li.value = b.dataset.pk;
+      li.dispatchEvent(new Event('input', { bubbles: true }));
+      $('#' + idPrefix + '-c').focus();
+    });
+  });
+  refresh();
+}
+
+/* ───────────────────────────── modals: camera / resident / vehicle ───────────────────────────── */
+function openCamModal(cam = null) {
+  const c = cam || {};
+  const opts = (v, cur) => ['rtsp', 'http', 'mjpeg', 'file', 'webcam'].map((t) => `<option value="${t}" ${t === (cur || 'rtsp') ? 'selected' : ''}>${CAM_TYPE_LABEL[t]}</option>`).join('');
+  const dir = (v, cur) => [['entry', 'ورود'], ['exit', 'خروج'], ['both', 'دوجهته']].map(([k, l]) => `<option value="${k}" ${k === (cur || 'entry') ? 'selected' : ''}>${l}</option>`).join('');
+  const html = `
+    <div class="form-grid">
+      <div><label>نام دوربین</label><input id="camName" type="text" value="${esc(c.name || '')}" placeholder="دوربین ورودی"></div>
+      <div><label>نوع</label><select id="camType">${opts('type', c.type)}</select></div>
+      <div><label>جهت</label><select id="camDir">${dir('dir', c.direction)}</select></div>
+      <div><label>فاصله تحلیل (ثانیه)</label><input id="camInterval" type="number" step="0.1" min="0.2" value="${c.interval_s ?? 1}"></div>
+      <div><label>توقف بعد از تصمیم (ثانیه)</label><input id="camCooldown" type="number" step="0.5" min="0" value="${c.cooldown_s ?? 6}"></div>
+    </div>
+    <div style="margin-top:12px"><label class="lbl">آدرس کامل (RTSP / HTTP / MJPEG / وب‌کم)</label>
+      <input id="camUrl" type="text" dir="ltr" value="${esc(c.url || '')}" placeholder="rtsp://admin:PASSWORD@192.168.1.64:554/Streaming/Channels/101"></div>
+    <div class="toolbar" style="margin-top:10px">
+      ${CAM_PRESETS.map((p) => `<button class="btn sm ghost" data-preset="${p.key}">${p.label}</button>`).join('')}
+    </div>
+    <details class="cam-rtsp-help" style="margin-top:12px">
+      <summary>آدرس RTSP برندهای رایج (راهنمای سریع)</summary>
+      <table class="tight" style="margin-top:8px">
+        <thead><tr><th>برند</th><th>آدرس اصلی</th><th>آدرس فرعی (سبک‌تر)</th></tr></thead>
+        <tbody>
+          <tr><td>Hikvision / HiLook</td><td dir="ltr">rtsp://admin:PASS@IP:554/Streaming/Channels/101</td><td dir="ltr">…/Channels/102</td></tr>
+          <tr><td>Dahua / Imou</td><td dir="ltr">rtsp://admin:PASS@IP:554/cam/realmonitor?channel=1&amp;subtype=0</td><td dir="ltr">…&amp;subtype=1</td></tr>
+          <tr><td>Axis</td><td dir="ltr">rtsp://admin:PASS@IP:554/axis-media/media.amp</td><td dir="ltr">همان + ?resolution=1280x720</td></tr>
+          <tr><td>TP-Link Tapo / VIGI</td><td dir="ltr">rtsp://user:pass@IP:554/stream1</td><td dir="ltr">…/stream2</td></tr>
+          <tr><td>Reolink</td><td dir="ltr">rtsp://admin:PASS@IP:554/h264Preview_01_main</td><td dir="ltr">…_01_sub</td></tr>
+          <tr><td>Uniview</td><td dir="ltr">rtsp://admin:PASS@IP:554/unicast/c1/s0/live</td><td dir="ltr">…/c1/s1/live</td></tr>
+          <tr><td>ONVIF عمومی</td><td dir="ltr">rtsp://user:pass@IP:554/onvif1</td><td dir="ltr">…/onvif2</td></tr>
+        </tbody>
+      </table>
+      <div class="hint" style="margin-top:8px">
+        IP و PASS را با مال خودتان عوض کنید. اگر رمز کاراکتر خاص دارد، کدگذاری کنید:
+        <span dir="ltr">@ → %40</span> · <span dir="ltr">: → %3A</span> · <span dir="ltr">/ → %2F</span> · <span dir="ltr"># → %23</span>.
+        آدرس را اول در <b>VLC</b> تست کنید (برای RTSP) یا در مرورگر (برای HTTP/MJPEG).
+        راهنمای کامل و قدم‌به‌قدم: فایل <b>راهنمای-دوربین-IP.md</b> کنار برنامه.
+      </div>
+    </details>
+    <div style="margin-top:14px"><label class="lbl">یادداشت (اختیاری)</label><input id="camNote" type="text" value="${esc(c.note || '')}"></div>
+    <div class="note" style="margin-top:14px">آدرس را از نرم‌افزار دوربین یا برچسب زیر آن بردارید. اگر رمز گذاشته‌اید،
+      آن را در قالب <span dir="ltr">user:pass@</span> در آدرس بنویسید. پس از ذخیره، «اتصال» را بزنید تا تصویر زنده ظاهر شود.</div>
+    <div class="phone-hint" style="margin-top:12px">
+      <b>دوربین گوشی؟</b> روی گوشی برنامهٔ <b>IP Webcam</b> (اندروید) یا <b>DroidCam</b> (اندروید/iOS) را نصب کنید،
+      «Start server» را بزنید و آدرسی که برنامه نشان می‌دهد را همین‌جا بگذارید
+      (<span dir="ltr">http://192.168.x.x:8080/video</span> برای IP Webcam،
+      <span dir="ltr">http://192.168.x.x:4747/video</span> برای DroidCam).
+      گوشی و کامپیوتر باید به <b>یک وای‌فای</b> وصل باشند.
+      <div class="toolbar" style="margin-top:10px"><button type="button" class="btn sm ghost" id="btnPhoneHelp">راهنمای کامل دوربین گوشی</button></div>
+    </div>`;
+  openModal(c.id ? 'ویرایش دوربین' : 'افزودن دوربین IP', html, async () => {
+    const body = {
+      name: $('#camName').value.trim(),
+      type: $('#camType').value,
+      url: $('#camUrl').value.trim(),
+      direction: $('#camDir').value,
+      interval_s: Number($('#camInterval').value) || 1,
+      cooldown_s: Number($('#camCooldown').value) || 6,
+      note: $('#camNote').value.trim(),
+    };
+    if (!body.name || !body.url) { toast('نام و آدرس دوربین لازم است', 'err'); return false; }
+    if (c.id) await api(`/api/cameras/${c.id}`, { method: 'PUT', body });
+    else await api('/api/cameras', { method: 'POST', body });
+    toast('دوربین ذخیره شد', 'ok');
+    loadCameras(); if (state.view === 'cameras') loadCamerasTable();
+    return true;
+  }, 'ذخیره');
+
+  $$('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+    const p = CAM_PRESETS.find((x) => x.key === b.dataset.preset);
+    $('#camUrl').value = p.url;
+    $('#camType').value = p.type;
+    $('#camUrl').focus();
+    if (p.url.includes('PHONE-IP')) toast('PHONE-IP را با آدرس IP گوشی عوض کنید (در برنامهٔ گوشی نوشته شده)', 'ok');
+  }));
+  $('#btnPhoneHelp')?.addEventListener('click', phoneCamHelp);
+}
+
+/* ═══════════ راهنمای دوربین گوشی به‌عنوان دوربین IP ═══════════ */
+async function phoneCamHelp() {
+  let lan = [];
+  try { const h = await api('/api/health'); lan = h.lan_addresses || []; } catch { /* offline */ }
+  const ip = lan[0] || '192.168.x.x';
+  const ph = 'PHONE-IP';
+  const rows = [
+    ['Android — IP Webcam (پیشنهادی)', `http://${ph}:8080/video`],
+    ['Android / iOS — DroidCam', `http://${ph}:4747/video`],
+    ['iOS — Live Reporter / برنامه‌های RTSP', `rtsp://${ph}:8554/live`],
+  ].map(([k, v]) => `<tr><td>${k}</td><td style="direction:ltr;text-align:start">${v}</td></tr>`).join('');
+  const html = `
+    <div class="warn-note" style="margin-bottom:12px">
+      <b>IP گوشی</b> را از خودِ برنامهٔ گوشی بردارید (روی صفحهٔ گوشی نوشته، مثل <span dir="ltr">http://192.168.1.45:8080</span>)؛
+      همان عدد را جای <span dir="ltr">PHONE-IP</span> بگذارید و <span dir="ltr">/video</span> را آخرش بنویسید.
+      <div class="hint" style="margin-top:6px">
+        IP خودِ این کامپیوتر (برای باز کردن داشبورد از گوشی/تبلت): <b dir="ltr">${esc(ip)}</b> ← آدرس
+        <span dir="ltr">http://${esc(ip)}:8000</span> را در مرورگر گوشی باز کنید.
+        گوشی و کامپیوتر باید روی <b>یک وای‌فای</b> باشند.${lan.length > 1 ? ' آدرس‌های دیگر این کامپیوتر: ' + lan.slice(1).map((a) => `<span dir="ltr">${esc(a)}</span>`).join(' ، ') : ''}
+      </div>
+    </div>
+    <div class="table-wrap"><table class="tight"><thead><tr><th>برنامه</th><th>آدرس جریان تصویر</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h3 style="margin-top:16px">مرحله‌به‌مرحله</h3>
+    <ol class="help-list">
+      <li><b>گوشی:</b> برنامهٔ <b>IP Webcam</b> را نصب کنید (Play Store). در تنظیماتش ویدیو را روی <b>1280×720</b> و کیفیت متوسط بگذارید.</li>
+      <li>در پایین برنامه <b>Start server</b> را بزنید. یک آدرس مثل <span dir="ltr">http://192.168.1.45:8080</span> نشان می‌دهد.</li>
+      <li><b>گوشی را در حالت شارژ و روی سه‌پایه/پنجره</b> بگذارید، دوربین را مقابل پلاک خودرو (فاصلهٔ ۲ تا ۵ متر، رو‌به‌رو، بدون لرزش).</li>
+      <li>در اینجا: «دوربین‌ها» → «افزودن دوربین IP» → نوع <b>MJPEG</b> → آدرس <span dir="ltr">http://&lt;IP گوشی&gt;:8080/video</span> → ذخیره.</li>
+      <li>دکمهٔ <b>تست</b> را بزنید؛ اگر «اتصال برقرار است» آمد، <b>اتصال</b> را بزنید تا زنده شود.</li>
+      <li>در گوشی: <b>تنظیمات باتری</b> برنامه را روی «بدون محدودیت / Unrestricted» بگذارید تا در پس‌زمینه خواب نرود.</li>
+    </ol>
+    <h3 style="margin-top:14px">اگر وصل نشد</h3>
+    <ol class="help-list">
+      <li>گوشی و کامپیوتر باید روی یک وای‌فای باشند (نه یکی روی دادهٔ همراه).</li>
+      <li>در برنامهٔ گوشی «Local broadcasting» اگر رمز گذاشته‌اید، آن را در آدرس بنویسید: <span dir="ltr">http://user:pass@IP:8080/video</span>.</li>
+      <li>فایروال ویندوز را برای پورت‌های ورودی/خروجی و «شبکهٔ خصوصی» اجازه دهید.</li>
+      <li>در مرورگر گوشی یا کامپیوتر <span dir="ltr">http://&lt;IP گوشی&gt;:8080/video</span> را باز کنید؛ اگر آنجا هم باز نشد، مشکل از شبکه/برنامهٔ گوشی است، نه این برنامه.</li>
+      <li>در «تنظیمات» این سامانه، «حداقل اطمینان دوربین» را کمی پایین بیاورید اگر پلاک‌ها دیر خوانده می‌شوند.</li>
+    </ol>`;
+  openModal('دوربین گوشی', html, null);
+}
+
+function openResidentModal(res = null) {
+  const r = res || {};
+  const html = `<div class="form-grid">
+      <div><label>نام و نام خانوادگی</label><input id="resName" type="text" value="${esc(r.full_name || '')}"></div>
+      <div><label>واحد / طبقه</label><input id="resUnit" type="text" value="${esc(r.unit || '')}" placeholder="واحد ۳ - طبقه اول"></div>
+      <div><label>تلفن</label><input id="resPhone" type="text" dir="ltr" value="${esc(r.phone || '')}"></div>
+      <div><label>نقش</label><select id="resRole">${Object.entries(ROLE_LABEL).map(([k, l]) => `<option value="${k}" ${k === (r.role || 'resident') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    </div>`;
+  openModal(r.id ? 'ویرایش ساکن' : 'ساکن جدید', html, async () => {
+    const body = { full_name: $('#resName').value.trim(), unit: $('#resUnit').value.trim(), phone: $('#resPhone').value.trim(), role: $('#resRole').value };
+    if (!body.full_name) { toast('نام ساکن لازم است', 'err'); return false; }
+    if (r.id) await api(`/api/residents/${r.id}`, { method: 'PUT', body });
+    else await api('/api/residents', { method: 'POST', body });
+    toast('ذخیره شد', 'ok');
+    loadResidents(); loadVehicles();
+    return true;
+  }, 'ذخیره');
+}
+
+function openVehicleModal(veh = null) {
+  const v = veh || {};
+  const html = `
+    <div class="lbl" style="margin-bottom:6px">شماره پلاک</div>
+    ${plateInputHtml('pi-veh', v.plate_display || '')}
+    <div class="form-grid" style="margin-top:14px">
+      <div><label>مالک (ساکن)</label><select id="vehResident"></select></div>
+      <div><label>مدل خودرو</label><input id="vehMake" type="text" value="${esc(v.make || '')}" placeholder="پژو 207"></div>
+      <div><label>رنگ</label><input id="vehColor" type="text" value="${esc(v.color || '')}" placeholder="سفید"></div>
+    </div>
+    <div class="hint">با ثبت خودرو، مجوز «ساکن» به‌صورت خودکار صادر می‌شود. برای مهمان از بخش «مجوزها» تاریخ انقضا بگذارید.</div>`;
+  openModal(v.id ? 'ویرایش خودرو' : 'خودرو جدید', html, async () => {
+    const key = plateInputValue('pi-veh');
+    if (!key) { toast('پلاک کامل نیست — ۲ رقم، حرف، ۳ رقم و کد استان را کامل کنید', 'err'); return false; }
+    const body = {
+      plate: key,
+      resident_id: Number($('#vehResident').value) || null,
+      make: $('#vehMake').value.trim(),
+      color: $('#vehColor').value.trim(),
+    };
+    if (v.id) await api(`/api/vehicles/${v.id}`, { method: 'PUT', body });
+    else await api('/api/vehicles', { method: 'POST', body });
+    toast('خودرو ذخیره شد', 'ok');
+    loadVehicles(); loadResidents(); loadStats();
+    return true;
+  }, 'ذخیره');
+
+  wirePlateInput('pi-veh');
+  api('/api/residents').then((rows) => {
+    const sel = $('#vehResident');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">— بدون مالک (مهمان) —</option>' +
+      rows.map((r) => `<option value="${r.id}" ${r.id === v.resident_id ? 'selected' : ''}>${esc(r.full_name)}${r.unit ? ' (' + esc(r.unit) + ')' : ''}</option>`).join('');
+  }).catch(() => {});
+  setTimeout(() => $('#pi-veh-a')?.focus(), 60);
+}
+
+/* ───────────────────────────── مودال مجوزها ───────────────────────────── */
+function openPermitModal(veh) {
+  const today = new Date().toISOString().slice(0, 10);
+  const html = `
+    <div class="form-grid">
+      <div><label>نوع مجوز</label>
+        <select id="pmKind">
+          <option value="ساکن">ساکن — دائمی</option>
+          <option value="مهمان">مهمان — موقت</option>
+          <option value="روزانه">روزانه</option>
+        </select></div>
+      <div><label>تاریخ انقضا (اختیاری)</label><input id="pmValidTo" type="date" value=""></div>
+      <div><label>سقف تعداد تردد (اختیاری)</label><input id="pmMax" type="number" min="1" placeholder="بی‌نهایت"></div>
+      <div><label>توضیح</label><input id="pmNote" type="text" placeholder="مثلاً مهمان واحد ۳"></div>
+    </div>
+    <div class="hint">اگر تاریخ انقضا خالی بماند، مجوز دائمی است. مجوز «مهمان» را می‌توانید با تاریخ یا سقف تردد محدود کنید.</div>`;
+  openModal(`مجوز جدید برای ${veh.plate_display || ''}`, html, async () => {
+    const validTo = $('#pmValidTo').value || null;
+    const max = $('#pmMax').value ? Number($('#pmMax').value) : null;
+    await api('/api/permits', { method: 'POST', body: {
+      vehicle_id: veh.id, kind: $('#pmKind').value, valid_to: validTo, max_entries: max, note: $('#pmNote').value.trim(),
+    } });
+    toast('مجوز صادر شد', 'ok');
+    loadVehicles();
+    return true;
+  }, 'صدور مجوز');
+}
+
+/* ───────────────────────────── مودال مجوزهای یک خودرو ───────────────────────────── */
+async function openPermitsListModal(veh) {
+  const rows = await api('/api/permits?vehicle_id=' + veh.id);
+  const list = rows.length ? rows.map((p) => {
+    const expired = p.valid_to && p.valid_to < new Date().toISOString().slice(0, 10);
+    return `<tr>
+      <td><span class="chip ${p.allowed ? (expired ? 's2' : 'ok') : 'muted'}">${esc(p.kind || '')}</span></td>
+      <td class="small">${p.valid_to ? fmtTime(p.valid_to) : 'دائمی'}</td>
+      <td class="num">${p.max_entries ?? '—'}</td>
+      <td class="num">${fa(p.entries_used ?? 0)}</td>
+      <td class="small wrap">${esc(p.note || '')}</td>
+      <td class="acts"><button class="btn sm ghost" data-permit-del="${p.id}" title="حذف">🗑</button></td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="6" class="empty">مجوزی ثبت نشده است</td></tr>';
+  const html = `<div class="table-wrap"><table class="tight">
+      <thead><tr><th>نوع</th><th>انقضا</th><th>سقف</th><th>استفاده</th><th>توضیح</th><th></th></tr></thead>
+      <tbody>${list}</tbody></table></div>
+    <div class="toolbar"><button class="btn primary sm" id="pmAdd">+ مجوز جدید</button></div>`;
+  openModal(`مجوزهای ${veh.plate_display || ''}`, html, null);
+  $('#pmAdd')?.addEventListener('click', () => { $('#modalRoot').innerHTML = ''; openPermitModal(veh); });
+}
+
+/* ───────────────────────────── delegated clicks ───────────────────────────── */
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-act],[data-res-edit],[data-res-del],[data-veh-edit],[data-veh-del],[data-veh-toggle],[data-veh-permits],[data-permit-del],[data-unreg-resolve],[data-unreg-add],[data-snd-state],[data-snd-play],[data-play-file],[data-del-file],[data-snd-mute]');
+  if (!t) return;
+  const d = t.dataset;
+
+  if (d.act) {
+    const id = Number(d.id);
+    if (d.act === 'start') return startCam(id);
+    if (d.act === 'stop') return stopCam(id);
+    if (d.act === 'scan') return scanCamNow(id);
+    if (d.act === 'test') return testCam(id);
+    if (d.act === 'del') {
+      if (!confirm('این دوربین حذف شود؟')) return;
+      try { await api(`/api/cameras/${id}`, { method: 'DELETE' }); toast('حذف شد', 'ok'); loadCameras(); loadCamerasTable(); }
+      catch (err) { toast(err.message, 'err'); }
+      return;
+    }
+    if (d.act === 'edit') {
+      const cam = state.cams.find((c) => c.id === id);
+      return openCamModal(cam);
+    }
+  }
+  if (d.resEdit) {
+    const rows = await api('/api/residents');
+    return openResidentModal(rows.find((r) => r.id === Number(d.resEdit)));
+  }
+  if (d.resDel) {
+    if (!confirm('این ساکن حذف شود؟')) return;
+    try { await api(`/api/residents/${d.resDel}`, { method: 'DELETE' }); toast('حذف شد', 'ok'); loadResidents(); loadVehicles(); }
+    catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (d.vehPermits) {
+    const rows = await api('/api/vehicles');
+    const v = rows.find((x) => x.id === Number(d.vehPermits));
+    if (v) return openPermitsListModal(v);
+  }
+  if (d.permitDel) {
+    if (!confirm('این مجوز حذف شود؟')) return;
+    try { await api(`/api/permits/${d.permitDel}`, { method: 'DELETE' }); toast('مجوز حذف شد', 'ok'); $('#modalRoot').innerHTML = ''; loadVehicles(); }
+    catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (d.vehEdit) {
+    const rows = await api('/api/vehicles');
+    return openVehicleModal(rows.find((v) => v.id === Number(d.vehEdit)));
+  }
+  if (d.vehToggle) {
+    const rows = await api('/api/vehicles');
+    const v = rows.find((x) => x.id === Number(d.vehToggle));
+    if (!v) return;
+    try {
+      await api(`/api/vehicles/${v.id}`, { method: 'PUT', body: { blocked: v.blocked ? 0 : 1, block_reason: v.blocked ? '' : 'مسدود شده توسط اپراتور' } });
+      toast(v.blocked ? 'مسدودی برداشته شد' : 'خودرو مسدود شد', 'ok');
+      loadVehicles();
+    } catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (d.vehDel) {
+    if (!confirm('این خودرو حذف شود؟')) return;
+    try { await api(`/api/vehicles/${d.vehDel}`, { method: 'DELETE' }); toast('حذف شد', 'ok'); loadVehicles(); loadStats(); }
+    catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (d.unregAdd) {
+    $('#modalRoot').innerHTML = '';
+    return openQuickRegister(d.plate || '');
+  }
+  if (d.unregResolve) {
+    try { await api(`/api/unregistered/${d.unregResolve}/resolve`, { method: 'POST' }); loadUnregistered(); }
+    catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (d.sndPlay) return playFile(soundFileFor(Number(d.sndPlay)));
+  if (d.playFile) return playFile(d.playFile);
+  if (d.delFile) {
+    if (!confirm('این صدای شخصی حذف شود؟')) return;
+    try { await api(`/api/sounds/${encodeURIComponent(d.delFile)}`, { method: 'DELETE' }); toast('حذف شد', 'ok'); loadSoundsPage(); }
+    catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.dataset?.sndState) {
+    await setSoundState(t.dataset.sndState, t.value);
+  }
+  if (t.dataset?.sndMute) {
+    try {
+      await api('/api/sounds/mute', { method: 'POST', body: { state: Number(t.dataset.sndMute), muted: t.checked ? '1' : '0' } });
+      await loadSounds();
+      toast(t.checked ? 'صدای غیرمجاز بی‌صدا شد' : 'صدای غیرمجاز روشن شد', 'ok');
+    } catch (e) { toast(e.message, 'err'); t.checked = !t.checked; }
+  }
+});
+
+/* ───────────────────────────── boot ───────────────────────────── */
+function startClock() {
+  const tickClock = () => {
+    const el = $('#clock');
+    if (el) el.textContent = new Intl.DateTimeFormat('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date());
+  };
+  tickClock();
+  setInterval(tickClock, 1000);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   حالت ساده (v1.9.0) — یک صفحهٔ مستقل و مینیمال
+   سه چیز: دوربین · نتیجه و ثبت پلاک · سابقهٔ پلاک‌ها. هیچ چیز اضافه‌ای نیست.
+   منطق: همان مسیر رأی‌گیری و تصمیم سرور استفاده می‌شود؛ این‌جا فقط نمایش و
+   یک دکمهٔ «تأیید و ثبت» که با یک درخواست، ساکن + خودرو + مجوز + تردد را می‌سازد.
+   ═══════════════════════════════════════════════════════════════════════════ */
+const ez = {
+  active: false,          // آیا وب‌کم ساده روشن است
+  camId: null,            // دوربین IP انتخاب‌شده (یا null = وب‌کم همین دستگاه)
+  busy: false,
+  timer: null,
+  backoff: { ms: 400, min: 400, max: 1400, errs: 0 },
+  session: 'ez-' + Math.random().toString(36).slice(2, 9),
+  lastKey: '',            // پلاکی که فرم برایش باز است
+  lastOut: null,
+  lastEventId: 0,         // برای دوربین IP: آخرین رویدادی که نشان داده شد
+  // v1.9.2 — «چند ثانیه صبر»: بعد از تصمیم، نتیجه به‌اندازهٔ hold_seconds روی صفحه
+  // می‌ماند تا کاربر نام، عکس و دقت را ببیند. در این مدت فریم‌ها خوانده و رأی‌گیری
+  // می‌شوند ولی نتیجهٔ تازه‌ای ثبت/نمایش داده نمی‌شود.
+  hold: null,             // {until, key, timer, raf}
+  holdCfg: { seconds: 6, skipNewPlate: true, showOwnerPhoto: true, showCarPhoto: true,
+             showConfidence: true, showPlateCard: true },
+  lastPhotoKey: '',
+};
+
+/* ————————————————————— v1.9.2: خواندن تنظیمات «صبر» از سرور ————————————————————— */
+async function ezLoadHoldCfg() {
+  try {
+    const s = await api('/api/settings');
+    ez.holdCfg = {
+      seconds: Number(s.hold_seconds ?? 6),
+      skipNewPlate: String(s.hold_skip_on_new_plate ?? '1') === '1',
+      showOwnerPhoto: String(s.show_owner_photo ?? '1') === '1',
+      showCarPhoto: String(s.show_car_photo ?? '1') === '1',
+      showConfidence: String(s.show_confidence ?? '1') === '1',
+      showPlateCard: String(s.show_plate_card ?? '1') === '1',
+    };
+    if (ez.holdCfg.showPlateCard === false) $('#ezPlateWrap')?.classList.add('hidden');
+  } catch { /* بی‌صدا: مقادیر پیش‌فرض می‌مانند */ }
+}
+
+function ezShow() {
+  // فقط وقتی body.simple باشد دیده می‌شود؛ CSS کار نمایش را انجام می‌دهد
+  if (state.simple) refreshEasy();
+}
+
+/* ————————————————————— انتخاب دوربین ————————————————————— */
+async function ezLoadCams() {
+  const sel = $('#ezCamSel');
+  if (!sel) return;
+  const cur = sel.value || (ez.camId ? 'cam:' + ez.camId : 'webcam');
+  const paint = (devs, cams) => {
+    const webOpts = devs.length
+      ? devs.map((d, i) => `<option value="dev:${esc(d.deviceId)}">وب‌کم ${fa(i + 1)}${d.label ? ' — ' + esc(d.label.replace(/\s*\(.*?\)\s*$/, '')) : ''}</option>`).join('')
+      : `<option value="webcam">وب‌کم این دستگاه</option>`;
+    sel.innerHTML = webOpts + (cams || []).map((c) => `<option value="cam:${c.id}">${esc(c.name)}</option>`).join('');
+    if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+    else if (sel.options.length) sel.value = sel.options[0].value;
+  };
+  // 1) دوربین‌های IP را بی‌درنگ پر کن (تا منو هیچ‌وقت خالی نماند)
+  let cams = [];
+  try { cams = await api('/api/cameras'); state.cams = cams; } catch { /* بی‌صدا */ }
+  paint([], cams);
+  // 2) وب‌کم‌های این دستگاه: ممکن است مرورگر تا اجازهٔ دوربین معطل بماند، پس
+  //    با سقف زمانی کوتاه صبر می‌کنیم و منو را دوباره با فهرست واقعی می‌سازیم
+  let devs = [];
+  try {
+    if (navigator.mediaDevices?.enumerateDevices) {
+      const all = await Promise.race([
+        navigator.mediaDevices.enumerateDevices(),
+        new Promise((res) => setTimeout(() => res([]), 2500)),
+      ]);
+      devs = (all || []).filter((d) => d.kind === 'videoinput');
+    }
+  } catch { /* بدون فهرست دستگاه هم ادامه می‌دهیم */ }
+  if (devs.length) paint(devs, cams);
+}
+
+async function ezStart() {
+  const val = $('#ezCamSel')?.value || 'webcam';
+  ezHideProblem();
+  $('#ezStart').disabled = true;
+  if (val.startsWith('cam:')) {
+    const id = Number(val.slice(4));
+    ez.camId = id;
+    try {
+      await api(`/api/cameras/${id}/start`, { method: 'POST' });
+      ez.active = true;
+      ezSetLive('در حال اتصال…', true);
+      $('#ezStop').disabled = false;
+      ezShowCamImage(true);
+      ez.lastEventId = await ezLatestEventId();
+      ezSchedule();
+    } catch (e) {
+      ez.active = false;
+      ezProblem('دوربین وصل نشد', humanErr(e));
+      $('#ezStart').disabled = false;
+      logError('دوربین', 'روشن کردن دوربین ممکن نشد', (e && e.message) || String(e), 'cam_connect');
+    }
+    return;
+  }
+  // ---- وب‌کم همین دستگاه ----
+  ez.camId = null;
+  const req = camRequirement();
+  if (!req.ok || !navigator.mediaDevices?.getUserMedia) {
+    ezProblem('وب‌کم روی این آدرس کار نمی‌کند',
+      `برنامه را از http://localhost:8000 یا https باز کنید (نه از ${req.host}). مرورگرها روی آدرس IP اجازهٔ دوربین نمی‌دهند.`);
+    $('#ezStart').disabled = false;
+    return;
+  }
+  // اگر کاربر یک وب‌کم مشخص (از میان چند وب‌کم) انتخاب کرده باشد
+  const wantDev = val.startsWith('dev:') ? val.slice(4) : '';
+  ezSetLive('در حال باز کردن دوربین…', true);
+  const slow = setTimeout(() => {
+    // مرورگر منتظر اجازهٔ کاربر است — به او بگوییم کجا را نگاه کند
+    ezProblem('مرورگر منتظر اجازهٔ دوربین است',
+      'بالای صفحه (نوار آدرس) روی آیکون دوربین یا 🔒 بزنید و «اجازه دادن» را انتخاب کنید. اگر پنجره‌ای باز نشد، یک بار F5 بزنید.');
+  }, 4000);
+  try {
+    const stream = await ezOpenUserCamera(wantDev);
+    clearTimeout(slow);
+    ezHideProblem();
+    const video = $('#ezVideo');
+    video.srcObject = stream;
+    video.srcObject.__ezOwned = true;
+    video.classList.remove('hidden');
+    video.muted = true;
+    video.setAttribute('playsinline', '');
+    $('#ezVideoPh')?.classList.add('hidden');
+    try { await video.play(); } catch { /* autoplay may settle */ }
+    const track = stream.getVideoTracks()[0];
+    ez.active = true;
+    ezSetLive('زنده', true);
+    $('#ezStop').disabled = false;
+    ez.backoff.ms = ez.backoff.min; ez.backoff.errs = 0;
+    ezSchedule();
+    const lbl = (track?.label || '').replace(/\s*\(.*?\)\s*$/, '');
+    toast(lbl ? `وب‌کم فعال شد (${lbl})` : 'وب‌کم فعال شد — خودرو را مقابل آن نگه دارید', 'ok');
+    ezLoadCams();            // برچسب دستگاه‌ها بعد از اجازه مشخص می‌شود
+  } catch (e) {
+    clearTimeout(slow);
+    const [title, help] = camErrText(e);
+    ezProblem(title, help);
+    ezSetLive('خاموش', false);
+    $('#ezStart').disabled = false;
+    logError('دوربین', title, (e && (e.name || e.message)) || String(e), 'webcam', help);
+  }
+}
+
+/* باز کردن وب‌کم با زنجیرهٔ جایگزین: اگر محدودیت سخت‌گیرانه رد شد، ساده‌تر امتحان می‌کنیم
+   تا کاربر هیچ‌وقت با «وب‌کم باز نشد» تنها نماند. */
+async function ezOpenUserCamera(deviceId = '') {
+  const md = navigator.mediaDevices;
+  const tries = deviceId
+    ? [{ video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+       { video: { deviceId: deviceId }, audio: false },
+       { video: true, audio: false }]
+    : [{ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+       { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+       { video: true, audio: false }];
+  let lastErr = null;
+  for (const c of tries) {
+    try { return await md.getUserMedia(c); }
+    catch (e) { lastErr = e;
+      // این دو خطا با ساده‌تر کردن محدودیت درست نمی‌شوند: اجازه یا نبودِ دستگاه
+      if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError', 'NotFoundError', 'DevicesNotFoundError'].includes(e && e.name)) throw e;
+    }
+  }
+  throw lastErr || new Error('وب‌کم باز نشد');
+}
+
+/* برای دوربین IP: تصویر زنده از فریم ورکر (هر ~۷۰۰ms تازه می‌شود) */
+function ezShowCamImage(on) {
+  if (!ez.camId) return;
+  const box = $('#ezVideoBox');
+  if (!box) return;
+  let img = $('#ezCamImg');
+  if (on) {
+    if (!img) {
+      img = document.createElement('img');
+      img.id = 'ezCamImg'; img.alt = '';
+      box.appendChild(img);
+    }
+    img.classList.remove('hidden');
+    $('#ezVideoPh')?.classList.add('hidden');
+    img.src = `/api/cameras/${ez.camId}/frame?t=${Date.now()}`;
+    clearInterval(ez._camImg);
+    ez._camImg = setInterval(() => {
+      if (!ez.active || !ez.camId) return;
+      const el = $('#ezCamImg');
+      if (el) el.src = `/api/cameras/${ez.camId}/frame?t=${Date.now()}`;
+    }, 700);
+    api('/api/cameras').then((cams) => {
+      const c = (cams || []).find((x) => Number(x.id) === Number(ez.camId));
+      if (c) {
+        $('#ezCamTitle').textContent = c.name || 'دوربین';
+        const st = (c.status || {}).state;
+        ezSetLive(st === 'live' ? 'زنده' : st === 'error' ? 'وصل نشد' : 'در حال اتصال…', st === 'live');
+        if (st === 'error') ezProblem('دوربین وصل نشد', 'آدرس دوربین و شبکه را بررسی کنید (تنظیمات ← دوربین‌ها).');
+      }
+    }).catch(() => {});
+  } else {
+    clearInterval(ez._camImg);
+    if (img) img.classList.add('hidden');
+  }
+}
+
+async function ezLatestEventId() {
+  try {
+    const rows = await api('/api/events?limit=1');
+    return rows.length ? Number(rows[0].id) : 0;
+  } catch { return 0; }
+}
+
+/* دوربین IP: تصمیم‌ها را ورکر می‌سازد؛ ما فقط آخرین رویداد تازه را نشان می‌دهیم */
+async function ezPollIpCamera() {
+  if (!ez.active || !ez.camId) return;
+  try {
+    const rows = await api('/api/events?limit=3');
+    const top = rows[0];
+    if (top && Number(top.id) !== Number(ez.lastEventId || 0)) {
+      ez.lastEventId = Number(top.id);
+      let owner = null;
+      if (top.status === 1) {
+        try {
+          const vs = await api('/api/vehicles');
+          const v = vs.find((x) => x.plate_key === top.plate_key);
+          if (v && v.resident_name) owner = { full_name: v.resident_name, unit: v.unit || '' };
+        } catch { /* */ }
+      }
+      ezRender({
+        decision: {
+          status: top.status, status_text: top.status_text, allowed: top.status === 1,
+          reason: top.reason || '', direction: top.direction, key: top.plate_key,
+          plate: top.plate_display || top.plate_key, duplicate: false,
+          duration_minutes: top.duration_minutes, resident: owner,
+        },
+        plate: top.plate_display || top.plate_key,
+        canonical: top.plate_key,
+        read: { status: 'confirmed', reason: top.reason || '' },
+      });
+      loadEasyHistory();
+    } else if (!top) {
+      ezVerdict('idle', '◌', 'در انتظار خودرو', 'خودرو را مقابل دوربین نگه دارید');
+    }
+  } catch { /* بی‌صدا */ }
+}
+
+async function ezStop(silent = false) {
+  ez.active = false;
+  clearTimeout(ez.timer); ez.timer = null; ez.busy = false;
+  const val = $('#ezCamSel')?.value || 'webcam';
+  if (ez.camId) {
+    try { await api(`/api/cameras/${ez.camId}/stop`, { method: 'POST' }); } catch { /* */ }
+  }
+  if (state.webcamActive) stopCamFeed(true);
+  clearInterval(ez._camImg);
+  ezShowCamImage(false);
+  const eV = $('#ezVideo');
+  if (eV) { if (eV.srcObject) { try { eV.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ } } eV.srcObject = null; eV.classList.add('hidden'); }
+  $('#ezVideoPh')?.classList.remove('hidden');
+  $('#ezVideoPh')?.classList.remove('hidden');
+  ezSetLive('خاموش', false);
+  if ($('#ezStart')) $('#ezStart').disabled = false;
+  if ($('#ezStop')) $('#ezStop').disabled = true;
+  if (!silent) toast('دوربین خاموش شد');
+}
+
+function ezSetLive(txt, on) {
+  const el = $('#ezLiveTxt'); if (el) el.textContent = txt;
+  $('#ezLive')?.classList.toggle('on', !!on);
+}
+
+function ezProblem(title, help) {
+  const box = $('#ezCamProblem');
+  if (!box) return;
+  box.innerHTML = `<b>${esc(title)}</b><br>${esc(help || '')}`;
+  box.classList.remove('hidden');
+}
+function ezHideProblem() { $('#ezCamProblem')?.classList.add('hidden'); }
+
+/* ————————————————————— حلقهٔ گرفتن فریم ————————————————————— */
+function ezGrab() {
+  // اگر دوربین IP زنده در حالت کامل گرفته می‌شود، تصویر همان دوربین است
+  if (ez.camId) return null;
+  if (document.hidden) return null;            // تب پشت‌زمینه است → بی‌خودی CPU نسوزان
+  const video = $('#ezVideo');
+  if (!video || !video.videoWidth) return null;
+  // کوچک‌سازی به حداکثر ۹۶۰ پیکسل عرض: موتور تشخیص روی ۳۲۰ کار می‌کند، پس
+  // تصویر بزرگ‌تر هیچ سودی ندارد و فقط مرورگر را کند می‌کند (v1.9.1).
+  const MAXW = 960;
+  const scale = Math.min(1, MAXW / video.videoWidth);
+  const w = Math.round(video.videoWidth * scale);
+  const h = Math.round(video.videoHeight * scale);
+  if (!ez._canvas) ez._canvas = document.createElement('canvas');
+  const c = ez._canvas;
+  if (c.width !== w) { c.width = w; c.height = h; }
+  c.getContext('2d').drawImage(video, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
+function ezSchedule() {
+  clearTimeout(ez.timer);
+  ez.timer = null;
+  if (!ez.active || !state.simple) return;
+  if (document.hidden) { ez.timer = setTimeout(ezSchedule, 1500); return; }
+  ez.timer = setTimeout(async () => { await ezTick(); ezSchedule(); }, ez.backoff.ms);
+}
+
+async function ezTick() {
+  if (!ez.active || ez.busy || !state.simple) return;
+  ez.busy = true;
+  const t0 = performance.now();
+  try {
+    if (ez.camId) {
+      // دوربین IP: ورکر خودش تشخیص می‌دهد؛ ما فقط نتیجهٔ تازه را نشان می‌دهیم
+      ez.backoff.errs = 0;
+      await ezPollIpCamera();
+      return;
+    }
+    const b64 = ezGrab();
+    if (!b64) { ez.busy = false; return; }
+    // در حالت ساده همیشه وب‌کمِ همین دستگاه است؛ نامش را صریح می‌فرستیم تا اگر
+    // منوی حالت کامل روی یک دوربین IP مانده بود، رخداد به نام اشتباه ثبت نشود.
+    const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم این دستگاه' });
+    ez.backoff.errs = 0;
+    ezRender(out);
+  } catch (e) {
+    ez.backoff.errs += 1;
+    if (ez.backoff.errs === 4) ezProblem('ارتباط با سامانه قطع است', 'برنامه را باز نگه دارید و صفحه را تازه کنید (F5).');
+  } finally {
+    ez.busy = false;
+  }
+  const took = performance.now() - t0;
+  ez.backoff.ms = Math.min(ez.backoff.max, Math.max(ez.backoff.min, took * 1.1));
+}
+
+/* ————————————————————— نمایش نتیجه ————————————————————— */
+function ezVerdict(cls, icon, big, sub) {
+  const v = $('#ezVerdict'); if (!v) return;
+  const sig = `${cls}|${icon}|${big}|${sub || ''}`;
+  if (ez._vsig === sig) return;                 // هیچ تغییری نیست → دست به DOM نزن
+  ez._vsig = sig;
+  v.className = 'ez-verdict ' + cls;
+  const ic = $('#ezIcon'); if (ic) ic.textContent = icon;
+  const bg = $('#ezBig'); if (bg) bg.textContent = big;
+  const sb = $('#ezSub'); if (sb) sb.innerHTML = sub || '';
+}
+
+/* ————————————————————— v1.9.2: «چند ثانیه صبر» —————————————————————
+   وقتی پلاک تأیید شد، تصمیم روی صفحه می‌ماند تا کاربر فرصت کند نام مالک، عکس،
+   دقت تشخیص و وضعیت را ببیند. در این مدت دوربین خاموش نمی‌شود و فریم‌ها رأی‌گیری
+   می‌شوند، ولی تصمیم تازه‌ای نمایش داده نمی‌شود؛ اگر پلاکِ *متفاوت* بیاید،
+   انتظار کوتاه می‌شود (hold_skip_on_new_plate).                          */
+function ezHoldActive() {
+  return !!(ez.hold && ez.hold.until > Date.now());
+}
+
+function ezHoldClear() {
+  if (ez.hold) {
+    clearTimeout(ez.hold.timer);
+    clearInterval(ez.hold.raf);
+    ez.hold = null;
+  }
+  $('#ezHold')?.classList.add('hidden');
+}
+
+function ezHoldStart(key) {
+  const secs = Number(ez.holdCfg.seconds) || 0;
+  if (secs <= 0) { ezHoldClear(); return; }
+  ezHoldClear();
+  const until = Date.now() + secs * 1000;
+  ez.hold = { until, key: key || '', timer: null, raf: null };
+  const box = $('#ezHold');
+  if (box) box.classList.remove('hidden');
+  const fill = $('#ezHoldFill');
+  const txt = $('#ezHoldTxt');
+  const paint = () => {
+    if (!ez.hold) return;
+    const left = Math.max(0, ez.hold.until - Date.now());
+    const ratio = secs > 0 ? left / (secs * 1000) : 0;
+    if (fill) fill.style.transform = `scaleX(${ratio})`;
+    if (txt) txt.textContent = left > 0
+      ? `نتیجه ${fa(Math.ceil(left / 1000))} ثانیه روی صفحه می‌ماند`
+      : 'آمادهٔ خودروی بعدی';
+  };
+  paint();
+  ez.hold.raf = setInterval(paint, 150);
+  ez.hold.timer = setTimeout(() => { ezHoldClear(); ezReadyForNext(); }, secs * 1000);
+}
+
+/* بعد از پایان صبر: اگر خودرو رفته، صفحه به حالت انتظار برمی‌گردد ولی اگر همان
+   خودرو هنوز جلوی دوربین است، نتیجه پاک نمی‌شود (نوار زمان تمام می‌شود). */
+function ezReadyForNext() {
+  const txt = $('#ezHoldTxt');
+  if (txt) txt.textContent = 'آمادهٔ خودروی بعدی';
+  // بعد از پایان صبر، اگر تصمیمی روی صفحه نمانده، به حالت انتظار برگرد
+  if (!ez.lastOut) {
+    ezVerdict('idle', '◌', 'در انتظار خودرو', 'خودرو را مقابل دوربین نگه دارید');
+    $('#ezWho')?.classList.add('hidden');
+  }
+}
+
+/* پر کردن کارت «چه کسی است»: عکس صاحب خودرو + عکس خودرو + دقت تشخیص */
+function ezRenderWho(out) {
+  const d = out && out.decision ? out.decision : null;
+  const who = $('#ezWho');
+  if (!who) return;
+  const cfg = ez.holdCfg;
+  const key = (d && d.key) || out.canonical || '';
+  const r = (d && d.resident) || null;
+  const ownerPhoto = out.owner_photo || (r && r.photo) || '';
+  const carPhoto = out.car_photo || out.frame || '';
+  const showOwner = cfg.showOwnerPhoto !== false;
+  const showCar = cfg.showCarPhoto !== false;
+  const showConf = cfg.showConfidence !== false;
+
+  // اگر هیچ چیزی برای نشان دادن نیست، کارت را پنهان کن
+  if (!d || (!showOwner && !showCar && !showConf)) { who.classList.add('hidden'); return; }
+  who.classList.remove('hidden');
+
+  // ---- عکس صاحب خودرو ----
+  const box = document.querySelector('.ez-who-photo');
+  const img = $('#ezOwnerPhoto');
+  const ph = $('#ezOwnerPh');
+  const addBtn = $('#ezPhotoBtn');
+  if (box) { box.style.display = showOwner ? '' : 'none'; }
+  if (showOwner) {
+    if (ownerPhoto) {
+      const url = /^\/photos\//.test(ownerPhoto) ? ownerPhoto : photoUrl(ownerPhoto) + '?role=staff';
+      if (img && img.dataset.src !== url) { img.dataset.src = url; img.src = url; }
+      img?.classList.remove('hidden');
+      ph?.classList.add('hidden');
+    } else {
+      img?.classList.add('hidden');
+      ph?.classList.remove('hidden');
+    }
+    // دکمهٔ «＋ عکس» فقط وقتی پلاک در سامانه ثبت‌شده باشد معنی دارد
+    const canUpload = !!key && d && d.status !== 0;
+    if (addBtn) addBtn.style.display = canUpload ? '' : 'none';
+    ez.lastPhotoKey = key;
+  }
+
+  // ---- نام و واحد ----
+  const nameEl = $('#ezWhoName');
+  const unitEl = $('#ezWhoUnit');
+  if (nameEl) {
+    nameEl.textContent = r && r.full_name ? r.full_name
+      : (d.status === 1 ? 'مالک ثبت نشده' : d.status === 0 ? 'خودرو غیرمجاز' : 'پلاک ثبت‌نشده');
+  }
+  // واحد ممکن است خودش با کلمهٔ «واحد» شروع شود («واحد ۳ - طبقه اول») → دوبار تکرار نشود
+  if (unitEl) {
+    const u = (r && r.unit) ? String(r.unit).trim() : '';
+    unitEl.textContent = !u ? '' : (/^واحد/.test(u) ? u : `واحد ${u}`);
+  }
+
+  // ---- دقت تشخیص ----
+  const confEl = $('#ezWhoConf');
+  if (confEl) {
+    if (showConf) {
+      const sc = typeof (out.read && out.read.score) === 'number' ? out.read.score : d.confidence;
+      if (sc != null && isFinite(sc)) {
+        const pct = Math.round(Number(sc) * 100);
+        confEl.innerHTML = `دقت تشخیص: <b>${fa(pct)}٪</b>`;
+      } else confEl.textContent = '';
+    } else confEl.textContent = '';
+  }
+
+  // ---- عکس خودرو ----
+  const carWrap = document.querySelector('.ez-who-car');
+  const carImg = $('#ezCarPhoto');
+  if (carWrap) carWrap.style.display = showCar ? '' : 'none';
+  if (showCar && carPhoto) {
+    const url = frameUrl(carPhoto);
+    if (carImg.dataset.src !== url) {
+      carImg.dataset.src = url;
+      carImg.src = url;
+      carImg.onclick = () => showFrame(url);
+    }
+    carImg.classList.remove('hidden');
+    $('#ezCarPh')?.classList.add('hidden');
+  } else {
+    carImg?.classList.add('hidden');
+    $('#ezCarPh')?.classList.remove('hidden');
+  }
+}
+
+function ezRender(out) {
+  if (!out) return;
+  ez.lastOut = out;
+  const d = out.decision;
+  const read = out.read || {};
+
+  if (!d) {
+    // v1.9.2 — تا وقتی صبر تمام نشده، نتیجهٔ فعلی روی صفحه می‌ماند (پرش نمی‌کند)
+    if (ezHoldActive()) return;
+    // هنوز تصمیمی صادر نشده: یا در حال رأی‌گیری است یا پلاکی دیده نشده
+    if (out.canonical || out.plate) {
+      ezVerdict('idle', '◌', 'در حال تأیید…',
+        `پلاک: ${esc(out.plate || out.canonical)} — چند فریم دیگر لازم است`);
+      ezShowPlate(out.plate || out.canonical);
+    } else {
+      // کدهای داخلی سرور (مثل plate_not_found) هرگز به کاربر نشان داده نمی‌شوند
+      const code = (read && (read.error || read.reason)) || '';
+      const faMsg = FRAME_ERR_TEXT[code] || 'خودرو را مقابل دوربین نگه دارید';
+      ezVerdict('idle', '◌', 'در انتظار خودرو', esc(faMsg));
+    }
+    $('#ezForm')?.classList.add('hidden');
+    $('#ezOkBox')?.classList.add('hidden');
+    return;
+  }
+
+  const key = d.key || out.canonical || '';
+  // v1.9.2 — «چند ثانیه صبر»: اگر نتیجهٔ تازه‌ای برای پلاکی *متفاوت* آمده و صبر
+  // تمام نشده، فقط وقتی اجازه داریم آن را نشان دهیم که hold_skip_on_new_plate روشن باشد
+  // (یعنی خودروی بعدی آمده). در غیر این‌صورت نتیجهٔ فعلی روی صفحه می‌ماند.
+  const newPlate = !!ez.holdCfg.skipNewPlate && ez.hold && ez.hold.key && key && key !== ez.hold.key;
+  if (ezHoldActive() && !newPlate) {
+    // همان خودرو هنوز جلوی دوربین است → دست به صفحه نزن (بدون پرش/تکرار صدا)
+    return;
+  }
+  if (newPlate) ezHoldClear();
+
+  // همان نتیجهٔ قبلی (خودرو هنوز جلوی دوربین است) → نه صدا، نه بازنویسی، نه صبر تازه
+  const sig = `${key}|${d.status}|${d.event_id || 0}|${d.duplicate ? 1 : 0}`;
+  if (sig === ez._rsig && ezHoldActive()) return;
+  ez._rsig = sig;
+
+  const plate = d.plate || out.plate || key;
+  if (ez.holdCfg.showPlateCard === false) {
+    $('#ezPlateWrap')?.classList.add('hidden');
+  } else {
+    ezShowPlate(plate);
+  }
+  ezRenderWho(out);
+  ezHoldStart(key);
+  // کلید صدا: هر رویداد تازه یک بار؛ اگر سرور شناسه نداد، پلاک+وضعیت+جهت
+  ez.lastEventId = d.event_id || ez.lastEventId || 0;
+  ez._soundKey = '';
+
+  if (d.status === 1) {
+    ezVerdict('allowed', '✓', 'مجاز', d.duplicate
+      ? 'همین الان ثبت شده بود — خودرو همان‌جا است'
+      : 'اجازهٔ ورود بدهید' + (d.direction ? ` — ${dirLabel(d.direction)} ثبت شد` : ''));
+    $('#ezForm')?.classList.add('hidden');
+    autoFillAfterRegister();
+    const who = d.resident && d.resident.full_name ? d.resident.full_name : '';
+    if (who) $('#ezOkBox').innerHTML = `این خودرو مال <b>${esc(who)}</b> است.`;
+    $('#ezOkBox')?.classList.remove('hidden');
+    ezPlayFor(d.status);
+  } else if (d.status === 0) {
+    ezVerdict('denied', '✕', 'غیرمجاز', esc(d.reason || 'این خودرو مجوز ندارد'));
+    $('#ezForm')?.classList.add('hidden');      // برای پلاک مسدود/غیرمجاز فرم ثبت نیست
+    $('#ezOkBox')?.classList.add('hidden');
+    ezPlayFor(d.status);
+  } else {
+    // ثبت‌نشده → همان لحظه فرم ثبت خودکار
+    ezVerdict('unreg', '!', 'ثبت‌نشده', 'این پلاک در سامانه نیست. همین حالا ثبتش کنید — فقط نام و واحد لازم است.');
+    ezPlayFor(d.status);
+    ezOpenForm(key);
+  }
+}
+
+function ezShowPlate(plateText) {
+  const wrap = $('#ezPlateWrap'); if (!wrap) return;
+  if (!plateText) { wrap.classList.add('hidden'); ez._psig = ''; return; }
+  if (ez._psig === plateText) { wrap.classList.remove('hidden'); return; }   // همان پلاک است
+  ez._psig = plateText;
+  wrap.classList.remove('hidden');
+  $('#ezPlate').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(plateText, { size: '' })}
+    <div class="plate-caption">پلاک خوانده‌شده</div></div>`;
+}
+
+function ezPlayFor(status_) {
+  // هر تصمیم تازه فقط یک بار صدا می‌دهد (قبلاً هر فریمِ تکراری هم صدا می‌داد)
+  const k = `${status_}|${ez.lastEventId || 0}`;
+  if (ez._soundKey === k) return;
+  ez._soundKey = k;
+  try { playSoundForState(status_); } catch { /* بی‌صدا */ }
+}
+
+/* ————————————————————— فرم ثبت خودکار ————————————————————— */
+function ezOpenForm(key) {
+  if (!key) return;
+  const form = $('#ezForm'); if (!form) return;
+  // اگر همین پلاک الان باز است، فرم را دوباره نساز (ورودی‌های کاربر پاک نشوند)
+  if (ez.lastKey === key && !form.classList.contains('hidden')) return;
+  ez.lastKey = key;
+  form.classList.remove('hidden');
+  $('#ezSave').disabled = false;
+  $('#ezSave').textContent = '✓ تأیید و ثبت پلاک';
+  $('#ezFormMsg').textContent = '';
+  // پلاک از قبل پر است؛ فقط نام و واحد
+  if (!$('#ezName').value) $('#ezName').focus();
+}
+
+async function ezSave() {
+  const name = ($('#ezName')?.value || '').trim();
+  const unit = ($('#ezUnit')?.value || '').trim();
+  const make = ($('#ezMake')?.value || '').trim();
+  const msg = $('#ezFormMsg');
+  if (!name) { if (msg) msg.textContent = 'نام و نام خانوادگی را بنویسید'; $('#ezName')?.focus(); return; }
+  if (!unit) { if (msg) msg.textContent = 'شمارهٔ واحد را بنویسید'; $('#ezUnit')?.focus(); return; }
+  const out = ez.lastOut || {};
+  const plate = (out.decision && out.decision.plate) || out.plate || out.canonical || '';
+  if (!plate) { if (msg) msg.textContent = 'پلاک خوانده نشده — چند لحظه صبر کنید'; return; }
+
+  const btn = $('#ezSave');
+  btn.disabled = true; btn.textContent = 'در حال ثبت…';
+  try {
+    const r = await api('/api/easy/register', {
+      method: 'POST',
+      body: { plate, name, unit, make,
+              camera: out.decision && out.decision.camera ? out.decision.camera : 'ثبت سریع',
+              confidence: out.plate_conf ?? null },
+    });
+    if (msg) msg.textContent = '';
+    btn.disabled = false; btn.textContent = '✓ تأیید و ثبت پلاک';
+    toast(r.message || 'پلاک ثبت شد', 'ok');
+    // پاک کردن فرم و نمایش پیام موفقیت در همان کادر
+    $('#ezName').value = ''; $('#ezUnit').value = ''; $('#ezMake').value = '';
+    autoFillAfterRegister({ name, unit, make, key: r.plate_key });
+    $('#ezForm').classList.add('hidden');
+    $('#ezOkBox').innerHTML = `<b>✓ ثبت شد.</b> ${esc(r.message || '')}`;
+    $('#ezOkBox').classList.remove('hidden');
+    ez.lastKey = '';
+    loadEasyHistory();
+    if (r.decision) ezRender({ ...out, decision: r.decision, canonical: r.plate_key, plate: r.plate_display });
+  } catch (e) {
+    if (msg) msg.textContent = e.message || 'ثبت ممکن نشد — دوباره تلاش کنید';
+    btn.disabled = false; btn.textContent = '✓ تأیید و ثبت پلاک';
+    logError('ثبت', 'ثبت سریع پلاک ممکن نشد', (e && e.message) || String(e), 'easy_register');
+  }
+}
+
+/* پر کردن خودکار نام/واحد از ثبت قبلی همان ساکن (تا تایپ دوباره لازم نباشد) */
+let _ezLastOwner = { name: '', unit: '', make: '' };
+function autoFillAfterRegister(info) {
+  if (info && info.name) _ezLastOwner = { name: info.name, unit: info.unit || _ezLastOwner.unit, make: info.make || '' };
+  if ($('#ezName') && !$('#ezName').value && _ezLastOwner.name) {
+    $('#ezName').value = _ezLastOwner.name;
+    $('#ezUnit').value = _ezLastOwner.unit || '';
+    $('#ezMake').value = _ezLastOwner.make || '';
+  }
+}
+
+/* ————————————————————— سابقهٔ پلاک‌ها ————————————————————— */
+async function loadEasyHistory() {
+  const box = $('#ezHist'); if (!box) return;
+  try {
+    const rows = await api('/api/events?limit=8');
+    if (!rows.length) { box.innerHTML = '<div class="ez-empty">فعلاً ترددی ثبت نشده است</div>'; return; }
+    box.innerHTML = rows.map((e) => {
+      const st = STATUS[e.status] || { cls: 's1', label: e.status_text || '—' };
+      const tagCls = e.status === 1 ? 'ok' : e.status === 0 ? 'bad' : 'warn';
+      const img = e.frame
+        ? `<img class="ez-thumb" src="${frameUrl(e.frame)}" loading="lazy" alt=""
+                onerror="this.onerror=null;this.classList.add('ez-thumb-empty');this.removeAttribute('src')">`
+        : '<div class="ez-thumb ez-thumb-empty">—</div>';
+      const dur = e.duration_minutes != null && e.direction === 'exit'
+        ? ` · ${fa(Number(e.duration_minutes).toFixed(0))} دقیقه` : '';
+      const seen = (e.seen_count || 1) > 1 ? ` · ${fa(e.seen_count)} بار دیده شد` : '';
+      return `<div class="ez-hrow" data-ezframe="${esc(e.frame || '')}">
+        ${img}
+        <div class="ez-meta">
+          ${plateInlineHtml(e.plate_display || e.plate_key || '—', { size: 'xs' })}
+          <small>${fmtTime(e.ts)} · ${dirLabel(e.direction)}${dur}${seen}</small>
+        </div>
+        <span class="ez-tag ${tagCls}">${esc(st.label)}</span>
+      </div>`;
+    }).join('');
+  } catch { /* بی‌صدا */ }
+}
+
+async function ezArchive() {
+  const msg = $('#ezHistMsg');
+  const btn = $('#ezArchive');
+  if (btn) btn.disabled = true;
+  if (msg) msg.textContent = 'در حال ساخت بایگانی…';
+  try {
+    const r = await api('/api/archive/rebuild', { method: 'POST' });
+    const s = r.summary || {};
+    if (msg) msg.textContent = r.ok
+      ? `بایگانی ساخته شد: ${fa(r.events)} تردد · ${fa(r.plates)} پلاک · ${fa(r.days)} روز · فایل Excel و پوشه‌های عکس آماده است`
+      : `ساخت بایگانی مشکل داشت: ${r.error || ''}`;
+    toast(r.ok ? 'بایگانی ساخته شد' : 'ساخت بایگانی مشکل داشت', r.ok ? 'ok' : 'err');
+  } catch (e) {
+    if (msg) msg.textContent = e.message || 'ساخت بایگانی ممکن نشد';
+  } finally { if (btn) btn.disabled = false; }
+}
+
+/* ————————————————————— چرخهٔ صفحهٔ ساده ————————————————————— */
+function refreshEasy() {
+  if (!state.simple) return;
+  if (!ez._cfgLoaded) { ez._cfgLoaded = true; ezLoadHoldCfg(); }
+  ezLoadCams();
+  loadEasyHistory();
+  // زمان به‌صورت شمسی/ساعت
+  const tickEzClock = () => {
+    const el = $('#ezClock');
+    if (el) el.textContent = new Intl.DateTimeFormat('fa-IR', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit',
+    }).format(new Date());
+  };
+  tickEzClock();
+  clearInterval(ez._clock);
+  ez._clock = setInterval(tickEzClock, 1000);
+  clearInterval(ez._hist);
+  ez._hist = setInterval(() => { if (state.simple) loadEasyHistory(); }, 5000);
+  if (ez.lastOut) ezRender(ez.lastOut);
+}
+
+function exitSimple() {
+  setSimple(false);
+  toast('حالت کامل فعال شد', 'ok');
+}
+
+function bindEasy() {
+  $('#ezStart')?.addEventListener('click', ezStart);
+  $('#ezStop')?.addEventListener('click', () => ezStop());
+  $('#ezSave')?.addEventListener('click', ezSave);
+  $('#ezArchive')?.addEventListener('click', ezArchive);
+  $('#ezExit')?.addEventListener('click', exitSimple);
+  $('#ezCamSel')?.addEventListener('change', async () => {
+    if (ez.active) { await ezStop(true); await ezStart(); }
+  });
+  $('#ezHist')?.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-ezframe]');
+    if (!row) return;
+    const f = row.dataset.ezframe;
+    if (f) showFrame(frameUrl(f));
+  });
+  // v1.9.2 — افزودن/تغییر عکس صاحب خودرو از همان کارت نتیجه
+  $('#ezPhotoBtn')?.addEventListener('click', () => $('#ezPhotoFile')?.click());
+  $('#ezPhotoFile')?.addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const key = ez.lastPhotoKey;
+    if (!key) { toast('اول پلاک خوانده شود', 'err'); return; }
+    const out = ez.lastOut || {};
+    const plate = (out.decision && out.decision.plate) || out.plate || key;
+    const fd = new FormData();
+    fd.append('plate', plate);
+    fd.append('file', f);
+    const btn = $('#ezPhotoBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'در حال ارسال…'; }
+    try {
+      const r = await api('/api/owner-photo', { method: 'POST', body: fd });
+      toast('عکس ذخیره شد', 'ok');
+      if (ez.lastOut) {
+        ez.lastOut.owner_photo = r.photo;
+        if (ez.lastOut.decision && ez.lastOut.decision.resident) {
+          ez.lastOut.decision.resident.photo = r.photo;
+        }
+        ez._rsig = '';
+      }
+      ezHoldClear();
+      if (ez.lastOut) ezRender(ez.lastOut); else ezRenderWho(ez.lastOut || {});
+    } catch (err) {
+      toast(err.message || 'ذخیرهٔ عکس ممکن نشد', 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '＋ عکس'; }
+    }
+  });
+  $('#ezName')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#ezUnit')?.focus(); });
+  $('#ezUnit')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#ezMake')?.focus(); });
+  $('#ezMake')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') ezSave(); });
+}
+
+async function boot() {
+  // prefs first, so the page never flashes the complex layout at a senior user
+  try {
+    const sv = localStorage.getItem(LS_SIMPLE);
+    const bv = localStorage.getItem(LS_BIG);
+    if (sv !== null) state.simple = sv === '1';
+    if (bv !== null) state.big = bv === '1';
+  } catch { /* private mode */ }
+  applySeniorMode();
+  bind();
+  bindEasy();
+  startClock();
+  window.addEventListener('error', (ev) => {
+    logError('مرورگر', 'خطای غیرمنتظره در صفحه', (ev && ev.message) || String(ev), 'js');
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const r = ev && ev.reason;
+    logError('مرورگر', 'عملیات نیمه‌کاره ماند', (r && (r.message || r)) || String(r), 'js');
+  });
+  refreshErrBadge();
+  await loadSounds();
+  await loadCameras();
+  $('#soundChk').checked = state.sound.enabled !== false;
+  try {
+    const h = await api('/api/health');
+    const camBit = h.cameras_total ? ` · ${fa(h.cameras_live || 0)} از ${fa(h.cameras_total)} دوربین وصل` : '';
+    $('#sideStatus').textContent = h.ok ? `سامانه فعال${camBit}` : 'خطا در موتور';
+    if (h.version) $('#verLine').textContent = `نسخه ${fa(h.version)} · موتور پلاک ایران`;
+  } catch {
+    $('#sideStatus').textContent = 'بدون اتصال به سامانه';
+    showCamProblem('<b>ارتباط با سامانه برقرار نشد.</b><br>مطمئن شوید پنجرهٔ برنامه (run.bat) باز است، بعد صفحه را با <b>F5</b> تازه کنید.');
+  }
+
+  // live refresh of stats / feed
+  state.refreshTimer = setInterval(() => {
+    if (state.view === 'scan') { loadStats(); loadRecent(); }
+  }, 6000);
+
+  // every 15 s: is the server still there? how many cameras are live? any new errors?
+  setInterval(async () => {
+    try {
+      const h = await api('/api/health');
+      const camBit = h.cameras_total ? ` · ${fa(h.cameras_live || 0)} از ${fa(h.cameras_total)} دوربین وصل` : '';
+      const el = $('#sideStatus'); if (el) el.textContent = h.ok ? `سامانه فعال${camBit}` : 'خطا در موتور';
+      const pill = $('#sysPillTxt'); if (pill) pill.textContent = h.ok ? 'سامانه فعال' : 'خطا در موتور';
+      $('#sysPill')?.classList.toggle('down', !h.ok);
+      state.errCount = Number(h.errors || 0);
+      const b = $('#navErrBadge');
+      if (b) { b.textContent = state.errCount ? fa(state.errCount) : ''; b.classList.toggle('on', !!state.errCount); }
+    } catch {
+      const el = $('#sideStatus'); if (el) el.textContent = 'بدون اتصال به سامانه';
+      $('#sysPill')?.classList.add('down');
+      const pill = $('#sysPillTxt'); if (pill) pill.textContent = 'قطع ارتباط';
+    }
+  }, 15000);
+  loadHourChart();
+  startTileLoop();
+  if (state.simple) refreshEasy();     // v1.9: صفحهٔ ساده را از داده‌های واقعی پر کن
+}
+
+document.addEventListener('DOMContentLoaded', boot);
