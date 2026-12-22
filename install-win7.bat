@@ -74,31 +74,35 @@ echo [1/5] Using Python: !PYVER!
 REM ---------- 2) virtual environment ----------------------------
 REM A .venv is NOT portable: one copied from another PC (built with a
 REM different Python, e.g. 3.14) will not even start on Windows 7.
-REM Validate the interpreter first; rebuild when it is missing,
-REM wrong-version, or unable to print its version at all.
-set "VENVVER="
-if exist ".venv\Scripts\python.exe" (
-    for /f "delims=" %%v in ('".venv\Scripts\python.exe" -c "import sys;print(str(sys.version_info[0])+'.'+str(sys.version_info[1]))" 2^>nul') do set "VENVVER=%%v"
-)
-if defined VENVVER if not "!VENVVER!"=="3.8" set "VENVVER="
-if defined VENVVER (
-    echo [2/5] Virtual environment already exists ^(Python !VENVVER!^) - reusing it.
+REM Only reuse an existing .venv when its interpreter provably runs
+REM and is Python 3.8. The check is by exit code: the interpreter
+REM exits 0 only for a working 3.8; other versions exit 1 and broken
+REM interpreters (missing DLL etc.) exit non-zero too - comparing
+REM !ERRORLEVEL! to "0" catches all of those, unlike "errorlevel 1"
+REM which a negative exit code would slip past. No printed-output
+REM capture is involved: capturing it via FOR /F with nested quotes
+REM proved unreliable in cmd.exe and misread a good venv as broken.
+set "VOK="
+if not exist ".venv\Scripts\python.exe" goto :lpr_venv_rebuild
+".venv\Scripts\python.exe" -c "import sys;sys.exit(0 if sys.version_info[:2]==(3,8) else 1)" >nul 2>&1
+if "!ERRORLEVEL!"=="0" set "VOK=1"
+if defined VOK goto :lpr_venv_done
+:lpr_venv_rebuild
+if exist ".venv" (
+    echo [2/5] Existing .venv is not a working Python 3.8 environment - rebuilding it...
+    rmdir /s /q ".venv"
 ) else (
-    if exist ".venv" (
-        echo [2/5] Existing .venv is missing a working Python 3.8 - rebuilding it...
-        rmdir /s /q ".venv"
-    ) else (
-        echo [2/5] Creating virtual environment in .venv ...
-    )
-    %PYEXE% -m venv .venv
-    if errorlevel 1 (
-        echo [ERROR] Could not create the virtual environment.
-        echo         Make sure the full Python 3.8.10 installer was used ^(with pip^).
-        echo.
-        pause
-        exit /b 1
-    )
+    echo [2/5] Creating virtual environment in .venv ...
 )
+%PYEXE% -m venv .venv
+if errorlevel 1 (
+    echo [ERROR] Could not create the virtual environment.
+    echo         Make sure the full Python 3.8.10 installer was used ^(with pip^).
+    echo.
+    pause
+    exit /b 1
+)
+:lpr_venv_done
 set "VPY=.venv\Scripts\python.exe"
 
 REM ---------- 3) pip upgrade (last line supporting Python 3.8) --

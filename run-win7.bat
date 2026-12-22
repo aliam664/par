@@ -30,34 +30,41 @@ set "VPY=.venv\Scripts\python.exe"
 
 REM ---------- sanity: the venv must be Python 3.8 ------------------
 REM On Windows 7 only Python 3.8 works, and a .venv copied from another
-REM PC (different Python) will not even start. If the check fails,
-REM hand over to the installer, which rebuilds .venv cleanly.
-set "VENVVER="
-for /f "delims=" %%v in ('"%VPY%" -c "import sys;print(str(sys.version_info[0])+'.'+str(sys.version_info[1]))" 2^>nul') do set "VENVVER=%%v"
-if not "!VENVVER!"=="3.8" (
-    echo [WARN] The .venv interpreter is missing, broken, or not Python 3.8
-    echo        ^(detected: !VENVVER!^). Running the Windows 7 installer to
-    echo        rebuild it - this only happens once.
+REM PC (different Python) will not even start. The check is by exit
+REM code: 0 only for a working Python 3.8; other versions exit 1 and
+REM broken interpreters exit non-zero too (!ERRORLEVEL! == "0"
+REM catches all of those). When the check fails, hand over to the
+REM installer, which rebuilds .venv cleanly.
+set "VOK="
+if not exist "%VPY%" goto :lpr_venv_bad
+"%VPY%" -c "import sys;sys.exit(0 if sys.version_info[:2]==(3,8) else 1)" >nul 2>&1
+if "!ERRORLEVEL!"=="0" set "VOK=1"
+if defined VOK goto :lpr_venv_ok
+:lpr_venv_bad
+echo [WARN] The .venv interpreter is missing, broken, or not Python 3.8.
+echo        Running the Windows 7 installer to rebuild it - this only
+echo        happens once.
+echo.
+call install-win7.bat --nopause
+if errorlevel 1 (
     echo.
-    call install-win7.bat --nopause
-    if errorlevel 1 (
-        echo.
-        echo Installation did not finish - see the messages above.
-        echo You can also delete the .venv folder manually and run
-        echo install-win7.bat again.
-        pause
-        exit /b 1
-    )
-    set "VENVVER="
-    for /f "delims=" %%v in ('"%VPY%" -c "import sys;print(str(sys.version_info[0])+'.'+str(sys.version_info[1]))" 2^>nul') do set "VENVVER=%%v"
-    if not "!VENVVER!"=="3.8" (
-        echo [ERROR] .venv is still not Python 3.8 ^(detected: !VENVVER!^).
-        echo         Delete the .venv folder manually, then run
-        echo         install-win7.bat again.
-        pause
-        exit /b 1
-    )
+    echo Installation did not finish - see the messages above.
+    echo You can also delete the .venv folder manually and run
+    echo install-win7.bat again.
+    pause
+    exit /b 1
 )
+set "VOK="
+"%VPY%" -c "import sys;sys.exit(0 if sys.version_info[:2]==(3,8) else 1)" >nul 2>&1
+if "!ERRORLEVEL!"=="0" set "VOK=1"
+if not defined VOK (
+    echo [ERROR] .venv is still not a working Python 3.8 environment.
+    echo         Delete the .venv folder manually, then run
+    echo         install-win7.bat again.
+    pause
+    exit /b 1
+)
+:lpr_venv_ok
 
 echo ============================================================
 echo   Parking LPR - smart Persian plate access control
