@@ -24,6 +24,7 @@ import io
 import json
 import os
 import re
+import struct
 import sys
 import threading
 import time
@@ -39,7 +40,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from cameras import CameraManager, open_capture
+from cameras import CameraManager
 from db import DB, seed_demo, STATUS_TEXT
 from error_log import ErrorLog
 from decision import PlateVoter
@@ -55,6 +56,10 @@ ROOT = Path(__file__).resolve().parent
 FRAMES = ROOT / "data" / "frames"      # snapshots (relative names stored in the DB)
 ARCHIVE = ROOT / "data" / "archive"    # permanent archive: by plate / by date / index.xlsx
 MAX_CLIP_BYTES = 60 * 1024 * 1024      # clips kept for playback are capped (60 MB)
+MAX_IMAGE_BYTES = 10 * 1024 * 1024     # uploaded/decoded images: byte cap before decode
+MAX_IMAGE_PIXELS = 25_000_000          # ...and a pixel cap (decompression-bomb guard)
+MAX_SOUND_BYTES = 5 * 1024 * 1024      # custom alarm sounds: 5 MB is far more than any chime needs
+_MAX_B64_CHARS = ((MAX_IMAGE_BYTES + 2) // 3) * 4  # encoded size matching MAX_IMAGE_BYTES
 PHOTOS = ROOT / "data" / "photos"
 STATIC = ROOT / "static"
 for p in (FRAMES, PHOTOS):
@@ -160,6 +165,28 @@ def save_frame(img: np.ndarray, prefix: str = "f") -> str:
 def decode_image(data: bytes) -> np.ndarray:
     if not data:
         raise HTTPException(400, "تصویر ارسالی خالی است")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "حجم تصویر بیشتر از حد مجاز (۱۰ مگابایت) است")
+    # PNG IHDR carries the pixel dimensions in plain sight (bytes 16..24) — check
+    # it even for a truncated file Pillow would refuse to identify.
+    if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        bw, bh = struct.unpack(">II", data[16:24])
+        if bw * bh > MAX_IMAGE_PIXELS:
+            raise HTTPException(413, "ابعاد تصویر بیشتر از حد مجاز است")
+    # Inspect the header *before* cv2 allocates the full bitmap: a tiny file can
+    # claim gigapixels (decompression bomb), and by the time imdecode returns the
+    # memory is already spent. Pillow is a hard dependency and parses headers
+    # lazily; formats it cannot parse fall through to the post-decode check.
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            w, h = im.size
+        if w <= 0 or h <= 0 or w * h > MAX_IMAGE_PIXELS:
+            raise HTTPException(413, "ابعاد تصویر بیشتر از حد مجاز است")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     try:
         arr = np.frombuffer(data, np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -167,7 +194,29 @@ def decode_image(data: bytes) -> np.ndarray:
         img = None
     if img is None:
         raise HTTPException(400, "تصویر قابل خواندن نیست — فایل باید JPG یا PNG باشد")
+    h, w = img.shape[:2]
+    if w * h > MAX_IMAGE_PIXELS:
+        raise HTTPException(413, "ابعاد تصویر بیشتر از حد مجاز است")
     return img
+
+
+async def _read_upload_capped(file: UploadFile, max_bytes: int, what: str = "تصویر") -> bytes:
+    """Stream an upload into memory with a hard cap.
+
+    ``await file.read()`` alone would happily buffer a multi-GB body before any
+    size check ever runs; counting per chunk rejects it at the cap instead.
+    """
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        block = await file.read(1024 * 1024)
+        if not block:
+            break
+        size += len(block)
+        if size > max_bytes:
+            raise HTTPException(413, f"حجم {what} بیشتر از حد مجاز است")
+        chunks.append(block)
+    return b"".join(chunks)
 
 
 def _public_event(e: dict) -> dict:
@@ -206,7 +255,7 @@ def _run_pipeline(img: np.ndarray, session: str, camera: str, commit: bool,
         voter = get_voter(session)
     if single:
         # one-photo mode: a complete, confident read counts as one agreeing frame
-        ok = (not res.error and res.canonical and len(res.chars) >= 8
+        ok = (not res.error and res.canonical and len(res.chars) == 8
               and res.plate_conf >= 0.45 and all(c.conf >= 0.55 for c in res.chars))
         voter.min_agree = 1
         read = voter.add(res)
@@ -679,14 +728,66 @@ async def sounds_mute(request: Request):
     return {"ok": True, "state": state, "muted": db.settings().get(f"sound_{state}_muted") == "1"}
 
 
+_SOUND_EXTS = (".wav", ".mp3", ".ogg", ".m4a", ".aac")
+
+
+def _sound_header_ok(ext: str, head: bytes) -> bool:
+    """Sniff the container header — the extension alone proves nothing, and a
+    renamed executable served from /sounds/ must never reach the browser."""
+    if ext == ".wav":
+        return len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    if ext == ".mp3":
+        return head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)
+    if ext == ".ogg":
+        return head[:4] == b"OggS"
+    if ext == ".m4a":
+        return len(head) >= 8 and head[4:8] == b"ftyp"
+    if ext == ".aac":  # ADTS sync word (or an ID3 tag in front of it)
+        return head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xF0) == 0xF0)
+    return False
+
+
 @app.post("/api/sounds/upload")
 async def sounds_upload(file: UploadFile = File(...), label: str = Form(""), state: int = Form(1)):
-    """Upload a custom sound (wav/mp3/ogg). Stored as-is and served from /sounds/."""
+    """Upload a custom sound (wav/mp3/ogg/m4a/aac).
+
+    Streamed to a temp file with a hard 5 MB cap (a whole-body ``file.read()``
+    let any LAN client fill the disk/RAM), header-checked against its extension,
+    and only then atomically moved to its final name — a rejected upload never
+    clobbers an existing sound.
+    """
     ext = Path(file.filename or "sound.wav").suffix.lower()
-    if ext not in (".wav", ".mp3", ".ogg", ".m4a", ".aac"):
-        raise HTTPException(400, "فقط فایل‌های صوتی wav/mp3/ogg/m4a پذیرفته می‌شوند")
+    if ext not in _SOUND_EXTS:
+        raise HTTPException(400, "فقط فایل‌های صوتی wav/mp3/ogg/m4a/aac پذیرفته می‌شوند")
     name = f"custom_{uuid.uuid4().hex[:8]}{ext}"
-    (SOUNDS / name).write_bytes(await file.read())
+    SOUNDS.mkdir(parents=True, exist_ok=True)
+    tmp = SOUNDS / f".upload_{uuid.uuid4().hex[:12]}.tmp"
+    head = bytearray()
+    total = 0
+    try:
+        with tmp.open("wb") as out:
+            while True:
+                chunk = await file.read(256 * 1024)
+                if not chunk:
+                    break
+                if len(head) < 4096:
+                    head.extend(chunk[: 4096 - len(head)])
+                total += len(chunk)
+                if total > MAX_SOUND_BYTES:
+                    raise HTTPException(413, "حجم فایل صوتی بیشتر از حد مجاز (۵ مگابایت) است")
+                out.write(chunk)
+        if total == 0:
+            raise HTTPException(400, "فایل صوتی خالی است")
+        if not _sound_header_ok(ext, bytes(head)):
+            raise HTTPException(400, "محتوای فایل با پسوند آن سازگار نیست — فایل صوتی واقعی انتخاب کنید")
+        tmp.replace(SOUNDS / name)
+    except HTTPException:
+        tmp.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        tmp.unlink(missing_ok=True)
+        errlog.add("صدا", "آپلود صدای سفارشی ممکن نشد", str(exc), code="sound_upload")
+        raise HTTPException(500, "ذخیرهٔ صدا ممکن نشد — دوباره تلاش کنید")
     st = db.settings()
     custom = json.loads(st.get("custom_sounds", "[]") or "[]")
     custom.append({"id": uuid.uuid4().hex[:6], "label": label or "صدای سفارشی",
@@ -751,8 +852,12 @@ def stream_frame(body: FrameIn):
     b64 = (body.image_b64 or "").split(",")[-1].strip()
     if not b64:
         raise HTTPException(400, "تصویر ارسالی خالی است")
+    # reject by encoded length first (no point decoding a huge string), then
+    # decode strictly: validate=False silently ignored junk such as "@@@...".
+    if len(b64) > _MAX_B64_CHARS + 8:
+        raise HTTPException(413, "حجم تصویر بیشتر از حد مجاز (۱۰ مگابایت) است")
     try:
-        raw = base64.b64decode(b64, validate=False)
+        raw = base64.b64decode("".join(b64.split()), validate=True)
     except Exception:
         raise HTTPException(400, "تصویر ارسالی نامعتبر است (کدگذاری Base64 خراب است)")
     if not raw:
@@ -779,7 +884,7 @@ async def recognize(file: UploadFile | None = File(default=None),
                     single: str = Form("0")):
     if file is None:
         raise HTTPException(400, "فایل تصویر ارسال نشده است")
-    img = decode_image(await file.read())
+    img = decode_image(await _read_upload_capped(file, MAX_IMAGE_BYTES))
     return _run_pipeline(img, session, camera, mode == "live", direction or None,
                          single=str(single) in ("1", "true", "True"))
 
@@ -813,39 +918,55 @@ async def recognize_video(file: UploadFile = File(...), session: str = Form("vid
         raise HTTPException(400, "فایل ویدیو خالی است")
     ensure_dirs()
     tmp = FRAMES / f"_tmp_{uuid.uuid4().hex[:8]}.mp4"
-    tmp.write_bytes(data)
-    cap = cv2.VideoCapture(str(tmp))
-    if not cap.isOpened():
-        tmp.unlink(missing_ok=True)
-        raise HTTPException(400, "ویدیو قابل خواندن نیست (MP4/H.264 پیشنهاد می‌شود)")
-    # keep a bounded copy for playback (auto-purged with the other frames per retention_days)
+    cap = None
     clip_name = None
-    ext = (Path(file.filename or "").suffix or ".mp4").lower()
-    if ext not in (".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".3gp"):
-        ext = ".mp4"
-    if len(data) <= MAX_CLIP_BYTES:
-        clip_name = f"clip_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}{ext}"
-        try:
-            (FRAMES / clip_name).write_bytes(data)
-        except Exception:
-            clip_name = None
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25
-    dur = total / fps if total else 0
-    n_samples = max(3, min(8, int(total // 12) if total else 6))
-
-    # 1) grab the frames we want to look at (kept in memory, small)
+    total = 0
+    fps = 25
+    dur = 0.0
     grabs: list[tuple[float, np.ndarray]] = []
-    for i in range(n_samples):
-        idx = int(total * (i + 0.5) / n_samples) if total else 0
-        if total:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            continue
-        grabs.append((round(idx / fps, 2) if fps else 0.0, frame))
-    cap.release()
-    tmp.unlink(missing_ok=True)
+    try:
+        tmp.write_bytes(data)
+        cap = cv2.VideoCapture(str(tmp))
+        if not cap.isOpened():
+            raise HTTPException(400, "ویدیو قابل خواندن نیست (MP4/H.264 پیشنهاد می‌شود)")
+        # keep a bounded copy for playback (auto-purged with the other frames per retention_days)
+        ext = (Path(file.filename or "").suffix or ".mp4").lower()
+        if ext not in (".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".3gp"):
+            ext = ".mp4"
+        if len(data) <= MAX_CLIP_BYTES:
+            clip_name = f"clip_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}{ext}"
+            try:
+                (FRAMES / clip_name).write_bytes(data)
+            except Exception:
+                clip_name = None
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25
+        dur = total / fps if total else 0
+        n_samples = max(3, min(8, int(total // 12) if total else 6))
+
+        # 1) grab the frames we want to look at (kept in memory, small)
+        for i in range(n_samples):
+            idx = int(total * (i + 0.5) / n_samples) if total else 0
+            if total:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            grabs.append((round(idx / fps, 2) if fps else 0.0, frame))
+    finally:
+        # On *every* path out of the temp-file section — success, a bad clip, or
+        # an exception from the decoder — release the handle and delete the temp
+        # file. (release()/unlink(missing_ok=True) are idempotent, so the normal
+        # path is unaffected; before, a mid-section exception leaked both.)
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
     if not grabs:
         raise HTTPException(400, "هیچ فریمی از ویدیو خوانده نشد")
 
@@ -964,18 +1085,24 @@ def easy_register(body: EasyRegisterIn):
         raise HTTPException(400, "پلاک خوانده نشده — چند لحظهٔ دیگر دوباره تلاش کنید")
 
     key, display = parse_or_400(body.plate)
-    existing = db.vehicle_by_key(key)
-
-    # ---- find or create the resident (same name + unit is the same person) ----
+    existing = None
     rid = None
-    for r in db.residents():
-        if r["full_name"].strip() == name and r["unit"].strip() == unit:
-            rid = int(r["id"])
-            break
 
     try:
         with db.conn() as c:
-            # the whole write below is one transaction on this connection
+            # BEGIN IMMEDIATE takes the write lock up-front, so the lookups below
+            # and the inserts that follow are ONE atomic unit: two simultaneous
+            # registrations of the same person/plate can no longer both pass the
+            # "not found" checks (which used to create duplicate residents), and
+            # no other writer can slip in between the check and the insert.
+            c.execute("BEGIN IMMEDIATE")
+            vrow = c.execute("SELECT * FROM vehicles WHERE plate_key=?", (key,)).fetchone()
+            existing = dict(vrow) if vrow else None
+            # ---- find or create the resident (same name + unit is the same person) ----
+            rrow = c.execute(
+                "SELECT id FROM residents WHERE full_name=? AND unit=? ORDER BY id LIMIT 1",
+                (name, unit)).fetchone()
+            rid = int(rrow["id"]) if rrow else None
             if rid is None:
                 cur = c.execute(
                     "INSERT INTO residents(full_name, unit, phone, role, note) VALUES (?,?,?,?,?)",
@@ -1154,7 +1281,7 @@ async def owner_photo_by_plate(plate: str = Form(""), file: UploadFile = File(..
     else:
         key = raw
     vehicle = db.vehicle_by_key(key)
-    img = decode_image(await file.read())
+    img = decode_image(await _read_upload_capped(file, MAX_IMAGE_BYTES))
     # a photo of a person: keep it small and square-ish, never the raw phone image
     img = _shrink_photo(img)
     ensure_dirs()
@@ -1192,7 +1319,7 @@ def _shrink_photo(img: np.ndarray, max_side: int = 640) -> np.ndarray:
 @app.post("/api/residents/{rid}/photo")
 async def residents_photo(rid: int, file: UploadFile = File(...)):
     _resident_or_404(rid)
-    img = _shrink_photo(decode_image(await file.read()))
+    img = _shrink_photo(decode_image(await _read_upload_capped(file, MAX_IMAGE_BYTES)))
     old = (_resident_or_404(rid) or {}).get("photo")
     name = f"res_{rid}_{uuid.uuid4().hex[:6]}.jpg"
     ensure_dirs()

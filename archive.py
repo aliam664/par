@@ -34,7 +34,7 @@ import re
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
@@ -86,16 +86,27 @@ def _safe(name: str, fallback: str = "x") -> str:
 DIR_TEXT = {"entry": "ورود", "exit": "خروج"}
 
 
-def _event_file_names(ev: dict) -> tuple[str, Path, Path]:
-    """Return (stem, plate_folder, date_folder) for one event."""
+def _event_file_names(ev: dict) -> tuple[str, Path, Path, str]:
+    """Return (plate_stem, plate_folder, date_folder, date_stem) for one event.
+
+    Both stems end with the database event id (``_<id>``) when the row has one:
+    date+time+direction alone collide for two passes inside the same second,
+    and the second copy used to silently overwrite the first in ``by_date``.
+    """
     jdate, jtime = jalali(ev.get("ts", ""))
-    key = _safe(ev.get("plate_key") or "unknown")
+    key = ev.get("plate_key") or "unknown"
     dtext = DIR_TEXT.get(ev.get("direction") or "", "تردد")
     hhmmss = jtime.replace(":", "-")
-    plate_dir = Path("by_plate") / _safe(ev.get("plate_key") or "unknown")
+    eid = ev.get("id")
+    try:
+        suffix = f"_{int(eid)}" if eid else ""
+    except (TypeError, ValueError):
+        suffix = f"_{_safe(str(eid))}"
+    plate_dir = Path("by_plate") / _safe(key)
     date_dir = Path("by_date") / fdate(jdate)
-    stem = f"{fdate(jdate)}_{hhmmss}_{dtext}"
-    return stem, plate_dir, date_dir
+    stem = f"{fdate(jdate)}_{hhmmss}_{dtext}{suffix}"
+    date_stem = f"{jtime.replace(':', '')}_{dtext}_{_safe(key)}{suffix}"
+    return stem, plate_dir, date_dir, date_stem
 
 
 # ---------------------------------------------------------------- core builder
@@ -126,16 +137,18 @@ def rebuild(db, frames_dir: Path, archive_root: Path, copy_images: bool = True,
             key = ev.get("plate_key") or ""
             jdate, jtime = jalali(ev.get("ts", ""))
             dtext = DIR_TEXT.get(ev.get("direction") or "", "تردد")
-            plate_dir = root / "by_plate" / _safe(key or "unknown")
-            date_dir = root / "by_date" / fdate(jdate)
+            # single source of truth for naming (event id included, so two passes
+            # in the same second never overwrite each other)
+            p_stem, plate_rel, date_rel, d_stem = _event_file_names(ev)
+            plate_dir = root / plate_rel
+            date_dir = root / date_rel
             plate_dir.mkdir(parents=True, exist_ok=True)
             date_dir.mkdir(parents=True, exist_ok=True)
             seen_plates.add(key)
             seen_days.add(jdate)
 
-            hhmmss = jtime.replace(":", "-")
-            p_name = f"{fdate(jdate)}_{hhmmss}_{dtext}.jpg"
-            d_name = f"{jtime.replace(':', '')}_{dtext}_{_safe(key or 'unknown')}.jpg"
+            p_name = f"{p_stem}.jpg"
+            d_name = f"{d_stem}.jpg"
             p_dst, d_dst = plate_dir / p_name, date_dir / d_name
 
             src_name = ev.get("frame") or ev.get("plate_crop") or ""

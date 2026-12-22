@@ -94,7 +94,10 @@ class PlateVoter:
 
     # ------------------------------------------------------------------ #
     def _valid(self, r: PlateResult) -> bool:
-        if r.error or not r.canonical or len(r.chars) < 8:
+        # exactly 8 boxes: the tolerant path already requires this, and a 9th
+        # (non-letter/non-digit) glyph box must not sneak a read past the strict
+        # path just because the 1-letter/7-digit counts still add up.
+        if r.error or not r.canonical or len(r.chars) != 8:
             return False
         if r.plate_conf < self.min_plate_conf:
             return False

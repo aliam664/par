@@ -54,11 +54,23 @@ def save_version(v: dict) -> None:
 
 
 def _safe_target(rel: str) -> Path:
-    """Reject absolute paths and '..' — an update must never write outside the project."""
-    p = (ROOT / rel).resolve()
-    if not str(p).startswith(str(ROOT) + "/") and p != ROOT:
-        raise ValueError(f"unsafe path in update: {rel}")
-    if any(part in SKIP_PARTS for part in Path(rel).parts):
+    """Reject absolute paths and '..' — an update must never write outside the project.
+
+    Containment is checked with ``Path.relative_to`` instead of a string prefix:
+    stringifying a Windows path yields ``C:\\...`` (backslash separators), so the
+    old ``startswith(str(ROOT) + "/")`` check rejected *every* legitimate update
+    on Windows. ``relative_to`` is separator-agnostic and also works on
+    Python 3.8 (unlike ``Path.is_relative_to``, which is 3.9+).
+    """
+    root = ROOT.resolve()
+    p = (root / rel).resolve()
+    try:
+        p.relative_to(root)
+    except ValueError:
+        raise ValueError(f"unsafe path in update: {rel}") from None
+    # the parts of a zip/manifest path always use forward slashes; normalise
+    # backslashes too so a Windows-style "data\\x" cannot slip past SKIP_PARTS.
+    if any(part in SKIP_PARTS for part in Path(str(rel).replace("\\", "/")).parts):
         raise ValueError(f"refusing to touch protected path: {rel}")
     return p
 
