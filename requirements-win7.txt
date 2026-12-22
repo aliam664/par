@@ -12,6 +12,8 @@
 fastapi==0.103.2
 uvicorn==0.23.2
 python-multipart==0.0.9
+# pydantic 2.x is REQUIRED: server.py calls model_dump() (a v2-only API).
+# Do not downgrade to 1.x - the server will crash with AttributeError.
 pydantic==2.5.3
 
 numpy==1.24.4

@@ -1,6 +1,11 @@
 @echo off
 setlocal EnableDelayedExpansion
-chcp 65001 >nul
+REM NOTE: do NOT use chcp 65001 here. On Windows 7 the UTF-8 console
+REM code page makes pip output and colorama logging fail with
+REM "[WinError 31] A device attached to the system is not functioning".
+REM 1252 keeps the console working; Persian text is displayed by the
+REM browser UI, not by this window.
+chcp 1252 >nul
 cd /d "%~dp0"
 title Parking LPR - Windows 7 profile
 
@@ -23,14 +28,35 @@ if not exist ".venv\Scripts\python.exe" (
 )
 set "VPY=.venv\Scripts\python.exe"
 
-REM ---------- sanity: warn if the venv is not Python 3.8 -----------
-"%VPY%" -c "import sys; sys.exit(0 if sys.version_info[:2]==(3,8) else 1)" >nul 2>&1
-if errorlevel 1 (
-    echo [WARN] The .venv interpreter is not Python 3.8 - on Windows 7 only
-    echo        Python 3.8 works. Delete the .venv folder and run
-    echo        install-win7.bat again, or just use run-win7.bat on a
-    echo        newer Windows with the normal run.bat instead.
+REM ---------- sanity: the venv must be Python 3.8 ------------------
+REM On Windows 7 only Python 3.8 works, and a .venv copied from another
+REM PC (different Python) will not even start. If the check fails,
+REM hand over to the installer, which rebuilds .venv cleanly.
+set "VENVVER="
+for /f "delims=" %%v in ('"%VPY%" -c "import sys;print(str(sys.version_info[0])+'.'+str(sys.version_info[1]))" 2^>nul') do set "VENVVER=%%v"
+if not "!VENVVER!"=="3.8" (
+    echo [WARN] The .venv interpreter is missing, broken, or not Python 3.8
+    echo        ^(detected: !VENVVER!^). Running the Windows 7 installer to
+    echo        rebuild it - this only happens once.
     echo.
+    call install-win7.bat --nopause
+    if errorlevel 1 (
+        echo.
+        echo Installation did not finish - see the messages above.
+        echo You can also delete the .venv folder manually and run
+        echo install-win7.bat again.
+        pause
+        exit /b 1
+    )
+    set "VENVVER="
+    for /f "delims=" %%v in ('"%VPY%" -c "import sys;print(str(sys.version_info[0])+'.'+str(sys.version_info[1]))" 2^>nul') do set "VENVVER=%%v"
+    if not "!VENVVER!"=="3.8" (
+        echo [ERROR] .venv is still not Python 3.8 ^(detected: !VENVVER!^).
+        echo         Delete the .venv folder manually, then run
+        echo         install-win7.bat again.
+        pause
+        exit /b 1
+    )
 )
 
 echo ============================================================
