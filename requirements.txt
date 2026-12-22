@@ -1,0 +1,13 @@
+# سامانه تشخیص پلاک و کنترل تردد پارکینگ
+# نصب: pip install -r requirements.txt
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+opencv-python-headless>=4.9
+numpy>=1.26
+pillow>=10.0
+ultralytics>=8.3          # YOLO11n (تشخیص خودرو/پلاک/کاراکتر)
+torch>=2.2                # برای CharCNN (نظر دوم کاراکتری)
+openpyxl>=3.1             # خروجی Excel بایگانی (archive.py) — قبلاً در این فایل نبود
+# اختیاری برای اتصال رله درب:
+# paho-mqtt>=2.0

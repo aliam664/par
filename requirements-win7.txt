@@ -1,0 +1,52 @@
+# requirements-win7.txt — Windows 7 SP1 (Python 3.8.10) pinned dependencies
+# ---------------------------------------------------------------------------
+# Windows 7 only runs Python <= 3.8 (3.8.10 is the last release with Windows 7
+# support), and modern wheels of torch/opencv/ultralytics dropped Windows 7.
+# Every pin below was checked for a win_amd64 cp38 wheel on PyPI.
+# Install with install-win7.bat (recommended) or:
+#   py -3.8 -m venv .venv
+#   .venv\Scripts\python -m pip install -r requirements-win7.txt
+# See WINDOWS-7.md for prerequisites and limitations.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+fastapi==0.103.2
+uvicorn==0.23.2
+python-multipart==0.0.9
+pydantic==2.5.3
+
+numpy==1.24.4
+# opencv 4.9+ dropped Windows 7; 4.8.0.76 is the last Windows-7 line.
+# Both variants pinned to the same version: ultralytics declares
+# "opencv-python" while this project imports the headless build.
+opencv-python==4.8.0.76
+opencv-python-headless==4.8.0.76
+Pillow==9.5.0
+
+# PyTorch 1.13.1+cpu / torchvision 0.14.1+cpu: the last generation that
+# runs correctly on Windows 7 (torch 2.x wheels target Windows 10+).
+torch==1.13.1+cpu
+torchvision==0.14.1+cpu
+
+# ultralytics 8.3.48 is the last line that (a) understands the YOLO11 model
+# files in models/ and (b) still supports Python 3.8. The YOLO26 engine
+# (models/ir_lpr_v26_*.pt) needs ultralytics >= 8.4 and is unavailable on
+# Windows 7 — server.py automatically falls back to the classic engine.
+ultralytics==8.3.48
+
+# ultralytics dependencies, pinned to their last Python-3.8 releases
+scipy==1.10.1
+pandas==2.0.3
+matplotlib==3.7.5
+seaborn==0.12.2
+PyYAML==6.0.1
+psutil==5.9.5
+py-cpuinfo==9.0.0
+requests==2.31.0
+tqdm==4.66.1
+ultralytics-thop>=2.0.0
+
+# Excel archive export (archive.py)
+openpyxl==3.1.2
+
+# Optional: MQTT door relay (engine.py). 1.6.1 is the Windows-7-safe line.
+# paho-mqtt==1.6.1

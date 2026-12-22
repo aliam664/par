@@ -1,0 +1,10 @@
+data/
+runs/
+__pycache__/
+*.pyc
+.venv/
+backups/
+.pytest_cache/
+*.log
+# Windows 7 installer artefacts (see install-win7.bat / WINDOWS-7.md)
+.py38/

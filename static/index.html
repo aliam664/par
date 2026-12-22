@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#070a12">
+<title>پارکینگ هوشمند — کنترل تردد با پلاک ایران</title>
+<link rel="preload" href="/fonts/Vazirmatn-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- ══════════════════ SIDEBAR ══════════════════ -->
+<aside class="sidebar" id="sidebar">
+  <div class="side-brand">
+    <div class="logo">پ</div>
+    <div>
+      <b>پارکینگ هوشمند</b>
+      <small id="siteName">پارکینگ مجتمع</small>
+    </div>
+    <button class="side-close" id="sideClose" aria-label="بستن">×</button>
+  </div>
+
+  <nav class="side-nav">
+    <button data-view="scan" class="active"><span class="ic">◎</span> تردد و تشخیص</button>
+    <button data-view="cameras"><span class="ic">▤</span> دوربین‌ها <span class="badge dot-badge" id="navCamBadge"></span></button>
+    <button data-view="residents"><span class="ic">◍</span> ساکنان و خودروها</button>
+    <button data-view="log"><span class="ic">≡</span> سوابق تردد</button>
+    <button data-view="sounds"><span class="ic">♪</span> صداها</button>
+    <button data-view="errors"><span class="ic">⚠</span> خطاهای سامانه <span class="badge dot-badge" id="navErrBadge"></span></button>
+    <button data-view="settings"><span class="ic">⚙</span> تنظیمات</button>
+  </nav>
+
+  <div class="mode-switch">
+    <label class="switch"><input type="checkbox" id="simpleChk" checked><i></i><span>حالت ساده</span></label>
+    <button class="btn ghost sm" id="btnSimpleHelp" type="button">این چیست؟</button>
+  </div>
+
+  <div class="side-foot">
+    <div class="side-stat"><span class="dot live" id="sideDot"></span><span id="sideStatus">در حال آماده‌سازی…</span></div>
+    <small id="verLine">نسخه ۱٫۳ · موتور پلاک ایران</small>
+  </div>
+</aside>
+<div class="side-backdrop" id="sideBackdrop"></div>
+
+<!-- ══════════════════ MAIN ══════════════════ -->
+<main class="main">
+  <header class="topbar">
+    <button class="hamburger" id="hamburger" aria-label="منو">☰</button>
+    <h1 id="pageTitle">تردد و تشخیص</h1>
+    <div class="topbar-right">
+      <span class="clock num" id="clock">—</span>
+      <span class="pulse-pill" id="sysPill"><i></i> <span id="sysPillTxt">سامانه فعال</span></span>
+      <button class="btn ghost sm" id="btnHelp" type="button" title="راهنمای ساده">❓ راهنما</button>
+      <button class="btn ghost sm" id="btnBig" type="button" title="بزرگ‌تر کردن نوشته‌ها">🔠 بزرگ</button>
+    </div>
+  </header>
+
+  <!-- ══════════ VIEW: SCAN ══════════ -->
+  <section id="view-scan" class="view active">
+    <div class="kpis" id="statsRow"></div>
+
+    <div class="scan-layout">
+      <!-- live cameras + tools -->
+      <div class="scan-left">
+        <div class="card">
+          <div class="card-head">
+            <h2>دوربین‌های زنده</h2>
+            <div class="head-actions">
+              <button class="btn ghost sm" id="btnAddCamQuick">+ افزودن دوربین IP</button>
+              <button class="btn ghost sm" id="btnRefreshCams">⟳ تازه‌سازی</button>
+            </div>
+          </div>
+
+          <div class="cam-grid" id="camGrid"></div>
+
+          <div class="cam-tools">
+            <div class="tool-group">
+              <label class="lbl" for="cameraSel">منبع تصویر (دوربین وب‌کم یا دوربین IP)</label>
+              <select id="cameraSel"></select>
+            </div>
+            <div class="tool-group">
+              <label class="lbl" for="modeSel">حالت</label>
+              <select id="modeSel">
+                <option value="live">زنده — ثبت تردد</option>
+                <option value="preview">آزمایشی — بدون ثبت</option>
+              </select>
+            </div>
+            <div class="tool-group" style="min-width:auto;flex:none;justify-content:flex-end">
+              <label class="switch" style="height:38px">
+                <input type="checkbox" id="soundChk" checked><i></i>
+                <span>صدای اعلان</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <button class="btn primary" id="btnCam">▶ شروع وب‌کم</button>
+            <button class="btn" id="btnStopCam" disabled>■ توقف</button>
+            <label class="btn">تصویر
+              <input type="file" id="fileImg" accept="image/*" class="hidden">
+            </label>
+            <label class="btn">فیلم کوتاه
+              <input type="file" id="fileVid" accept="video/*" class="hidden">
+            </label>
+            <button class="btn ghost" id="btnSample">تصویر نمونه</button>
+            <button class="btn ghost" id="btnReset">پاک‌سازی قرائت‌ها</button>
+          </div>
+
+          <div class="webcam-row">
+            <div class="tool-group">
+              <label class="lbl" for="camDeviceSel">دوربین (وب‌کم) این دستگاه</label>
+              <select id="camDeviceSel"><option value="">— خودکار —</option></select>
+            </div>
+            <button class="btn ghost sm" id="btnCamHelp" type="button">راهنمای وب‌کم</button>
+          </div>
+
+          <div class="hint" id="camHint">
+            هر خودرو باید در چند فریم خوانده شود؛ تا رسیدن به حد نصاب، تصمیمی صادر نمی‌شود.
+            <b>قانون: خطا هرگز مجوز نمی‌دهد.</b>
+          </div>
+          <div class="warn-note hidden" id="camProblem"></div>
+        </div>
+
+        <!-- uploaded clip: player + timeline of what the app read -->
+        <div class="card hidden" id="clipCard">
+          <div class="card-head">
+            <h2>پخش فیلم</h2>
+            <span class="pid" id="clipInfo"></span>
+            <button class="btn ghost sm" id="btnClipClose" style="margin-inline-start:auto">بستن</button>
+          </div>
+          <div class="clip-player">
+            <video id="clipVideo" controls playsinline preload="metadata"></video>
+          </div>
+          <div class="clip-bar">
+            <button class="btn sm ghost" id="btnClipPlay">▶ پخش</button>
+            <input type="range" id="clipSeek" min="0" max="100" step="0.1" value="0" class="clip-seek">
+            <span class="clip-time mono" id="clipTime" dir="ltr">0.0 / 0.0</span>
+            <label class="switch" style="font-size:12px"><input type="checkbox" id="clipLoop"><i></i><span>تکرار</span></label>
+          </div>
+          <div class="clip-timeline" id="clipTimeline"></div>
+          <div class="hint" id="clipHint">نشانگرها همان لحظه‌هایی هستند که برنامه بررسی کرد؛ روی هر کدام بزنید تا فیلم به همان نقطه برود.</div>
+          <div class="warn-note hidden" id="clipWarn"></div>
+          <div class="clip-thumbs hidden" id="clipThumbs"></div>
+        </div>
+
+        <!-- local preview (webcam / upload) -->
+        <div class="card hidden" id="previewCard">
+          <div class="card-head">
+            <h2>نمای پردازش</h2>
+            <span class="pid" id="sourceTag">غیرفعال</span>
+          </div>
+          <div class="video-box" id="videoBox">
+            <div class="placeholder" id="videoPlaceholder">
+              <div>
+                <div style="font-size:26px;margin-bottom:6px">◉</div>
+                دوربین غیرفعال است
+                <div style="margin-top:6px;font-size:11.5px">وب‌کم را روشن کنید، تصویری آپلود کنید یا یک دوربین IP را فعال کنید.</div>
+              </div>
+            </div>
+            <video id="video" autoplay playsinline muted class="hidden"></video>
+            <img id="still" class="hidden" alt="">
+            <span class="corner tl"></span><span class="corner tr"></span>
+            <span class="corner bl"></span><span class="corner br"></span>
+            <span class="live-dot" id="liveDot"><i></i><span id="liveText">آماده</span></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- decision -->
+      <div class="scan-right">
+        <div class="card">
+          <div class="card-head"><h2>نتیجه تشخیص</h2><span class="pid" id="latencyTag"></span></div>
+
+          <div class="verdict idle" id="verdict">
+            <div class="verdict-icon" id="verdictIcon">◌</div>
+            <div class="big" id="verdictBig">در انتظار تصویر</div>
+            <div class="sub" id="verdictSub">تصویری آپلود کنید یا دوربینی را روشن کنید</div>
+            <div class="next-step hidden" id="verdictNext"></div>
+            <span class="sound-tag hidden" id="soundTag"></span>
+          </div>
+
+          <div id="charsWrap" class="hidden"><div id="plateWidget" class="plate-slot"></div></div>
+
+          <div class="steps" id="steps"></div>
+          <div class="progress" id="voteProgress" style="display:none"><i style="width:0%"></i></div>
+          <div class="hint" id="voteHint"></div>
+          <div id="residentBox"></div>
+
+          <!-- v1.9.2 — عکس خودروی خوانده‌شده + عکس صاحب خودرو + دقت تشخیص
+               (در حالت کامل هم مثل حالت ساده، در همان کارت نتیجه) -->
+          <div class="fc-media hidden" id="fcMedia">
+            <div class="fc-car">
+              <img id="fcCarImg" alt="">
+              <button class="fc-car-add" id="fcCarAdd" type="button">＋ عکس مالک</button>
+              <input id="fcPhotoFile" type="file" accept="image/*" class="hidden">
+            </div>
+            <div class="fc-owner">
+              <img id="fcOwnerImg" alt="">
+              <div class="fc-owner-ph" id="fcOwnerPh">👤</div>
+              <div class="fc-owner-meta">
+                <div class="fc-owner-name" id="fcOwnerName">—</div>
+                <div class="fc-owner-conf" id="fcOwnerConf"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="big-actions" id="bigActions">
+            <div class="big-src">منبع تصویر: <b id="bigSourceLbl">وب‌کم این دستگاه</b></div>
+            <button class="btn huge primary" id="btnBigStart" type="button">▶ شروع وب‌کم</button>
+            <button class="btn huge" id="btnBigStop" type="button" disabled>■ توقف</button>
+          </div>
+          <div class="howto" id="howtoBox">
+            <b>سه کار ساده:</b>
+            <ol>
+              <li>دکمهٔ سبز <b>«شروع دوربین»</b> را بزنید.</li>
+              <li>خودرو را مقابل دوربین نگه دارید تا پلاکش خوانده شود.</li>
+              <li>نتیجه را همین‌جا می‌بینید: <b class="ok-t">مجاز</b> / <b class="bad-t">غیرمجاز</b> / <b class="warn-t">ثبت‌نشده</b>.</li>
+            </ol>
+          </div>
+
+          <div id="manualBox" class="hidden" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)">
+            <h3>بررسی دستی اپراتور</h3>
+            <div class="hint" id="manualHint" style="margin:6px 0 10px"></div>
+            <div class="lbl" style="margin-bottom:6px">پلاک را در چهار خانه وارد کنید</div>
+            <div id="manualPlateHost"></div>
+            <div class="toolbar">
+              <button class="btn ok" id="btnManualApprove">✓ تأیید و ثبت ورود</button>
+              <button class="btn danger" id="btnManualDeny">✕ رد دستی</button>
+            </div>
+            <div class="hint">تأیید دستی فقط برای پلاک‌های ثبت‌شده ممکن است و همه رخدادها با برچسب «دستی» ثبت می‌شوند.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>آمار امروز</h2>
+            <button class="btn ghost sm" data-goto="log">همه ↗</button>
+          </div>
+          <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+            <div class="donut" id="donut">
+              <div class="mid"><b id="donutTotal">۰</b>رخداد امروز</div>
+            </div>
+            <div style="flex:1;min-width:150px">
+              <div class="legend" style="flex-direction:column;gap:8px;margin:0">
+                <span><i class="dot" style="background:var(--ok)"></i> مجاز — <b id="lgOk">۰</b></span>
+                <span><i class="dot" style="background:var(--bad)"></i> غیرمجاز — <b id="lgBad">۰</b></span>
+                <span><i class="dot" style="background:var(--warn)"></i> ثبت‌نشده — <b id="lgWarn">۰</b></span>
+              </div>
+              <div class="stat-chart" id="hourChart"></div>
+              <small>تردد در ۲۴ ساعت اخیر</small>
+            </div>
+          </div>
+          <div class="inside-list" id="insideList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>آخرین ترددها</h2>
+            <button class="btn ghost sm" data-goto="log">همه ↗</button>
+          </div>
+          <div class="feed" id="recentBody"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ VIEW: CAMERAS ══════════ -->
+  <section id="view-cameras" class="view">
+    <div class="card">
+      <div class="card-head">
+        <h2>مدیریت دوربین‌های IP</h2>
+        <button class="btn primary" id="btnAddCam">+ افزودن دوربین</button>
+      </div>
+      <div class="note" style="margin-bottom:14px">
+        دوربین‌ها از طریق <b>RTSP</b> (پورت ۵۵۴)، <b>HTTP/MJPEG</b>، فایل ویدیویی یا وب‌کم وصل می‌شوند.
+        بعد از افزودن، «اتصال» را بزنید تا تصویر زنده هر چند ثانیه یک‌بار تحلیل شود. با «تست» می‌توانید پیش از
+        راه‌اندازی، اتصال و کیفیت تصویر را بسنجید.
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>نام</th><th>نوع</th><th>آدرس</th><th>جهت</th><th>وضعیت</th><th>FPS</th><th>آخرین تصمیم</th><th></th></tr></thead>
+          <tbody id="camTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ VIEW: RESIDENTS ══════════ -->
+  <section id="view-residents" class="view">
+    <div class="card">
+      <div class="card-head">
+        <h2>مالک و خودرو</h2>
+        <div class="toolbar" style="margin:0">
+          <button class="btn primary sm" id="btnAddVehicle">+ خودرو جدید</button>
+          <button class="btn sm" id="btnAddResident">+ مالک جدید</button>
+        </div>
+      </div>
+      <div class="hint" style="margin-bottom:10px">
+        هر ردیف یک خودرو با مالک، عکس، مجوز و وضعیت آن است — همه در یک قالب.
+        روی «🖼» برای دیدن یا تغییر عکس مالک بزنید.
+      </div>
+      <div class="table-wrap">
+        <table class="tight">
+          <thead><tr><th>عکس</th><th>پلاک</th><th>مالک / واحد</th><th>تلفن</th><th>وضعیت</th><th></th></tr></thead>
+          <tbody id="vehiclesBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card hidden" id="residentsCard">
+      <div class="card-head"><h3>مالکان بدون خودرو / همهٔ مالکان</h3></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>نام</th><th>واحد</th><th>تلفن</th><th>خودرو</th><th></th></tr></thead>
+          <tbody id="residentsBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card hidden" id="unregisteredCard">
+      <div class="card-head"><h3>پلاک‌های ثبت‌نشده اخیر</h3></div>
+      <div class="table-wrap">
+        <table><thead><tr><th>زمان</th><th>پلاک</th><th>اطمینان</th><th>تصویر</th><th></th></tr></thead>
+        <tbody id="unregBody"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ VIEW: LOG ══════════ -->
+  <section id="view-log" class="view">
+    <div class="card">
+      <div class="card-head">
+        <h2>سوابق تردد</h2>
+        <div class="head-actions">
+          <button class="btn ghost sm" id="btnExportLog">↓ خروجی CSV</button>
+        </div>
+      </div>
+      <div class="filters">
+        <select id="fStatus">
+          <option value="">همه وضعیت‌ها</option>
+          <option value="1">مجاز</option>
+          <option value="0">غیرمجاز</option>
+          <option value="2">ثبت‌نشده</option>
+        </select>
+        <select id="fDir">
+          <option value="">ورود و خروج</option>
+          <option value="entry">ورود</option>
+          <option value="exit">خروج</option>
+        </select>
+        <input type="text" id="fPlate" placeholder="جست‌وجوی پلاک…">
+        <select id="fDays">
+          <option value="">همه زمان‌ها</option>
+          <option value="1">۲۴ ساعت اخیر</option>
+          <option value="7">۷ روز اخیر</option>
+          <option value="30">۳۰ روز اخیر</option>
+        </select>
+        <button class="btn" id="btnRefreshLog">جست‌وجو</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>زمان</th><th>پلاک</th><th>جهت</th><th>وضعیت</th><th>منبع</th><th>اطمینان</th><th>توضیح</th><th>دوربین</th><th>تصویر</th><th>مدت توقف</th></tr></thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--ok)"></i> مجاز — صدای تأیید</span>
+        <span><i class="dot" style="background:var(--bad)"></i> غیرمجاز — بدون صدا (قابل تغییر)</span>
+        <span><i class="dot" style="background:var(--warn)"></i> ثبت‌نشده — صدای هشدار</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ VIEW: SOUNDS ══════════ -->
+  <section id="view-sounds" class="view">
+    <div class="card">
+      <div class="card-head"><h2>صداهای سامانه</h2></div>
+      <div class="note">
+        برای هر وضعیت یک صدا انتخاب کنید. می‌توانید صدای دلخواه خود (WAV/MP3/OGG) را آپلود و به هر وضعیت وصل کنید.
+        فایل‌های پیش‌فرض قابل حذف نیستند.
+      </div>
+
+      <div class="sound-states" id="soundStates"></div>
+
+      <div style="border-top:1px solid var(--line);padding-top:16px;margin-top:4px">
+        <h3>افزودن صدای شخصی</h3>
+        <div class="form-grid" style="margin-top:10px">
+          <div><label>نام دلخواه</label><input id="sndLabel" type="text" placeholder="مثلاً: خوش آمدید"></div>
+          <div><label>برای وضعیت</label>
+            <select id="sndForState">
+              <option value="1">مجاز</option>
+              <option value="0">غیرمجاز</option>
+              <option value="2">ثبت‌نشده</option>
+            </select>
+          </div>
+          <div><label>فایل صوتی</label><input id="sndFile" type="file" accept="audio/*"></div>
+        </div>
+        <div class="toolbar">
+          <button class="btn primary" id="btnUploadSound">آپلود صدا</button>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--line);margin-top:18px;padding-top:16px">
+        <h3>صداهای پیش‌فرض</h3>
+        <div class="sound-list" id="soundList"></div>
+      </div>
+
+      <div style="border-top:1px solid var(--line);margin-top:18px;padding-top:16px">
+        <h3>صدای شخصی</h3>
+        <div class="sound-list" id="customSoundList"></div>
+      </div>
+
+      <div style="border-top:1px solid var(--line);margin-top:18px;padding-top:16px">
+        <label class="lbl">بلندی صدا: <b id="volLabel">۸۰٪</b></label>
+        <input type="range" id="volRange" min="0" max="1" step="0.05" value="0.8" style="width:280px">
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ VIEW: ERRORS ══════════ -->
+  <section id="view-errors" class="view">
+    <div class="card">
+      <div class="card-head">
+        <h2>خطاهای سامانه</h2>
+        <div class="head-actions">
+          <button class="btn ghost sm" id="btnRefreshErr" type="button">⟳ تازه‌سازی</button>
+          <button class="btn danger sm" id="btnClearErr" type="button">پاک کردن فهرست</button>
+        </div>
+      </div>
+      <div class="note">
+        هر مشکلی که پیش بیاید اینجا با زبان ساده نوشته می‌شود: <b>چه اتفاقی افتاد</b>، <b>چرا</b> و <b>چه کار کنید</b>.
+        اگر همه‌چیز درست کار می‌کند، این فهرست خالی است.
+      </div>
+      <div id="errList" class="err-list"></div>
+    </div>
+  </section>
+
+  <!-- ══════════ VIEW: SETTINGS ══════════ -->
+  <section id="view-settings" class="view">
+    <div class="row">
+      <div class="col">
+        <div class="card">
+          <div class="card-head"><h2>تنظیمات سامانه</h2></div>
+
+          <h3 style="margin-bottom:10px">سرعت و دقت تشخیص</h3>
+          <div class="form-grid">
+            <div style="grid-column:1/-1">
+              <label>موتور تشخیص پلاک</label>
+              <select id="setEngine">
+                <option value="yolo11">موتور اصلی (YOLO11) — پیشنهادی</option>
+                <option value="yolo26">موتور دوم (YOLO26) — سریع و مقاوم به تاری</option>
+              </select>
+              <div class="hint" id="engineHint"></div>
+            </div>
+            <div style="grid-column:1/-1">
+              <label>پروفایل سرعت موتور تشخیص</label>
+              <select id="setSpeed">
+                <option value="fast">سریع — مناسب دوربین زنده (پیشنهادی)</option>
+                <option value="balanced">متعادل — دقت و سرعت برابر</option>
+                <option value="accurate">دقیق — برای پلاک‌های دور و سخت</option>
+              </select>
+              <div class="hint" id="speedHint"></div>
+            </div>
+            <div><label>حداقل قرائت یکسان برای تصمیم</label><input type="number" id="setMinAgree" min="1" max="6"></div>
+            <div><label>حداقل اطمینان تصمیم (۰ تا ۱)</label><input type="number" id="setMinScore" step="0.01" min="0.3" max="0.99"></div>
+            <div><label>حداقل اطمینان پلاک برای دوربین‌ها</label><input type="number" id="setCamMinConf" step="0.01" min="0.3" max="0.99"></div>
+            <div><label>طول پنجرهٔ رأی‌گیری (فریم)</label><input type="number" id="setVoteWindow" min="4" max="30"></div>
+          </div>
+
+          <h3 style="margin:20px 0 10px">نمایش نتیجه و «چند ثانیه صبر»</h3>
+          <div class="form-grid">
+            <div>
+              <label>چند ثانیه نتیجه روی صفحه بماند</label>
+              <input type="number" id="setHold" min="0" max="120">
+              <div class="hint">بعد از تشخیص پلاک، نتیجه (نام مالک، عکس، دقت) این مدت روی صفحه می‌ماند تا فرصت دیدن و ثبت داشته باشید. صفر = فوری.</div>
+            </div>
+            <div>
+              <label>وقتی پلاک بعدی آمد</label>
+              <select id="setHoldSkip">
+                <option value="1">صبر را کوتاه کن و پلاک جدید را نشان بده (پیشنهادی)</option>
+                <option value="0">صبر را کامل تمام کن</option>
+              </select>
+              <div class="hint">اگر خودروی دیگری جلو دوربین بیاید، پلاک قبلی جلوی پلاک جدید را نمی‌گیرد.</div>
+            </div>
+            <div style="grid-column:1/-1">
+              <label>چه چیزهایی در کارت نتیجه دیده شود</label>
+              <div class="chk-row">
+                <label class="chk"><input type="checkbox" id="setShowOwnerPhoto"> عکس صاحب خودرو</label>
+                <label class="chk"><input type="checkbox" id="setShowCarPhoto"> عکس خودروی خوانده‌شده</label>
+                <label class="chk"><input type="checkbox" id="setShowConfidence"> دقت تشخیص (درصد)</label>
+                <label class="chk"><input type="checkbox" id="setShowPlateCard"> کارت گرافیکی پلاک</label>
+              </div>
+            </div>
+          </div>
+
+          <h3 style="margin:20px 0 10px">پارکینگ و ثبت تردد</h3>
+          <div class="form-grid">
+            <div><label>نام مجموعه</label><input type="text" id="setSiteName"></div>
+            <div><label>ظرفیت پارکینگ</label><input type="number" id="setCapacity"></div>
+            <div><label>نگهداری تصاویر (روز)</label><input type="number" id="setRetention"></div>
+            <div><label>فاصله ثبت تکراری (ثانیه)</label><input type="number" id="setDedupe" min="0" max="600"></div>
+          </div>
+
+          <div class="toolbar">
+            <button class="btn primary" id="btnSaveSettings">ذخیره تنظیمات</button>
+            <button class="btn" id="btnTestSound">آزمایش صداها</button>
+            <button class="btn danger" id="btnPurge">پاک‌سازی تصاویر قدیمی</button>
+          </div>
+
+          <div class="warn-note" style="margin-top:16px">
+            <b>حریم خصوصی:</b> تصویر خودرو و تصویر مالک داده شخصی است. تصاویر تردد پس از «نگهداری تصاویر» به‌صورت
+            خودکار پاک می‌شوند. تصویر مالک فقط در حالت مجاز و فقط برای نگهبان/مدیر نمایش داده می‌شود.
+            این نسخه بدون احراز هویت اجرا می‌شود؛ برای استفاده واقعی آن را پشت رمز عبور و HTTPS قرار دهید.
+          </div>
+        </div>
+      </div>
+
+      <div class="col" style="max-width:440px">
+        <div class="card">
+          <div class="card-head"><h3>راهنمای سه وضعیت</h3></div>
+          <div class="legend" style="flex-direction:column;align-items:flex-start;gap:12px;margin:0">
+            <span><i class="dot" style="background:var(--ok)"></i> <b>۱ — مجاز:</b> پلاک ثبت‌شده + مجوز فعال؛ صدای تأیید و نمایش مالک</span>
+            <span><i class="dot" style="background:var(--bad)"></i> <b>۰ — غیرمجاز:</b> ثبت‌شده ولی بدون مجوز معتبر یا مسدود؛ بدون صدا</span>
+            <span><i class="dot" style="background:var(--warn)"></i> <b>۲ — ثبت‌نشده:</b> پلاک در پایگاه داده نیست؛ صدای هشدار</span>
+          </div>
+          <div class="note" style="margin-top:14px">
+            «حداقل قرائت» و «حداقل اطمینان» مستقیماً روی موتور رأی‌گیری اثر دارند: مقدار بیشتر = دقت بالاتر ولی
+            تصمیم دیرتر. پروفایل «سریع» برای دوربین زنده و CPU معمولی بهترین انتخاب است.
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>وضعیت سامانه</h3></div>
+          <div id="sysInfo" class="hint" style="line-height:2.1"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ══════════════════ حالت ساده (v1.9.0) ══════════════════
+     یک صفحهٔ مستقل و کاملاً مینیمال: دوربین · نتیجه و ثبت پلاک · سابقهٔ پلاک‌ها.
+     فقط وقتی body.simple باشد دیده می‌شود؛ بقیهٔ صفحه‌ها پنهان می‌مانند. -->
+<section id="easy" class="easy" aria-label="حالت ساده">
+  <header class="easy-head">
+    <div class="easy-brand"><span class="logo">پ</span><b>پارکینگ هوشمند</b></div>
+    <span class="easy-clock num" id="ezClock">—</span>
+  </header>
+
+  <div class="easy-wrap">
+    <!-- ۱) دوربین -->
+    <div class="ez-card ez-cam">
+      <div class="ez-cam-head">
+        <h2 id="ezCamTitle">دوربین</h2>
+        <select id="ezCamSel" class="ez-select" aria-label="انتخاب دوربین"></select>
+      </div>
+      <div class="ez-video" id="ezVideoBox">
+        <div class="ez-ph" id="ezVideoPh">
+          <div class="ez-ph-ic">◉</div>
+          <div>دوربین خاموش است</div>
+          <small>روی دکمهٔ سبز بزنید تا تصویر بیاید</small>
+        </div>
+        <video id="ezVideo" autoplay playsinline muted class="hidden"></video>
+        <img id="ezStill" class="hidden" alt="">
+        <span class="ez-live" id="ezLive"><i></i><span id="ezLiveTxt">خاموش</span></span>
+      </div>
+      <div class="ez-cam-problem hidden" id="ezCamProblem"></div>
+      <div class="ez-cam-btns">
+        <button class="btn huge primary" id="ezStart" type="button">▶ شروع دوربین</button>
+        <button class="btn huge" id="ezStop" type="button" disabled>■ توقف</button>
+      </div>
+    </div>
+
+    <!-- ۲) نتیجه + ثبت پلاک -->
+    <div class="ez-card ez-res">
+      <h2 class="ez-h">نتیجه</h2>
+      <div class="ez-verdict idle" id="ezVerdict">
+        <div class="ez-icon" id="ezIcon">◌</div>
+        <div class="ez-big" id="ezBig">در انتظار خودرو</div>
+        <div class="ez-sub" id="ezSub">خودرو را مقابل دوربین نگه دارید</div>
+      </div>
+      <div id="ezPlateWrap" class="hidden"><div id="ezPlate"></div></div>
+
+      <!-- v1.9.2 — کارت «چه کسی است / چند وقت فرصت هست»: عکس صاحب خودرو،
+           عکس خودروی خوانده‌شده، دقت تشخیص و نوار زمانِ صبر کردن.
+           هر بخش از این‌ها در «تنظیمات کامل» قابل خاموش/روشن کردن است. -->
+      <div class="ez-hold hidden" id="ezHold">
+        <div class="ez-hold-bar"><i id="ezHoldFill"></i></div>
+        <div class="ez-hold-txt"><span id="ezHoldTxt">—</span></div>
+      </div>
+      <div class="ez-who hidden" id="ezWho">
+        <div class="ez-who-photo">
+          <img id="ezOwnerPhoto" class="hidden" alt="">
+          <div class="ez-who-ph" id="ezOwnerPh">👤</div>
+          <button class="ez-who-add" id="ezPhotoBtn" type="button" title="افزودن یا تغییر عکس صاحب خودرو">＋ عکس</button>
+          <input id="ezPhotoFile" type="file" accept="image/*" class="hidden">
+        </div>
+        <div class="ez-who-info">
+          <div class="ez-who-name" id="ezWhoName">—</div>
+          <div class="ez-who-unit" id="ezWhoUnit"></div>
+          <div class="ez-who-conf" id="ezWhoConf"></div>
+        </div>
+        <div class="ez-who-car">
+          <img id="ezCarPhoto" class="hidden" alt="">
+          <div class="ez-car-ph hidden" id="ezCarPh">🚗</div>
+          <span class="ez-car-cap">عکس خودرو</span>
+        </div>
+      </div>
+
+      <!-- فرم ثبت خودکار: پلاک از قبل پر است، فقط نام و واحد -->
+      <div class="ez-form hidden" id="ezForm">
+        <div class="ez-form-title">این پلاک ثبت نشده — همین حالا ثبتش کنید</div>
+        <div class="ez-row">
+          <label for="ezName">نام و نام خانوادگی</label>
+          <input id="ezName" type="text" autocomplete="off" placeholder="مثلاً علی رضایی">
+        </div>
+        <div class="ez-row ez-row-2">
+          <div>
+            <label for="ezUnit">واحد</label>
+            <input id="ezUnit" type="text" autocomplete="off" placeholder="مثلاً ۱۲">
+          </div>
+          <div>
+            <label for="ezMake">مدل ماشین <span class="ez-opt">(اختیاری)</span></label>
+            <input id="ezMake" type="text" autocomplete="off" placeholder="پژو 206">
+          </div>
+        </div>
+        <button class="btn huge ok" id="ezSave" type="button">✓ تأیید و ثبت پلاک</button>
+        <div class="ez-form-msg" id="ezFormMsg"></div>
+      </div>
+
+      <div class="ez-ok-box hidden" id="ezOkBox"></div>
+    </div>
+
+    <!-- ۳) سابقهٔ پلاک‌ها -->
+    <div class="ez-card ez-hist">
+      <div class="ez-hist-head">
+        <h2 class="ez-h">سابقهٔ پلاک‌ها</h2>
+        <button class="btn ghost sm" id="ezArchive" type="button" title="ساخت فایل اکسل و پوشه‌های عکس">بایگانی ↧</button>
+      </div>
+      <div id="ezHist" class="ez-hist-list"><div class="ez-empty">فعلاً ترددی ثبت نشده است</div></div>
+      <div class="ez-hist-msg" id="ezHistMsg"></div>
+    </div>
+  </div>
+
+  <!-- دکمهٔ ظریف خروج از حالت ساده -->
+  <button class="ez-exit" id="ezExit" type="button" title="نمایش همهٔ بخش‌ها و تنظیمات">⚙ حالت کامل</button>
+</section>
+
+<div id="modalRoot"></div>
+<div class="toast-wrap" id="toastWrap"></div>
+<audio id="sndPlayer" preload="auto"></audio>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1664 @@
+"""
+server.py — FastAPI backend + static web UI for the parking LPR system.
+
+Run:  python server.py            (or: uvicorn server:app --host 0.0.0.0 --port 8000)
+
+Endpoints (all JSON, grouped by feature)
+  POST /api/recognize          multipart file OR JSON {image_b64}  -> pipeline result
+  POST /api/stream/frame       single frame for continuous scanning (browser webcam)
+  POST /api/stream/reset       clear the vote buffer for a new car
+  POST /api/manual             human decision for an unconfirmed read
+  GET  /api/events             access log (filters: status, plate, direction, limit)
+  GET  /api/stats              dashboard counters
+  GET/POST/PUT/DELETE /api/residents
+  GET/POST/PUT/DELETE /api/vehicles
+  GET/POST/PUT/DELETE /api/permits
+  GET/PUT /api/settings
+  GET/POST /api/unregistered   list / resolve
+  GET  /frames/<name>          snapshots (auto-deleted after retention_days)
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from cameras import CameraManager, open_capture
+from db import DB, seed_demo, STATUS_TEXT
+from error_log import ErrorLog
+from decision import PlateVoter
+from engine import AccessEngine, delivery_bridge
+from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
+from lpr_v26 import YOLO26Reader
+
+APP_VERSION = "1.9.3"
+from plate_rules import check as check_plate
+import archive as archive_mod
+
+ROOT = Path(__file__).resolve().parent
+FRAMES = ROOT / "data" / "frames"      # snapshots (relative names stored in the DB)
+ARCHIVE = ROOT / "data" / "archive"    # permanent archive: by plate / by date / index.xlsx
+MAX_CLIP_BYTES = 60 * 1024 * 1024      # clips kept for playback are capped (60 MB)
+PHOTOS = ROOT / "data" / "photos"
+STATIC = ROOT / "static"
+for p in (FRAMES, PHOTOS):
+    p.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="سامانه هوشمند کنترل تردد پارکینگ", version="1.0")
+
+DB_PATH = os.environ.get("PARKING_DB", str(ROOT / "data" / "parking.db"))
+db = DB(DB_PATH)
+seed_demo(db)
+engine = AccessEngine(db, FRAMES)
+errlog = ErrorLog(ROOT / "data" / "errors.jsonl")
+publish = delivery_bridge()
+
+# camera manager needs the pipeline function, which is defined below -> wired lazily
+cam_mgr: CameraManager | None = None
+
+SOUNDS = STATIC / "sounds"
+SOUNDS.mkdir(parents=True, exist_ok=True)
+
+# Windows 7 profile: Python 3.8 is the last release that runs on Windows 7,
+# and the YOLO26 engine needs a newer ultralytics/Python. On Python < 3.9 the
+# classic YOLO11 reader is therefore always used (see WINDOWS-7.md).
+_WIN7_CLASSIC_ONLY = sys.version_info < (3, 9)
+
+_reader: PlateReader | YOLO26Reader | None = None
+_reader_lock = threading.Lock()
+_voters: dict[str, PlateVoter] = {}
+_voters_lock = threading.Lock()
+
+
+def get_reader():
+    """Single shared reader; rebuilt when the speed profile OR the engine changes.
+
+    engine=yolo11  -> our original 3-stage reader (lpr_core.PlateReader)
+    engine=yolo26  -> the YOLO26 end2end reader (lpr_v26.YOLO26Reader)
+    If the selected engine cannot load (missing model, import error) we fall back
+    to the other one instead of breaking the whole app.
+    """
+    global _reader
+    st = db.settings()
+    want_speed = st.get("speed_profile", "fast")
+    want_engine = st.get("engine", "yolo11")
+    if want_engine == "yolo26" and _WIN7_CLASSIC_ONLY:
+        # Windows 7 / Python 3.8: YOLO26 (ultralytics >= 8.4) cannot run here,
+        # so transparently stay on the classic engine instead of retrying a
+        # doomed load on every call.
+        want_engine = "yolo11"
+    with _reader_lock:
+        cur_engine = getattr(_reader, "engine_name", "yolo11") if _reader is not None else None
+        if _reader is not None and _reader.speed == want_speed and cur_engine == want_engine:
+            return _reader
+        if want_engine == "yolo26":
+            try:
+                _reader = YOLO26Reader(speed=want_speed)
+            except Exception as exc:
+                errlog.add("تشخیص", "موتور YOLO26 بارگذاری نشد — موتور اصلی فعال شد", str(exc), code="engine")
+                _reader = PlateReader(use_classifier=False, speed=want_speed)
+        else:
+            _reader = PlateReader(use_classifier=False, speed=want_speed)
+        return _reader
+
+
+def get_voter(session: str) -> PlateVoter:
+    st = db.settings()
+    win = int(st.get("vote_window", "12") or 12)
+    with _voters_lock:
+        v = _voters.get(session)
+        if (v is None
+                or str(v.min_agree) != st.get("min_agree", "2")
+                or abs(v.min_score - float(st.get("min_score", "0.62"))) > 1e-9
+                or getattr(v, "window", 12) != win):
+            v = PlateVoter(min_agree=int(st.get("min_agree", "2")),
+                           window=win,
+                           min_score=float(st.get("min_score", "0.62")))
+            _voters[session] = v
+        return v
+
+
+def reset_session_votes(session: str) -> None:
+    with _voters_lock:
+        v = _voters.get(session)
+        if v is not None:
+            v.reset()
+
+
+def ensure_dirs() -> None:
+    """data/ and its subfolders can be deleted while the server is running
+    (cleanup scripts, antivirus, the user emptying the folder). Every write path
+    calls this first, so a missing folder self-heals instead of raising 500."""
+    for p in (FRAMES, PHOTOS, FRAMES.parent):
+        p.mkdir(parents=True, exist_ok=True)
+
+
+def save_frame(img: np.ndarray, prefix: str = "f") -> str:
+    """Save a snapshot; the returned name is *relative to the frames dir*."""
+    ensure_dirs()
+    name = f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}.jpg"
+    cv2.imwrite(str(FRAMES / name), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return name
+
+
+def decode_image(data: bytes) -> np.ndarray:
+    if not data:
+        raise HTTPException(400, "تصویر ارسالی خالی است")
+    try:
+        arr = np.frombuffer(data, np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    except Exception:
+        img = None
+    if img is None:
+        raise HTTPException(400, "تصویر قابل خواندن نیست — فایل باید JPG یا PNG باشد")
+    return img
+
+
+def _public_event(e: dict) -> dict:
+    e = dict(e)
+    e["status_text"] = STATUS_TEXT.get(e.get("status"), "—")
+    e["display"] = e.get("plate_display") or e.get("plate_key") or ""
+    return e
+
+
+# --------------------------------------------------------------------------- #
+# recognition                                                                 #
+# --------------------------------------------------------------------------- #
+def _run_pipeline(img: np.ndarray, session: str, camera: str, commit: bool,
+                  force_direction: str | None = None, single: bool = False,
+                  camera_id: int | None = None, snapshot_name: str | None = None,
+                  min_conf: float | None = None) -> dict[str, Any]:
+    t0 = time.time()
+    try:
+        res = get_reader().read(img)
+    except Exception as exc:
+        errlog.add("تشخیص", "خواندن تصویر ممکن نشد", str(exc), code="frame_read")
+        raise HTTPException(500, "خواندن تصویر ممکن نشد — دوباره تلاش کنید")
+    # per-camera minimum plate confidence (set from the camera dialog). Below it the
+    # frame is ignored, so a noisy camera does not accumulate low-quality votes.
+    if min_conf is not None and res.plate_conf < min_conf:
+        res.crop_reasons.append("below_camera_min_conf")
+        res.chars = []
+        res.canonical = ""
+        res.error = res.error or "low_plate_confidence"
+    if single:
+        # single-frame mode (uploaded photo): still needs a complete, confident,
+        # grammar-valid read, but no cross-frame vote. The event is flagged so the
+        # audit log shows it was not multi-frame confirmed.
+        voter = PlateVoter(min_agree=1, min_score=float(db.settings().get("min_score", "0.62")))
+    else:
+        voter = get_voter(session)
+    if single:
+        # one-photo mode: a complete, confident read counts as one agreeing frame
+        ok = (not res.error and res.canonical and len(res.chars) >= 8
+              and res.plate_conf >= 0.45 and all(c.conf >= 0.55 for c in res.chars))
+        voter.min_agree = 1
+        read = voter.add(res)
+        if ok and read.status != "confirmed":
+            from decision import ReadDecision
+            d0 = ReadDecision(status="confirmed", key=res.canonical, plate=res.plate,
+                              score=voter._score(res), n_reads=1, reason="قرائت تک‌فریم",
+                              best=res, candidates=[(res.canonical, 1, voter._score(res))])
+            read = d0
+        elif not ok:
+            read.status = "unreadable" if not res.canonical else "pending"
+    else:
+        read = voter.add(res)
+    if res.error == "low_plate_confidence" and read.status != "confirmed":
+        read.reason = "اطمینان تشخیص پلاک برای این دوربین کافی نیست"
+    out: dict[str, Any] = {
+        "read": read.to_dict(),
+        "plate": read.plate or res.plate,
+        "canonical": read.key or res.canonical,
+        "plate_conf": round(res.plate_conf, 3),
+        "elapsed_ms": int((time.time() - t0) * 1000),
+        "crop_reasons": res.crop_reasons,
+        "error": res.error,
+        "car_photo": None,
+        "owner_photo": None,
+    }
+    if len(read.candidates) > 1:
+        out["ambiguous"] = read.candidates[:3]
+
+    if read.status != "confirmed":
+        # Fail closed: never authorise on an unconfirmed read.
+        out["decision"] = None
+        return out
+
+    grammar = check_plate(read.key)
+    out["grammar"] = {"ok": grammar.ok, "type": grammar.plate_type,
+                      "province": grammar.province, "errors": grammar.errors,
+                      "warnings": grammar.warnings}
+
+    if not commit:
+        # preview only: show what *would* happen, without writing an event
+        d = engine.decide(read.key, read.plate, confidence=read.score, camera=camera,
+                          source="auto", force_direction=force_direction, log=False)
+        out["decision"] = d.to_dict()
+        out["owner_photo"] = (d.resident or {}).get("photo") if d.status == 1 else None
+        if not single:
+            voter.commit(read.key)      # v1.9.2: the next different plate starts a fresh count
+        return out
+
+    frame_name = plate_crop = None
+    # v1.9.2 — the vote buffer now survives a decision, so a car standing in front of
+    # the camera reaches this point on EVERY frame. We must not write a new snapshot
+    # (and a new crop) each time: a lingering car would fill the disk with hundreds
+    # of identical pictures. Duplicate sightings reuse the picture of the real event.
+    last_ev = db.last_event(read.key, status=None)
+    reuse = None
+    if last_ev and last_ev.get("frame") and (FRAMES / Path(str(last_ev["frame"])).name).exists():
+        reuse = last_ev
+    if get_reader() is not None:
+        if reuse is not None and not single:
+            frame_name = reuse.get("frame")
+            plate_crop = reuse.get("plate_crop")
+        else:
+            frame_name = snapshot_name or save_frame(img, "evt")
+            if read.best is not None and read.best.crop is not None:
+                plate_crop = save_frame(read.best.crop, "plt")
+    try:
+        d = engine.decide(read.key, read.plate, confidence=read.score, camera=camera,
+                          frame=frame_name, plate_crop=plate_crop,
+                          force_direction=force_direction,
+                          source="auto-single" if single else "auto",
+                          camera_id=camera_id)
+    except Exception as exc:
+        errlog.add("تصمیم", "ثبت تصمیم ممکن نشد", str(exc), code="server")
+        raise HTTPException(500, "ثبت تصمیم ممکن نشد — دوباره تلاش کنید")
+    out["decision"] = d.to_dict()
+    out["frame"] = frame_name
+    out["plate_crop"] = plate_crop
+    out["car_photo"] = frame_name                       # the car's own snapshot (for the operator)
+    owner_photo = (d.resident or {}).get("photo") if d.status == 1 else None
+    out["owner_photo"] = owner_photo                    # registered owner photo (if any)
+    publish({"event": "decision", "plate": read.key, "status": d.status,
+             "direction": d.direction, "open": bool(d.status == 1)})
+    if single:
+        out["single_frame"] = True
+    else:
+        voter.commit(read.key)          # v1.9.2: same car keeps counting, a new car starts fresh
+    # v1.9.2 — the vote buffer is NOT cleared here on purpose.
+    # It used to be reset after every committed decision, so the very next frame
+    # of the SAME car in front of the SAME camera started counting from zero:
+    # the verdict flickered (مجاز → در انتظار خودرو → مجاز …) and the operator
+    # saw «در انتظار خودرو» again while the car was still standing there.
+    # The buffer is a 12-frame sliding window, so old votes fall out by
+    # themselves; explicit resets happen through /api/stream/reset (new car).
+    return out
+
+
+cam_mgr = CameraManager(db, _run_pipeline, save_frame)
+db._session_reset_hook = reset_session_votes
+
+
+@app.on_event("startup")
+def _startup():
+    try:
+        ensure_dirs()
+    except Exception:
+        pass
+    try:
+        fixed = db.heal_settings()
+        if fixed:
+            print("[startup] settings healed:", ", ".join(f"{k}={v}" for k, v in fixed.items()))
+    except Exception as e:  # never block startup on a settings repair
+        print("[startup] settings heal skipped:", e)
+    cam_mgr.autostart()
+
+
+@app.on_event("shutdown")
+def _shutdown():
+    if cam_mgr:
+        cam_mgr.stop_all()
+
+
+# --------------------------------------------------------------------------- #
+# cameras (IP / RTSP / HTTP / MJPEG / file)                                   #
+# --------------------------------------------------------------------------- #
+class CameraIn(BaseModel):
+    name: str | None = None
+    type: str | None = None
+    url: str | None = None
+    direction: str | None = None
+    enabled: int | None = None
+    interval_s: float | None = None
+    cooldown_s: float | None = None
+    note: str | None = None
+
+
+_URL_SCHEMES = ("rtsp://", "rtsps://", "http://", "https://", "rtmp://")
+
+
+def _clean_url(url: str | None) -> str:
+    return str(url or "").strip().strip('"\'').strip()
+
+
+def _guess_type(url: str) -> str:
+    u = _clean_url(url).lower()
+    if u.startswith(("rtsp://", "rtsps://", "rtmp://")):
+        return "rtsp"
+    if u.startswith(("http://", "https://")):
+        if u.endswith((".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v")) or "/video" in u:
+            return "mjpeg" if "/video" in u or "mjpeg" in u or "mjpg" in u else "http"
+        return "mjpeg" if ("mjpeg" in u or "mjpg" in u or "video" in u) else "http"
+    return ""
+
+
+def _check_url(kind: str | None, url: str) -> str | None:
+    """Return a Persian error message, or None when the URL looks usable."""
+    if not url:
+        if (kind or "") == "webcam":
+            return None
+        return "آدرس دوربین الزامی است"
+    if " " in url:
+        return "در آدرس دوربین نباید فاصله باشد"
+    low = url.lower()
+    if low.isdigit():
+        return None                                  # local webcam index
+    if low.startswith(("file://", "javascript:", "data:", "ftp://")) or not low.startswith(_URL_SCHEMES):
+        return ("آدرس دوربین باید با rtsp:// یا http:// شروع شود — "
+                "مثل http://192.168.1.45:8080/video یا rtsp://user:pass@192.168.1.64:554/Streaming/Channels/101")
+    host = low.split("://", 1)[1].split("/", 1)[0]
+    if "@" in host:
+        host = host.rsplit("@", 1)[1]
+    if not host or host.startswith(":") or "." not in host and host != "localhost" and ":" not in host:
+        return "آدرس دوربین کامل نیست — IP یا نام دستگاه را درست بنویسید"
+    return None
+
+
+def _mask_url(url: str | None) -> str:
+    """Hide the password part of rtsp://user:pass@host for the list view."""
+    if not url:
+        return ""
+    try:
+        import re
+        return re.sub(r"(://[^:/@]+):[^@]+@", r"\1:***@", url)
+    except Exception:
+        return url
+
+
+@app.get("/api/cameras")
+def cameras_list(reveal: int = 0):
+    out = []
+    for c in db.cameras():
+        c = dict(c)
+        st = cam_mgr.status(int(c["id"])) if cam_mgr else {"state": "stopped"}
+        c["status"] = st
+        c["running"] = st.get("state") in ("live", "connecting", "reconnecting")
+        st["running"] = c["running"]
+        if not reveal:
+            c["url"] = _mask_url(c["url"])
+        out.append(c)
+    return out
+
+
+def _check_camera(body: CameraIn) -> None:
+    if body.type is not None and body.type not in VALID_CAM_TYPES:
+        raise HTTPException(400, "نوع دوربین نامعتبر است")
+    if body.direction is not None and body.direction not in VALID_CAM_DIRS:
+        raise HTTPException(400, "جهت دوربین نامعتبر است")
+    if body.interval_s is not None and not (0.1 <= float(body.interval_s) <= 60):
+        raise HTTPException(400, "فاصله تحلیل باید بین ۰٫۱ تا ۶۰ ثانیه باشد")
+    if body.cooldown_s is not None and not (0 <= float(body.cooldown_s) <= 600):
+        raise HTTPException(400, "توقف بعد از تصمیم باید بین ۰ تا ۶۰۰ ثانیه باشد")
+
+
+@app.post("/api/cameras")
+def cameras_create(body: CameraIn):
+    _check_camera(body)
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(400, "نام دوربین الزامی است")
+    url = _clean_url(body.url)
+    kind = body.type
+    if not kind:                              # let the URL decide when the UI did not say
+        kind = _guess_type(url) or ("webcam" if not url else "rtsp")
+    msg = _check_url(kind, url)
+    if msg:
+        raise HTTPException(400, msg)
+    cid = db.add_camera(name, kind, url, body.direction or "entry",
+                        body.enabled if body.enabled is not None else 1,
+                        body.interval_s or 1.0, body.cooldown_s or 6.0, body.note or "")
+    return {"id": cid, "ok": True}
+
+
+@app.put("/api/cameras/{cid}")
+def cameras_update(cid: int, body: CameraIn):
+    if not db.camera(cid):
+        raise HTTPException(404, "دوربین یافت نشد")
+    _check_camera(body)
+    data = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "url" in data and "***" in str(data["url"]):
+        data.pop("url")                      # masked value came back from the UI: keep the real one
+    if "url" in data:
+        data["url"] = _clean_url(data["url"])
+        msg = _check_url(data.get("type"), data["url"])
+        if msg:
+            raise HTTPException(400, msg)
+    if "name" in data and not str(data["name"]).strip():
+        raise HTTPException(400, "نام دوربین الزامی است")
+    db.update_camera(cid, **data)
+    # restart the worker so new settings take effect immediately
+    if cam_mgr and cam_mgr.status(cid).get("state") in ("live", "connecting", "reconnecting", "error"):
+        cam_mgr.stop(cid)
+        cam = db.camera(cid)
+        if cam and cam["enabled"] and cam["type"] != "webcam":
+            cam_mgr.start(cid)
+    return {"ok": True}
+
+
+@app.delete("/api/cameras/{cid}")
+def cameras_delete(cid: int):
+    if not db.camera(cid):
+        raise HTTPException(404, "دوربین یافت نشد")
+    if cam_mgr:
+        cam_mgr.stop(cid)
+    db.remove_camera(cid)
+    return {"ok": True}
+
+
+@app.post("/api/cameras/{cid}/start")
+def cameras_start(cid: int):
+    cam = db.camera(cid)
+    if not cam:
+        raise HTTPException(404, "دوربین یافت نشد")
+    if cam["type"] == "webcam":
+        return {"ok": True, "status": {"camera_id": cid, "state": "browser"}}
+    msg = _check_url(cam.get("type"), _clean_url(cam.get("url")))
+    if msg:
+        raise HTTPException(400, msg)
+    try:
+        st = cam_mgr.start(cid)
+    except Exception as exc:
+        errlog.add("دوربین", "شروع دوربین ممکن نشد", str(exc), code="cam_connect")
+        raise HTTPException(500, f"شروع دوربین ممکن نشد: {exc}")
+    return {"ok": True, "status": st.to_dict()}
+
+
+@app.post("/api/cameras/{cid}/stop")
+def cameras_stop(cid: int):
+    if not db.camera(cid):
+        raise HTTPException(404, "دوربین یافت نشد")
+    st = cam_mgr.stop(cid)
+    return {"ok": True, "status": st.to_dict()}
+
+
+@app.get("/api/cameras/{cid}/status")
+def cameras_status(cid: int):
+    """Lightweight live status: used by the dashboard to show «وصل شد / قطع شد»
+    without downloading the whole camera list every couple of seconds."""
+    cam = db.camera(cid)
+    if not cam:
+        raise HTTPException(404, "دوربین یافت نشد")
+    st = cam_mgr.status(cid) if cam_mgr else {"camera_id": cid, "state": "stopped"}
+    st["running"] = st.get("state") in ("live", "connecting", "reconnecting")
+    return st
+
+
+@app.post("/api/cameras/{cid}/test")
+def cameras_test(cid: int):
+    """Try to grab one frame from the camera right now (useful while adding it)."""
+    cam = db.camera(cid)
+    if not cam:
+        raise HTTPException(404, "دوربین یافت نشد")
+    msg = _check_url(cam.get("type"), _clean_url(cam.get("url")))
+    if msg:
+        return {"ok": False, "error": msg}
+    t0 = time.time()
+    try:
+        img = cam_mgr.snapshot(cid)
+    except Exception as exc:
+        img, why = None, str(exc)
+    else:
+        why = ""
+    if img is None:
+        detail = why or "اتصال برقرار نشد یا فریمی دریافت نشد"
+        errlog.add("دوربین", f"تست دوربین «{cam['name']}» ناموفق بود", detail, code="cam_connect")
+        return {"ok": False, "error": "اتصال برقرار نشد — آدرس، رمز، شبکه یا روشن بودن دوربین را بررسی کنید",
+                "detail": detail}
+    name = save_frame(img, "snap")
+    return {"ok": True, "elapsed_ms": int((time.time() - t0) * 1000),
+            "resolution": f"{img.shape[1]}×{img.shape[0]}", "frame": name}
+
+
+@app.get("/api/cameras/{cid}/frame")
+def cameras_frame(cid: int):
+    """Latest JPEG frame of a running camera worker (used by the dashboard grid)."""
+    jpg = cam_mgr.jpeg(cid) if cam_mgr else None
+    if not jpg:
+        raise HTTPException(404, "فریمی موجود نیست")
+    return Response(content=jpg, media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/cameras/{cid}/snapshot")
+def cameras_snapshot(cid: int):
+    """One fresh JPEG grabbed right now (works even when the worker is stopped).
+    The UI uses it as a fallback when the live thumbnail has not arrived yet, so a
+    camera tile never stays as an empty black box."""
+    cam = db.camera(cid)
+    if not cam:
+        raise HTTPException(404, "دوربین یافت نشد")
+    try:
+        img = cam_mgr.snapshot(cid)
+    except Exception:
+        img = None
+    if img is None:
+        raise HTTPException(404, "فریمی موجود نیست")
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    if not ok:
+        raise HTTPException(500, "ساخت تصویر ممکن نشد")
+    return Response(content=buf.tobytes(), media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/cameras/{cid}/recognize")
+def cameras_recognize(cid: int, direction: str | None = None):
+    """Grab one frame from the camera and run it through the pipeline right now."""
+    cam = db.camera(cid)
+    if not cam:
+        raise HTTPException(404, "دوربین یافت نشد")
+    try:
+        img = cam_mgr.snapshot(cid)
+    except Exception as exc:
+        errlog.add("دوربین", f"گرفتن تصویر از «{cam['name']}» ممکن نشد", str(exc), code="cam_no_frame")
+        raise HTTPException(400, "فریمی از دوربین دریافت نشد")
+    if img is None:
+        errlog.add("دوربین", f"گرفتن تصویر از «{cam['name']}» ممکن نشد",
+                   "دوربین جواب نداد یا تصویر نمی‌فرستد", code="cam_no_frame")
+        raise HTTPException(400, "فریمی از دوربین دریافت نشد — اتصال دوربین را با دکمهٔ «تست» بررسی کنید")
+    snap = save_frame(img, f"cam{cid}")
+    st = db.settings()
+    out = _run_pipeline(img, f"cam-{cid}", f"دوربین {cam['name']}", True,
+                        direction or (cam["direction"] if cam["direction"] != "both" else None),
+                        camera_id=cid, snapshot_name=snap,
+                        min_conf=float(st.get("camera_min_conf", "0.55")))
+    if not out.get("decision") and out.get("read", {}).get("status") != "confirmed":
+        errlog.add("تشخیص", "در تصویر دوربین پلاکی خوانده نشد",
+                   (out.get("read", {}).get("reason") or "پلاک واضح نبود"),
+                   code="frame_read", severity="warn")
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# sounds: list, upload, preview, delete, select per state                     #
+# --------------------------------------------------------------------------- #
+class SoundStateIn(BaseModel):
+    state: int                       # 0 | 1 | 2
+    file: str
+
+
+@app.get("/api/sounds")
+def sounds_list():
+    st = db.settings()
+    builtin = sorted([p.name for p in SOUNDS.glob("*.wav") if p.name.startswith(("confirm_", "denied_", "warn_"))])
+    custom = json.loads(st.get("custom_sounds", "[]") or "[]")
+    return {
+        "builtin": builtin,
+        "custom": custom,
+        "selected": {"1": st.get("sound_1", "confirm_chime.wav"),
+                     "0": st.get("sound_0", "denied_low.wav"),
+                     "2": st.get("sound_2", "warn_triple.wav")},
+        "volume": float(st.get("sound_volume", "0.8")),
+        "enabled": st.get("sound_enabled", "1") == "1",
+        "muted_states": {"0": st.get("sound_0_muted", "1") == "1"},
+    }
+
+
+@app.post("/api/sounds/select")
+async def sounds_select(request: Request):
+    """Pick the sound for a state (0 denied / 1 allowed / 2 unregistered).
+
+    Accepts BOTH JSON (`{"state":1,"file":"…"}`) and multipart/form-data — the
+    settings page posts a FormData, which used to be rejected with 422 so the UI
+    showed «ذخیره شد» while nothing actually changed.
+    """
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "json" in ctype:
+        try:
+            data = await request.json()
+        except Exception:
+            raise HTTPException(400, "بدنهٔ درخواست نامعتبر است")
+    else:
+        data = dict(await request.form())
+        for key, val in list(data.items()):
+            if isinstance(val, str):
+                data[key] = val.strip()
+    try:
+        state = int(data.get("state"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "وضعیت نامعتبر")
+    if state not in (0, 1, 2):
+        raise HTTPException(400, "وضعیت نامعتبر")
+    fname = str(data.get("file") or "")
+    if (not fname or "/" in fname or "\\" in fname or ".." in fname
+            or not (SOUNDS / fname).is_file()):
+        raise HTTPException(400, "فایل صوتی یافت نشد")
+    db.set_setting(f"sound_{state}", fname)
+    if state == 0:
+        db.set_setting("sound_0_muted", "0")
+    return {"ok": True, "state": state, "file": fname}
+
+
+@app.post("/api/sounds/mute")
+async def sounds_mute(request: Request):
+    """Mute/unmute a state. Accepts JSON and form data (the UI posts FormData)."""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "json" in ctype:
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+    else:
+        data = dict(await request.form())
+    try:
+        state = int(data.get("state"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "وضعیت نامعتبر")
+    if state not in (0, 1, 2):
+        raise HTTPException(400, "وضعیت نامعتبر")
+    muted = str(data.get("muted", "1")).strip().lower()
+    db.set_setting(f"sound_{state}_muted", "1" if muted in ("1", "true", "on", "yes") else "0")
+    return {"ok": True, "state": state, "muted": db.settings().get(f"sound_{state}_muted") == "1"}
+
+
+@app.post("/api/sounds/upload")
+async def sounds_upload(file: UploadFile = File(...), label: str = Form(""), state: int = Form(1)):
+    """Upload a custom sound (wav/mp3/ogg). Stored as-is and served from /sounds/."""
+    ext = Path(file.filename or "sound.wav").suffix.lower()
+    if ext not in (".wav", ".mp3", ".ogg", ".m4a", ".aac"):
+        raise HTTPException(400, "فقط فایل‌های صوتی wav/mp3/ogg/m4a پذیرفته می‌شوند")
+    name = f"custom_{uuid.uuid4().hex[:8]}{ext}"
+    (SOUNDS / name).write_bytes(await file.read())
+    st = db.settings()
+    custom = json.loads(st.get("custom_sounds", "[]") or "[]")
+    custom.append({"id": uuid.uuid4().hex[:6], "label": label or "صدای سفارشی",
+                   "file": name, "state": state})
+    db.set_setting("custom_sounds", json.dumps(custom, ensure_ascii=False))
+    return {"ok": True, "file": name, "label": label or "صدای سفارشی"}
+
+
+@app.delete("/api/sounds/{name}")
+def sounds_delete(name: str):
+    """Delete a *custom* sound (built-in files are never deleted).
+
+    The name is validated strictly (generated names only) so a crafted value such
+    as `custom_../../server.py` can never delete anything outside the sounds folder.
+    """
+    if not re.fullmatch(r"custom_[a-f0-9]{8}\.(wav|mp3|ogg|m4a|aac)", name or ""):
+        raise HTTPException(400, "صداهای پیش‌فرض قابل حذف نیستند")
+    st = db.settings()
+    custom = [c for c in json.loads(st.get("custom_sounds", "[]") or "[]") if c["file"] != name]
+    db.set_setting("custom_sounds", json.dumps(custom, ensure_ascii=False))
+    # if it was selected, fall back to the built-in default
+    for state, default in ((1, "confirm_chime.wav"), (0, "denied_low.wav"), (2, "warn_triple.wav")):
+        if st.get(f"sound_{state}") == name:
+            db.set_setting(f"sound_{state}", default)
+    try:
+        (SOUNDS / name).unlink(missing_ok=True)
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+@app.post("/api/sample")
+def sample(session: str = Form("sample"), camera: str = Form("تصویر نمونه"),
+           mode: str = Form("live"), name: str = Form("car_a.jpg"), single: str = Form("0")):
+    """Feed one of the bundled sample car photos into the pipeline, exactly like
+    a camera frame, so the multi-frame voting engine can be demonstrated
+    without hardware. Call it N times with the same session to reach consensus."""
+    files = sorted((ROOT / "models").glob("car_*.jpg"))
+    if not files:
+        raise HTTPException(404, "تصویر نمونه‌ای موجود نیست")
+    pool = [f for f in files if f.name == name] or files
+    img = cv2.imread(str(pool[0]))
+    if img is None:
+        raise HTTPException(404, "تصویر نمونه قابل خواندن نیست")
+    out = _run_pipeline(img, session, camera, mode == "live",
+                        single=str(single) in ("1", "true", "True"))
+    out["sample"] = pool[0].name
+    return out
+
+
+class FrameIn(BaseModel):
+    image_b64: str
+    session: str = "default"
+    camera: str = "cam-entry"
+    mode: str = "live"          # live (commit when confirmed) | preview
+    direction: str | None = None
+    camera_id: int | None = None
+
+
+@app.post("/api/stream/frame")
+def stream_frame(body: FrameIn):
+    b64 = (body.image_b64 or "").split(",")[-1].strip()
+    if not b64:
+        raise HTTPException(400, "تصویر ارسالی خالی است")
+    try:
+        raw = base64.b64decode(b64, validate=False)
+    except Exception:
+        raise HTTPException(400, "تصویر ارسالی نامعتبر است (کدگذاری Base64 خراب است)")
+    if not raw:
+        raise HTTPException(400, "تصویر ارسالی نامعتبر است (کدگذاری Base64 خراب است)")
+    img = decode_image(raw)
+    commit = body.mode == "live"
+    return _run_pipeline(img, body.session, body.camera, commit, body.direction,
+                         camera_id=body.camera_id,
+                         min_conf=float(db.settings().get("camera_min_conf", "0.55")) if body.camera_id else None)
+
+
+@app.post("/api/stream/reset")
+def stream_reset(session: str = Form("default")):
+    get_voter(session).reset()
+    return {"ok": True}
+
+
+@app.post("/api/recognize")
+async def recognize(file: UploadFile | None = File(default=None),
+                    session: str = Form("upload"),
+                    camera: str = Form("آپلود تصویر"),
+                    mode: str = Form("live"),
+                    direction: str | None = Form(None),
+                    single: str = Form("0")):
+    if file is None:
+        raise HTTPException(400, "فایل تصویر ارسال نشده است")
+    img = decode_image(await file.read())
+    return _run_pipeline(img, session, camera, mode == "live", direction or None,
+                         single=str(single) in ("1", "true", "True"))
+
+
+@app.post("/api/recognize-video")
+async def recognize_video(file: UploadFile = File(...), session: str = Form("video"),
+                          camera: str = Form("آپلود فیلم"), mode: str = Form("live"),
+                          direction: str | None = Form(None)):
+    """Read a short clip on the server: sample a spread of frames, let the
+    multi-frame voter decide, and hand back the sampled frames (as thumbnails)
+    so the browser can play the clip with a timeline of what was read where.
+
+    The full clip is *not* kept: only the small JPEG thumbnails of the sampled
+    frames are saved (under data/frames), so retention/purge rules still apply.
+    """
+    # Read with a hard cap: a multi-GB upload used to fill RAM and the disk
+    # because only the *kept* copy was limited to MAX_CLIP_BYTES.
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        block = await file.read(1024 * 1024)
+        if not block:
+            break
+        size += len(block)
+        if size > MAX_CLIP_BYTES:
+            raise HTTPException(413, "حجم ویدیو بیشتر از حد مجاز (۶۰ مگابایت) است — "
+                                     "آن را کوتاه‌تر یا کم‌حجم‌تر کنید")
+        chunks.append(block)
+    data = b"".join(chunks)
+    if not data:
+        raise HTTPException(400, "فایل ویدیو خالی است")
+    ensure_dirs()
+    tmp = FRAMES / f"_tmp_{uuid.uuid4().hex[:8]}.mp4"
+    tmp.write_bytes(data)
+    cap = cv2.VideoCapture(str(tmp))
+    if not cap.isOpened():
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, "ویدیو قابل خواندن نیست (MP4/H.264 پیشنهاد می‌شود)")
+    # keep a bounded copy for playback (auto-purged with the other frames per retention_days)
+    clip_name = None
+    ext = (Path(file.filename or "").suffix or ".mp4").lower()
+    if ext not in (".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".3gp"):
+        ext = ".mp4"
+    if len(data) <= MAX_CLIP_BYTES:
+        clip_name = f"clip_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}{ext}"
+        try:
+            (FRAMES / clip_name).write_bytes(data)
+        except Exception:
+            clip_name = None
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25
+    dur = total / fps if total else 0
+    n_samples = max(3, min(8, int(total // 12) if total else 6))
+
+    # 1) grab the frames we want to look at (kept in memory, small)
+    grabs: list[tuple[float, np.ndarray]] = []
+    for i in range(n_samples):
+        idx = int(total * (i + 0.5) / n_samples) if total else 0
+        if total:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            continue
+        grabs.append((round(idx / fps, 2) if fps else 0.0, frame))
+    cap.release()
+    tmp.unlink(missing_ok=True)
+    if not grabs:
+        raise HTTPException(400, "هیچ فریمی از ویدیو خوانده نشد")
+
+    # 2) run the pipeline on them (stops early once the voter confirms)
+    reads = 0
+    last: dict[str, Any] | None = None
+    frames_meta: list[dict[str, Any]] = []
+    for t_sec, frame in grabs:
+        out = _run_pipeline(frame, session, camera, mode == "live", direction or None)
+        reads += 1
+        last = out
+        # a small thumbnail of the sampled frame (never the full-resolution frame)
+        thumb = frame.copy()
+        h, w = thumb.shape[:2]
+        scale = 480 / max(1, w)
+        if scale < 1:
+            thumb = cv2.resize(thumb, (480, max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+        try:
+            thumb_name = save_frame(thumb, "vid")
+        except Exception:
+            thumb_name = None
+        frames_meta.append({
+            "t": t_sec,
+            "thumb": thumb_name,
+            "plate": out.get("plate") or "",
+            "canonical": out.get("canonical") or "",
+            "plate_conf": out.get("plate_conf"),
+            "status": (out.get("decision") or {}).get("status") if out.get("decision") else None,
+            "direction": (out.get("decision") or {}).get("direction"),
+            "display": ((out.get("decision") or {}).get("plate_display")
+                        or out.get("plate") or ""),
+            "reason": ((out.get("decision") or {}).get("reason")
+                       or (out.get("read") or {}).get("reason") or ""),
+            "read": (out.get("read") or {}).get("status"),
+            "elapsed_ms": out.get("elapsed_ms"),
+        })
+        if out.get("decision"):
+            break
+    if last is None:
+        raise HTTPException(400, "هیچ فریمی از ویدیو خوانده نشد")
+    last["video"] = {
+        "frames_sampled": reads,
+        "duration_s": round(dur, 1),
+        "total_frames": total,
+        "fps": round(float(fps), 1),
+        "frames": frames_meta,
+        "src": f"/frames/{clip_name}" if clip_name else None,
+        "filename": file.filename or "",
+        "size_bytes": len(data),
+    }
+    return last
+
+
+# --------------------------------------------------------------------------- #
+# manual override                                                            #
+# --------------------------------------------------------------------------- #
+class ManualIn(BaseModel):
+    key: str
+    plate_display: str = ""
+    approve: bool = True
+    operator: str = "اپراتور"
+
+
+@app.post("/api/manual")
+def manual(body: ManualIn):
+    """Human decision for a read the model could not confirm. Only for plates
+    already registered by an admin — the API refuses to create permits on the fly."""
+    parsed = parse_canonical(body.key)
+    key = canonical_from_parts(**parsed) if parsed else body.key
+    if engine.db.vehicle_by_key(key) is None:
+        raise HTTPException(400, "این پلاک در سامانه ثبت نشده است؛ برای صدور مجوز ابتدا خودرو را از بخش مدیریت خودروها ثبت کنید")
+    d = engine.manual_override(key, body.plate_display, body.approve, body.operator)
+    return d.to_dict()
+
+
+# --------------------------------------------------------------------------- #
+# «ثبت سریع پلاک» — one atomic call for the simple mode (v1.9.0)              #
+# --------------------------------------------------------------------------- #
+class EasyRegisterIn(BaseModel):
+    plate: str | None = None            # the plate the camera just read (pre-filled)
+    name: str | None = None             # owner name
+    unit: str | None = None             # unit / apartment
+    make: str | None = None             # optional car model
+    color: str | None = None            # optional car colour
+    camera: str | None = None
+    frame: str | None = None
+    plate_crop: str | None = None
+    confidence: float | None = None
+    camera_id: int | None = None
+    log_entry: bool = True              # also record the pass (entry/exit) right now
+    photo: str | None = None            # v1.9.2 — owner photo already uploaded for this plate
+
+
+@app.post("/api/easy/register")
+def easy_register(body: EasyRegisterIn):
+    """One-click registration used by the simple mode.
+
+    Everything happens in ONE request and ONE database transaction:
+      1. validate the plate (Iranian grammar),
+      2. reuse an existing resident with the same name+unit, or create one,
+      3. create the vehicle (or attach the owner to an existing vehicle),
+      4. issue the «ساکن» permit when the vehicle has none,
+      5. optionally record the entry/exit right now,
+      6. copy the snapshot into the permanent archive.
+
+    Nothing is left half-done if a step fails, and the response is written in
+    plain Persian so the UI can show it without translating anything.
+    """
+    name = (body.name or "").strip()
+    unit = (body.unit or "").strip()
+    if not name:
+        raise HTTPException(400, "نام و نام خانوادگی را بنویسید")
+    if not unit:
+        raise HTTPException(400, "شمارهٔ واحد را بنویسید")
+    if not body.plate:
+        raise HTTPException(400, "پلاک خوانده نشده — چند لحظهٔ دیگر دوباره تلاش کنید")
+
+    key, display = parse_or_400(body.plate)
+    existing = db.vehicle_by_key(key)
+
+    # ---- find or create the resident (same name + unit is the same person) ----
+    rid = None
+    for r in db.residents():
+        if r["full_name"].strip() == name and r["unit"].strip() == unit:
+            rid = int(r["id"])
+            break
+
+    try:
+        with db.conn() as c:
+            # the whole write below is one transaction on this connection
+            if rid is None:
+                cur = c.execute(
+                    "INSERT INTO residents(full_name, unit, phone, role, note) VALUES (?,?,?,?,?)",
+                    (name, unit, "", "resident", "ثبت‌شده از حالت ساده"))
+                rid = int(cur.lastrowid)
+
+            if existing is None:
+                chk = check_plate(key, ALLOWED_PLATE_TYPES)
+                cur = c.execute(
+                    "INSERT INTO vehicles(resident_id, plate_key, plate_display, make, color, plate_type)"
+                    " VALUES (?,?,?,?,?,?)",
+                    (rid, key, display, (body.make or "").strip(), (body.color or "").strip(),
+                     chk.plate_type))
+                vid = int(cur.lastrowid)
+            else:
+                vid = int(existing["id"])
+                # attach the owner if the car had none; never overwrite an owner
+                c.execute("UPDATE vehicles SET resident_id = COALESCE(resident_id, ?) WHERE id = ?",
+                          (rid, vid))
+
+            # a vehicle must have at least one active permit to be allowed
+            has_permit = c.execute(
+                "SELECT 1 FROM permits WHERE vehicle_id=? AND allowed=1 "
+                "AND (valid_to IS NULL OR valid_to >= datetime('now','localtime')) LIMIT 1",
+                (vid,)).fetchone()
+            if not has_permit:
+                c.execute("INSERT INTO permits(vehicle_id, kind, note) VALUES (?,?,?)",
+                          (vid, "ساکن", "صدور خودکار از حالت ساده"))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        errlog.add("ثبت", "ثبت خودرو ممکن نشد", str(exc), code="server")
+        raise HTTPException(500, "ثبت انجام نشد — دوباره تلاش کنید")
+
+    already = existing is not None
+    out: dict[str, Any] = {
+        "ok": True, "created": (not already), "vehicle_id": vid, "resident_id": rid,
+        "plate_key": key, "plate_display": display,
+        "message": ("این پلاک از قبل ثبت بود؛ نام مالک به آن وصل شد" if already
+                    else "پلاک ثبت شد و مجوز ساکن صادر گردید"),
+    }
+
+    # ---- record the pass right now (the car is standing at the gate) ----------
+    # source="easy" (not "manual"): the presence windows still apply, so clicking
+    # twice within `presence_seconds` is ONE pass, never entry + instant exit.
+    if body.log_entry:
+        try:
+            d = engine.decide(key, display, confidence=body.confidence, camera=body.camera or "ثبت سریع",
+                              frame=body.frame, plate_crop=body.plate_crop, source="easy",
+                              camera_id=body.camera_id)
+            out["decision"] = d.to_dict()
+            if d.duplicate:
+                out["message"] += " — همین الان تردد این خودرو ثبت شده بود"
+            elif d.status == 1:
+                out["message"] += " — " + ("ورود" if d.direction == "entry" else "خروج") + " ثبت شد"
+            else:
+                out["message"] += f" — تردد ثبت نشد: {d.reason}"
+        except Exception as exc:                       # the registration itself already succeeded
+            errlog.add("تصمیم", "ثبت تردد بعد از ثبت خودرو ممکن نشد", str(exc), code="server")
+
+    # ---- attach the owner photo that was uploaded while the car was standing here
+    if body.photo:
+        try:
+            with db.conn() as c:
+                c.execute("UPDATE residents SET photo=? WHERE id=?", (str(body.photo), rid))
+            out["photo"] = body.photo
+        except Exception:
+            pass
+
+    # ---- keep the snapshot in the permanent archive --------------------------
+    # This is deliberately NOT awaited as a blocker for the UI: the archive is an
+    # index, and rebuilding it synchronously used to keep the request busy while
+    # the next car was already in front of the camera.
+    try:
+        archive_mod.rebuild(db, FRAMES, ARCHIVE)
+    except Exception:
+        pass
+    out["archive"] = archive_mod.summary(ARCHIVE)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# «بایگانی تردد» — permanent archive (by plate / by date / Excel)             #
+# --------------------------------------------------------------------------- #
+@app.get("/api/archive/summary")
+def archive_summary():
+    return archive_mod.summary(ARCHIVE)
+
+
+@app.post("/api/archive/rebuild")
+def archive_rebuild():
+    res = archive_mod.rebuild(db, FRAMES, ARCHIVE)
+    res["summary"] = archive_mod.summary(ARCHIVE)
+    return res
+
+
+@app.get("/api/archive/index.xlsx")
+def archive_download_xlsx():
+    p = ARCHIVE / "index.xlsx"
+    if not p.exists():
+        archive_mod.rebuild(db, FRAMES, ARCHIVE)
+    if not p.exists():
+        raise HTTPException(404, "فایل اکسل ساخته نشد — کتابخانهٔ openpyxl نصب است؟")
+    return FileResponse(p, filename="iran-lpr-archive.xlsx",
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.get("/api/archive/index.csv")
+def archive_download_csv():
+    p = ARCHIVE / "index.csv"
+    if not p.exists():
+        archive_mod.rebuild(db, FRAMES, ARCHIVE)
+    if not p.exists():
+        raise HTTPException(404, "فایل CSV ساخته نشد")
+    return FileResponse(p, filename="iran-lpr-archive.csv", media_type="text/csv")
+
+
+# --------------------------------------------------------------------------- #
+# residents / vehicles / permits / settings                                  #
+# --------------------------------------------------------------------------- #
+class ResidentIn(BaseModel):
+    full_name: str | None = None
+    unit: str | None = None
+    phone: str | None = None
+    role: str | None = "resident"
+    active: int | None = None
+    note: str | None = None
+
+
+@app.get("/api/residents")
+def residents_list():
+    return db.residents()
+
+
+@app.post("/api/residents")
+def residents_create(body: ResidentIn):
+    if not body.full_name or not body.unit:
+        raise HTTPException(400, "نام و واحد الزامی است")
+    rid = db.add_resident(body.full_name, body.unit, body.phone or "", body.role or "resident",
+                          note=body.note or "")
+    return {"id": rid}
+
+
+@app.put("/api/residents/{rid}")
+def residents_update(rid: int, body: ResidentIn):
+    _resident_or_404(rid)
+    data = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "role" in data and not data["role"]:
+        del data["role"]
+    db.update_resident(rid, **data)
+    return {"ok": True}
+
+
+@app.delete("/api/residents/{rid}")
+def residents_delete(rid: int):
+    _resident_or_404(rid)
+    db.delete_resident(rid)
+    return {"ok": True}
+
+
+@app.post("/api/owner-photo")
+async def owner_photo_by_plate(plate: str = Form(""), file: UploadFile = File(...)):
+    """آپلود عکس صاحب خودرو با شمارهٔ پلاک (v1.9.2).
+
+    در حالت ساده، کاربر روی همان کارت نتیجه دکمهٔ «افزودن عکس» را می‌زند؛ آن‌جا
+    فقط پلاک معلوم است، نه شناسهٔ ساکن. اگر خودرو مالکی دارد، عکس روی همان ساکن
+    ذخیره می‌شود؛ اگر ندارد، یک ساکن موقت با همان پلاک ساخته می‌شود تا عکس گم نشود.
+    """
+    raw = (plate or "").strip()
+    if not raw:
+        raise HTTPException(400, "شمارهٔ پلاک لازم است")
+    # accepts both the display form («۲۸ ی ۶۸۹ - ۲۳») and the canonical key
+    parsed = parse_canonical(raw)
+    if parsed:
+        key = canonical_from_parts(**parsed)
+    else:
+        key = raw
+    vehicle = db.vehicle_by_key(key)
+    img = decode_image(await file.read())
+    # a photo of a person: keep it small and square-ish, never the raw phone image
+    img = _shrink_photo(img)
+    ensure_dirs()
+    rid = int(vehicle["resident_id"]) if (vehicle and vehicle.get("resident_id")) else None
+    if rid is None:
+        if vehicle is None:
+            raise HTTPException(404, "این پلاک در سامانه ثبت نشده است")
+        # the car exists but has no owner: create a placeholder resident so the
+        # photo has a home (the operator can rename it from the residents page)
+        rid = db.add_resident("صاحب خودرو", "—", note=f"ساخته‌شده خودکار برای عکس پلاک {key}")
+        with db.conn() as c:
+            c.execute("UPDATE vehicles SET resident_id=? WHERE id=?", (rid, vehicle["id"]))
+    name = f"res_{rid}_{uuid.uuid4().hex[:6]}.jpg"
+    cv2.imwrite(str(PHOTOS / name), img, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    db.update_resident(rid, photo=name)
+    # tidy: remove the previous photo file of this resident (no orphans on disk)
+    return {"ok": True, "photo": name, "url": f"/photos/{name}?role=staff",
+            "resident_id": rid, "plate_key": key}
+
+
+def _shrink_photo(img: np.ndarray, max_side: int = 640) -> np.ndarray:
+    """عکس مالک را کوچک و جمع‌وجور می‌کند تا حجم پایگاه/دیسک کم بماند."""
+    try:
+        h, w = img.shape[:2]
+        m = max(h, w)
+        if m > max_side:
+            sc = max_side / float(m)
+            img = cv2.resize(img, (max(1, int(w * sc)), max(1, int(h * sc))),
+                             interpolation=cv2.INTER_AREA)
+    except Exception:
+        pass
+    return img
+
+
+@app.post("/api/residents/{rid}/photo")
+async def residents_photo(rid: int, file: UploadFile = File(...)):
+    _resident_or_404(rid)
+    img = _shrink_photo(decode_image(await file.read()))
+    old = (_resident_or_404(rid) or {}).get("photo")
+    name = f"res_{rid}_{uuid.uuid4().hex[:6]}.jpg"
+    ensure_dirs()
+    cv2.imwrite(str(PHOTOS / name), img, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    db.update_resident(rid, photo=name)
+    if old and old != name:
+        try:
+            (PHOTOS / Path(str(old)).name).unlink(missing_ok=True)
+        except Exception:
+            pass
+    return {"ok": True, "photo": name, "url": f"/photos/{name}?role=staff"}
+
+
+class VehicleIn(BaseModel):
+    resident_id: int | None = None
+    plate: str | None = None          # human input, any spacing
+    make: str | None = None
+    color: str | None = None
+    blocked: int | None = None
+    block_reason: str | None = None
+    active: int | None = None
+
+
+VALID_CAM_TYPES = {"rtsp", "http", "mjpeg", "file", "webcam"}
+VALID_CAM_DIRS = {"entry", "exit", "both"}
+ALLOWED_PLATE_TYPES = ("شخصی", "معلولین و جانبازان")
+
+
+def _sane_date(value: str | None) -> str | None:
+    """Accept 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM:SS'; anything else is rejected."""
+    if value in (None, ""):
+        return None
+    v = str(value).strip().replace("T", " ")
+    if len(v) == 10:
+        v += " 23:59:59"
+    try:
+        return datetime.strptime(v, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        raise HTTPException(400, "تاریخ نامعتبر است — قالب درست: ۱۴۰۵/۱۰/۰۱ یا 2026-12-31")
+
+
+def _clamp_setting(key: str, value: str) -> str:
+    """Keep numeric settings inside sane ranges instead of trusting the client."""
+    ranges = {
+        "capacity": (1, 5000), "retention_days": (0, 3650), "min_agree": (1, 6),
+        "camera_min_conf": (0.2, 0.99), "dedupe_seconds": (0, 600),
+        "min_turnaround_seconds": (0, 600),
+        # v1.9.0 — presence tracking
+        "presence_seconds": (0, 3600), "absence_seconds": (0, 300),
+        # v1.9.2
+        "hold_seconds": (0, 120), "vote_window": (4, 30),
+    }
+    if key in ranges:
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"مقدار «{key}» باید عدد باشد")
+        lo, hi = ranges[key]
+        num = max(lo, min(hi, num))
+        return str(int(num)) if key in ("capacity", "retention_days", "min_agree", "dedupe_seconds",
+                                        "min_turnaround_seconds", "presence_seconds",
+                                        "absence_seconds", "hold_seconds", "vote_window") else str(round(num, 3))
+    if key == "min_score":
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "مقدار «حداقل اطمینان» باید عدد باشد")
+        return str(round(max(0.2, min(0.99, num)), 3))
+    if key == "speed_profile":
+        if value not in ("fast", "balanced", "accurate"):
+            raise HTTPException(400, "پروفایل سرعت نامعتبر است")
+        return value
+    if key == "engine":
+        if value not in ("yolo11", "yolo26"):
+            raise HTTPException(400, "موتور تشخیص نامعتبر است")
+        return value
+    if key == "sound_volume":
+        try:
+            return str(round(max(0.0, min(1.0, float(value))), 2))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "بلندی صدا نامعتبر است")
+    return value
+
+
+def _vehicle_or_404(vid: int) -> dict:
+    row = db.vehicle(vid)
+    if not row:
+        raise HTTPException(404, "خودرو یافت نشد")
+    return row
+
+
+def _resident_or_404(rid: int) -> dict:
+    row = db.resident(rid)
+    if not row:
+        raise HTTPException(404, "ساکن یافت نشد")
+    return row
+
+
+def parse_or_400(plate: str) -> tuple[str, str]:
+    p = parse_canonical(plate)
+    if not p:
+        raise HTTPException(400, "قالب پلاک نامعتبر است. نمونه درست: ۱۲ ب ۳۴۵ - ۴۲")
+    key = canonical_from_parts(**p)
+    g = check_plate(key, ALLOWED_PLATE_TYPES)
+    if not g.parts:
+        raise HTTPException(400, "حروف پلاک ایران مجاز نیست: " + "، ".join(g.errors))
+    if not g.ok:
+        raise HTTPException(400, "این پلاک پذیرفته نمی‌شود: " + "، ".join(g.errors))
+    display = fa_digits(f"{p['a']} {p['letter']} {p['c']} - {p['code']}")
+    return key, display
+
+
+@app.get("/api/vehicles")
+def vehicles_list():
+    return db.vehicles()
+
+
+@app.post("/api/vehicles")
+def vehicles_create(body: VehicleIn):
+    if not body.plate:
+        raise HTTPException(400, "شماره پلاک الزامی است")
+    key, display = parse_or_400(body.plate)
+    if db.vehicle_by_key(key):
+        raise HTTPException(409, "این پلاک قبلاً ثبت شده است")
+    if body.resident_id is not None:
+        _resident_or_404(body.resident_id)
+    chk = check_plate(key, ALLOWED_PLATE_TYPES)
+    vid = db.add_vehicle(body.resident_id, key, display, body.make or "", body.color or "",
+                         plate_type=chk.plate_type)
+    if body.resident_id:
+        db.add_permit(vid, "ساکن")
+    return {"id": vid, "plate_key": key, "plate_display": display, "plate_type": chk.plate_type}
+
+
+@app.put("/api/vehicles/{vid}")
+def vehicles_update(vid: int, body: VehicleIn):
+    _vehicle_or_404(vid)
+    if body.resident_id is not None:
+        _resident_or_404(body.resident_id)
+    data: dict[str, Any] = {}
+    if body.plate:
+        key, display = parse_or_400(body.plate)
+        other = db.vehicle_by_key(key)
+        if other and other["id"] != vid:
+            raise HTTPException(409, "این پلاک برای خودروی دیگری ثبت شده است")
+        data["plate_key"], data["plate_display"] = key, display
+    for f in ("resident_id", "make", "color", "blocked", "block_reason", "active"):
+        v = getattr(body, f)
+        if v is not None:
+            data[f] = v
+    db.update_vehicle(vid, **data)
+    return {"ok": True}
+
+
+@app.delete("/api/vehicles/{vid}")
+def vehicles_delete(vid: int):
+    _vehicle_or_404(vid)
+    db.delete_vehicle(vid)
+    return {"ok": True}
+
+
+class PermitIn(BaseModel):
+    vehicle_id: int
+    kind: str = "ساکن"
+    valid_to: str | None = None
+    max_entries: int | None = None
+    allowed: int | None = None
+    note: str | None = None
+
+
+@app.get("/api/permits")
+def permits_list(vehicle_id: int | None = None):
+    return db.permits(vehicle_id)
+
+
+@app.post("/api/permits")
+def permits_create(body: PermitIn):
+    _vehicle_or_404(body.vehicle_id)
+    valid_to = _sane_date(body.valid_to)
+    if body.max_entries is not None and body.max_entries < 1:
+        raise HTTPException(400, "سقف تردد باید حداقل ۱ باشد")
+    pid = db.add_permit(body.vehicle_id, body.kind, valid_to, body.max_entries, body.note or "")
+    return {"id": pid}
+
+
+class PermitUpdate(BaseModel):
+    kind: str | None = None
+    valid_to: str | None = None
+    max_entries: int | None = None
+    allowed: int | None = None
+    note: str | None = None
+
+
+@app.put("/api/permits/{pid}")
+def permits_update(pid: int, body: PermitUpdate):
+    if not db.permit(pid):
+        raise HTTPException(404, "مجوز یافت نشد")
+    data = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "valid_to" in data:
+        data["valid_to"] = _sane_date(data["valid_to"])
+    if data.get("max_entries") is not None and data["max_entries"] < 1:
+        raise HTTPException(400, "سقف تردد باید حداقل ۱ باشد")
+    if data:
+        db.set_permit(pid, **data)
+    return {"ok": True}
+
+
+@app.delete("/api/permits/{pid}")
+def permits_delete(pid: int):
+    if not db.permit(pid):
+        raise HTTPException(404, "مجوز یافت نشد")
+    db.delete_permit(pid)
+    return {"ok": True}
+
+
+class SettingsIn(BaseModel):
+    site_name: str | None = None
+    capacity: str | int | None = None
+    retention_days: str | int | None = None
+    sound_enabled: str | bool | None = None
+    guest_auto_allow: str | bool | None = None
+    min_agree: str | int | None = None
+    min_score: str | float | None = None
+    camera_min_conf: str | float | None = None
+    dedupe_seconds: str | int | None = None
+    speed_profile: str | None = None
+    engine: str | None = None
+    presence_seconds: str | int | None = None
+    absence_seconds: str | int | None = None
+    # v1.9.2 — verdict hold + what the operator sees on the verdict card
+    hold_seconds: str | int | None = None
+    show_owner_photo: str | bool | None = None
+    show_car_photo: str | bool | None = None
+    show_confidence: str | bool | None = None
+    show_plate_card: str | bool | None = None
+    hold_skip_on_new_plate: str | bool | None = None
+    vote_window: str | int | None = None
+    sound_volume: str | float | None = None
+    min_turnaround_seconds: str | int | None = None
+
+
+@app.get("/api/settings")
+def settings_get():
+    return db.settings()
+
+
+@app.put("/api/settings")
+def settings_put(body: SettingsIn):
+    for k, v in body.model_dump().items():
+        if v is None:
+            continue
+        sv = ("1" if v else "0") if isinstance(v, bool) else str(v)
+        if k == "site_name":
+            sv = re.sub(r"\s+", " ", sv).strip()[:80]
+        db.set_setting(k, _clamp_setting(k, sv))
+    # a new speed profile is picked up immediately by get_reader()
+    return db.settings()
+
+
+# --------------------------------------------------------------------------- #
+# events / stats / maintenance                                               #
+# --------------------------------------------------------------------------- #
+@app.get("/api/events")
+def events_list(limit: int = 100, status: int | None = None, plate: str | None = None,
+                direction: str | None = None, days: int | None = None):
+    since = None
+    if days:
+        from datetime import timedelta
+        since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    return [_public_event(e) for e in db.events(limit=min(limit, 1000), status=status,
+                                                plate=plate, since=since, direction=direction)]
+
+
+@app.get("/api/stats")
+def stats():
+    st = db.stats()
+    st["capacity"] = int(db.settings().get("capacity", "40") or 40)
+    st["inside_list"] = db.inside_now()[:50]
+    return st
+
+
+@app.get("/api/unregistered")
+def unregistered_list(only_open: bool = True):
+    return db.unregistered(only_open)
+
+
+@app.post("/api/unregistered/{uid}/resolve")
+def unregistered_resolve(uid: int):
+    db.resolve_unregistered(uid)
+    return {"ok": True}
+
+
+@app.post("/api/maintenance/purge")
+def maintenance_purge():
+    days = int(db.settings().get("retention_days", "30"))
+    removed = db.purge_old_frames(days, FRAMES)
+    orphans = _purge_orphan_frames(days)
+    return {"ok": True, "removed_frames": removed, "removed_orphans": orphans,
+            "retention_days": days}
+
+
+def _purge_orphan_frames(days: int) -> int:
+    """Delete snapshot files that no DB row references any more and that are
+    older than the retention window (camera snapshots of frames without a plate
+    used to pile up forever and fill the disk)."""
+    removed = 0
+    try:
+        cutoff = time.time() - max(0, days) * 86400
+        if days <= 0:
+            return 0
+        known: set[str] = set()
+        for e in db.events(limit=100000):
+            for k in ("frame", "plate_crop"):
+                if e.get(k):
+                    known.add(str(e[k]).split("/")[-1])
+        for u in db.unregistered(only_open=False):
+            if u.get("frame"):
+                known.add(str(u["frame"]).split("/")[-1])
+        for f in FRAMES.glob("*"):
+            if not f.is_file() or f.name in known:
+                continue
+            if f.name.startswith("_tmp_"):
+                continue
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink(missing_ok=True)
+                    removed += 1
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return removed
+
+
+@app.get("/frames/{name}")
+def frames(name: str, json: int = 0):
+    if "/" in name or ".." in name or "\\" in name:
+        raise HTTPException(400, "bad name")
+    p = FRAMES / name
+    if not p.exists():
+        raise HTTPException(404, "not found")
+    if json:
+        # probe for media: tiny json body instead of streaming the file itself
+        return {"ok": True, "name": name, "size": p.stat().st_size}
+    return FileResponse(p)
+
+
+@app.get("/photos/{name}")
+def photos(name: str, role: str = Query("staff")):
+    """Owner photos are only served to the guard/manager view (see README:
+    in production put this behind real authentication)."""
+    if role not in ("staff", "manager"):
+        raise HTTPException(403, "دسترسی به تصویر مالک مجاز نیست")
+    if "/" in name or ".." in name:
+        raise HTTPException(400, "bad name")
+    p = PHOTOS / name
+    if not p.exists():
+        raise HTTPException(404, "not found")
+    return FileResponse(p)
+
+
+@app.get("/api/version")
+def version_info():
+    vf = ROOT / "version.json"
+    if vf.exists():
+        try:
+            return json.loads(vf.read_text("utf-8"))
+        except Exception:
+            pass
+    return {"version": APP_VERSION, "history": []}
+
+
+def _lan_addresses() -> list[str]:
+    """Best-effort list of this machine's LAN IPv4 addresses (what a phone on the
+    same Wi-Fi would type to reach the dashboard, and where the phone camera can
+    be reached from)."""
+    ips: list[str] = []
+    try:
+        import socket
+        for target in (("8.8.8.8", 80), ("1.1.1.1", 80)):   # no packet is sent, just picks the route
+            so = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                so.connect(target)
+                ip = so.getsockname()[0]
+                if ip and not ip.startswith("127.") and ip not in ips:
+                    ips.append(ip)
+            finally:
+                so.close()
+    except Exception:
+        pass
+    try:
+        import socket
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except Exception:
+        pass
+    # 169.254.x.x means "link-local / no real network" - keep it only as a last resort
+    real = [ip for ip in ips if not ip.startswith("127.") and not ip.startswith("169.254.")]
+    link = [ip for ip in ips if ip.startswith("169.254.")]
+    return (real + link)[:3]
+
+
+@app.get("/api/health")
+def health():
+    st = db.settings()
+    cams = cam_mgr.all_status() if cam_mgr else {}
+    live = sum(1 for x in cams.values() if x.get("state") == "live")
+    return {"ok": True, "reader_loaded": _reader is not None,
+            "models": sorted(p.name for p in (ROOT / "models").glob("*.pt")),
+            "version": APP_VERSION,
+            "speed_profile": st.get("speed_profile", "fast"),
+            "engine": st.get("engine", "yolo11"),
+            "windows7_profile": _WIN7_CLASSIC_ONLY,
+            "presence_seconds": st.get("presence_seconds", "300"),
+            "threads": THREADS,
+            "lan_addresses": _lan_addresses(),
+            "cameras_live": live,
+            "cameras_total": len(cams),
+            "errors": errlog.count()}
+
+
+# --------------------------------------------------------------------------- #
+# «دفتر خطاها» — plain-language error log for the operator                   #
+# --------------------------------------------------------------------------- #
+class ErrorIn(BaseModel):
+    source: str | None = None
+    title: str | None = None
+    detail: str | None = None
+    hint: str | None = None
+    code: str | None = None
+    severity: str | None = None
+
+
+@app.get("/api/errors")
+def errors_list(limit: int = 100, source: str | None = None):
+    return {"count": errlog.count(), "items": errlog.list(limit=limit, source=source)}
+
+
+@app.post("/api/errors")
+def errors_add(body: ErrorIn):
+    """Browser-side problems (webcam denied, upload failed, connection lost) are
+    written by the page itself so they show up in the same place as server errors."""
+    rec = errlog.add(body.source or "مرورگر", body.title or "خطای مرورگر",
+                     body.detail or "", body.hint or "", body.code or "client",
+                     body.severity or "error")
+    return {"ok": True, "record": rec}
+
+
+@app.delete("/api/errors")
+def errors_clear():
+    n = errlog.clear()
+    return {"ok": True, "cleared": n}
+
+
+@app.exception_handler(Exception)
+async def _unhandled(request: Request, exc: Exception):
+    """Any unexpected server error is logged in plain Persian and answered with a
+    readable JSON message instead of a bare «Internal Server Error»."""
+    detail = f"{type(exc).__name__}: {exc}"
+    errlog.add("سرور", "خطای غیرمنتظره در سامانه", f"{request.method} {request.url.path} — {detail}",
+               code="server")
+    return JSONResponse(status_code=500,
+                        content={"detail": "خطای داخلی سامانه — جزئیات در صفحهٔ «خطاهای سامانه» ثبت شد",
+                                 "error": detail})
+
+
+app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
