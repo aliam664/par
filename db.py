@@ -16,12 +16,11 @@ Design notes
 """
 from __future__ import annotations
 
-import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 DB_PATH = Path(__file__).resolve().parent / "data" / "parking.db"
 
@@ -117,6 +116,7 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT
 );
 
+CREATE INDEX IF NOT EXISTS idx_residents_name_unit ON residents(full_name, unit);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON access_events(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_events_plate ON access_events(plate_key);
 CREATE INDEX IF NOT EXISTS idx_events_status ON access_events(status);
@@ -192,6 +192,9 @@ class DB:
         c = sqlite3.connect(self.path, timeout=10)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA foreign_keys=ON")
+        # timeout=10 alone is not enough: without busy_timeout a concurrent
+        # writer can still surface "database is locked" immediately under WAL.
+        c.execute("PRAGMA busy_timeout=5000")
         try:
             # self-heal: if the database file was deleted/replaced while the server
             # was running, recreate the schema (and the demo fixtures) instead of
@@ -236,6 +239,7 @@ class DB:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(self.path, timeout=10)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA busy_timeout=5000")
         try:
             self._schema(c)
             c.commit()
@@ -249,7 +253,6 @@ class DB:
     def heal_settings(self) -> dict[str, str]:
         """Settings written before v1.4.0 were stored unvalidated (e.g. capacity=-5).
         Clamp/normalise them once at startup so the UI never loads nonsense."""
-        import re as _re
         nums = {"capacity": (1, 5000, int), "retention_days": (0, 3650, int), "min_agree": (1, 6, int),
                 "dedupe_seconds": (0, 600, int), "min_turnaround_seconds": (0, 600, int),
                 "presence_seconds": (0, 3600, int), "absence_seconds": (0, 300, int),
@@ -593,7 +596,16 @@ class DB:
                     f"SELECT id, {col} AS f FROM {table} WHERE ts < ? AND {col} IS NOT NULL",
                     (cutoff,)).fetchall()
                 for r in rows:
-                    p = frames_dir / str(r["f"]).replace("frames/", "")
+                    # stored values are bare file names today, but older rows may
+                    # carry a "frames/<name>" prefix (with either separator).
+                    # Keep only the final component so the path can never escape
+                    # the frames directory.
+                    raw = str(r["f"]).replace("\\", "/")
+                    fname = raw.rsplit("/", 1)[-1].strip()
+                    if fname in ("", ".", ".."):
+                        c.execute(f"UPDATE {table} SET {col}=NULL WHERE id=?", (r["id"],))
+                        continue
+                    p = frames_dir / fname
                     if p.exists():
                         p.unlink(missing_ok=True)
                         removed += 1

@@ -287,13 +287,13 @@ class AccessEngine:
             plate_display=plate_display or key, reveal_owner=False, duplicate=duplicate,
             checks=checks,
         )
-        event_id = None
         if log and not duplicate:
-            event_id = self.db.log_event(plate_key=key, plate_display=d.plate_display, direction=direction,
+            d.event_id = int(self.db.log_event(
+                              plate_key=key, plate_display=d.plate_display, direction=direction,
                               status=STATUS_UNREGISTERED, decision_source=base.get("source", "auto"),
                               reason=reason, confidence=base.get("confidence"),
                               camera=base.get("camera"), camera_id=base.get("camera_id"),
-                              frame=base.get("frame"), plate_crop=base.get("plate_crop"))
+                              frame=base.get("frame"), plate_crop=base.get("plate_crop")))
             if key:
                 self.db.log_unregistered(key, d.plate_display, base.get("confidence") or 0.0,
                                          base.get("frame"), base.get("camera"))
@@ -342,12 +342,24 @@ def delivery_bridge():
     try:
         import json
         import paho.mqtt.client as mqtt
-        client = mqtt.Client()
-        client.connect(host, int(os.environ.get("MQTT_PORT", 1883)), 5)
+        try:  # paho-mqtt 2.x wants an explicit callback API version
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        except (TypeError, AttributeError):
+            client = mqtt.Client()
+        client.connect(host, int(os.environ.get("MQTT_PORT", 1883)), 60)
+        # Without loop_start() no network thread ever sends the queued packets,
+        # so publishes silently vanish once the socket buffer fills. Start the
+        # (daemon) loop thread for the lifetime of the bridge and wait for each
+        # publish to actually leave, so a dropped broker never looks delivered.
+        client.loop_start()
         topic = os.environ.get("MQTT_TOPIC", "parking/gate")
         def publish(payload: dict):
             try:
-                client.publish(topic, json.dumps(payload, ensure_ascii=False))
+                info = client.publish(topic, json.dumps(payload, ensure_ascii=False))
+                try:
+                    info.wait_for_publish(timeout=5)
+                except TypeError:  # older paho without the timeout argument
+                    info.wait_for_publish()
             except Exception:
                 pass
         return publish
