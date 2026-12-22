@@ -31,7 +31,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional, Union, List, Dict, Tuple, Set
 
 import cv2
 import numpy as np
@@ -75,7 +75,7 @@ errlog = ErrorLog(ROOT / "data" / "errors.jsonl")
 publish = delivery_bridge()
 
 # camera manager needs the pipeline function, which is defined below -> wired lazily
-cam_mgr: CameraManager | None = None
+cam_mgr: Optional[CameraManager] = None
 
 SOUNDS = STATIC / "sounds"
 SOUNDS.mkdir(parents=True, exist_ok=True)
@@ -85,9 +85,9 @@ SOUNDS.mkdir(parents=True, exist_ok=True)
 # classic YOLO11 reader is therefore always used (see WINDOWS-7.md).
 _WIN7_CLASSIC_ONLY = sys.version_info < (3, 9)
 
-_reader: PlateReader | YOLO26Reader | None = None
+_reader: Optional[Union[PlateReader, YOLO26Reader]] = None
 _reader_lock = threading.Lock()
-_voters: dict[str, PlateVoter] = {}
+_voters: Dict[str, PlateVoter] = {}
 _voters_lock = threading.Lock()
 
 
@@ -206,7 +206,7 @@ async def _read_upload_capped(file: UploadFile, max_bytes: int, what: str = "ت�
     ``await file.read()`` alone would happily buffer a multi-GB body before any
     size check ever runs; counting per chunk rejects it at the cap instead.
     """
-    chunks: list[bytes] = []
+    chunks: List[bytes] = []
     size = 0
     while True:
         block = await file.read(1024 * 1024)
@@ -230,9 +230,9 @@ def _public_event(e: dict) -> dict:
 # recognition                                                                 #
 # --------------------------------------------------------------------------- #
 def _run_pipeline(img: np.ndarray, session: str, camera: str, commit: bool,
-                  force_direction: str | None = None, single: bool = False,
-                  camera_id: int | None = None, snapshot_name: str | None = None,
-                  min_conf: float | None = None) -> dict[str, Any]:
+                  force_direction: Optional[str] = None, single: bool = False,
+                  camera_id: Optional[int] = None, snapshot_name: Optional[str] = None,
+                  min_conf: Optional[float] = None) -> Dict[str, Any]:
     t0 = time.time()
     try:
         res = get_reader().read(img)
@@ -271,7 +271,7 @@ def _run_pipeline(img: np.ndarray, session: str, camera: str, commit: bool,
         read = voter.add(res)
     if res.error == "low_plate_confidence" and read.status != "confirmed":
         read.reason = "اطمینان تشخیص پلاک برای این دوربین کافی نیست"
-    out: dict[str, Any] = {
+    out: Dict[str, Any] = {
         "read": read.to_dict(),
         "plate": read.plate or res.plate,
         "canonical": read.key or res.canonical,
@@ -382,20 +382,20 @@ def _shutdown():
 # cameras (IP / RTSP / HTTP / MJPEG / file)                                   #
 # --------------------------------------------------------------------------- #
 class CameraIn(BaseModel):
-    name: str | None = None
-    type: str | None = None
-    url: str | None = None
-    direction: str | None = None
-    enabled: int | None = None
-    interval_s: float | None = None
-    cooldown_s: float | None = None
-    note: str | None = None
+    name: Optional[str] = None
+    type: Optional[str] = None
+    url: Optional[str] = None
+    direction: Optional[str] = None
+    enabled: Optional[int] = None
+    interval_s: Optional[float] = None
+    cooldown_s: Optional[float] = None
+    note: Optional[str] = None
 
 
 _URL_SCHEMES = ("rtsp://", "rtsps://", "http://", "https://", "rtmp://")
 
 
-def _clean_url(url: str | None) -> str:
+def _clean_url(url: Optional[str]) -> str:
     return str(url or "").strip().strip('"\'').strip()
 
 
@@ -410,7 +410,7 @@ def _guess_type(url: str) -> str:
     return ""
 
 
-def _check_url(kind: str | None, url: str) -> str | None:
+def _check_url(kind: Optional[str], url: str) -> Optional[str]:
     """Return a Persian error message, or None when the URL looks usable."""
     if not url:
         if (kind or "") == "webcam":
@@ -432,7 +432,7 @@ def _check_url(kind: str | None, url: str) -> str | None:
     return None
 
 
-def _mask_url(url: str | None) -> str:
+def _mask_url(url: Optional[str]) -> str:
     """Hide the password part of rtsp://user:pass@host for the list view."""
     if not url:
         return ""
@@ -619,7 +619,7 @@ def cameras_snapshot(cid: int):
 
 
 @app.post("/api/cameras/{cid}/recognize")
-def cameras_recognize(cid: int, direction: str | None = None):
+def cameras_recognize(cid: int, direction: Optional[str] = None):
     """Grab one frame from the camera and run it through the pipeline right now."""
     cam = db.camera(cid)
     if not cam:
@@ -843,8 +843,8 @@ class FrameIn(BaseModel):
     session: str = "default"
     camera: str = "cam-entry"
     mode: str = "live"          # live (commit when confirmed) | preview
-    direction: str | None = None
-    camera_id: int | None = None
+    direction: Optional[str] = None
+    camera_id: Optional[int] = None
 
 
 @app.post("/api/stream/frame")
@@ -876,11 +876,11 @@ def stream_reset(session: str = Form("default")):
 
 
 @app.post("/api/recognize")
-async def recognize(file: UploadFile | None = File(default=None),
+async def recognize(file: Optional[UploadFile] = File(default=None),
                     session: str = Form("upload"),
                     camera: str = Form("آپلود تصویر"),
                     mode: str = Form("live"),
-                    direction: str | None = Form(None),
+                    direction: Optional[str] = Form(None),
                     single: str = Form("0")):
     if file is None:
         raise HTTPException(400, "فایل تصویر ارسال نشده است")
@@ -892,7 +892,7 @@ async def recognize(file: UploadFile | None = File(default=None),
 @app.post("/api/recognize-video")
 async def recognize_video(file: UploadFile = File(...), session: str = Form("video"),
                           camera: str = Form("آپلود فیلم"), mode: str = Form("live"),
-                          direction: str | None = Form(None)):
+                          direction: Optional[str] = Form(None)):
     """Read a short clip on the server: sample a spread of frames, let the
     multi-frame voter decide, and hand back the sampled frames (as thumbnails)
     so the browser can play the clip with a timeline of what was read where.
@@ -902,7 +902,7 @@ async def recognize_video(file: UploadFile = File(...), session: str = Form("vid
     """
     # Read with a hard cap: a multi-GB upload used to fill RAM and the disk
     # because only the *kept* copy was limited to MAX_CLIP_BYTES.
-    chunks: list[bytes] = []
+    chunks: List[bytes] = []
     size = 0
     while True:
         block = await file.read(1024 * 1024)
@@ -923,7 +923,7 @@ async def recognize_video(file: UploadFile = File(...), session: str = Form("vid
     total = 0
     fps = 25
     dur = 0.0
-    grabs: list[tuple[float, np.ndarray]] = []
+    grabs: List[Tuple[float, np.ndarray]] = []
     try:
         tmp.write_bytes(data)
         cap = cv2.VideoCapture(str(tmp))
@@ -972,8 +972,8 @@ async def recognize_video(file: UploadFile = File(...), session: str = Form("vid
 
     # 2) run the pipeline on them (stops early once the voter confirms)
     reads = 0
-    last: dict[str, Any] | None = None
-    frames_meta: list[dict[str, Any]] = []
+    last: Optional[Dict[str, Any]] = None
+    frames_meta: List[Dict[str, Any]] = []
     for t_sec, frame in grabs:
         out = _run_pipeline(frame, session, camera, mode == "live", direction or None)
         reads += 1
@@ -1046,18 +1046,18 @@ def manual(body: ManualIn):
 # «ثبت سریع پلاک» — one atomic call for the simple mode (v1.9.0)              #
 # --------------------------------------------------------------------------- #
 class EasyRegisterIn(BaseModel):
-    plate: str | None = None            # the plate the camera just read (pre-filled)
-    name: str | None = None             # owner name
-    unit: str | None = None             # unit / apartment
-    make: str | None = None             # optional car model
-    color: str | None = None            # optional car colour
-    camera: str | None = None
-    frame: str | None = None
-    plate_crop: str | None = None
-    confidence: float | None = None
-    camera_id: int | None = None
+    plate: Optional[str] = None            # the plate the camera just read (pre-filled)
+    name: Optional[str] = None             # owner name
+    unit: Optional[str] = None             # unit / apartment
+    make: Optional[str] = None             # optional car model
+    color: Optional[str] = None            # optional car colour
+    camera: Optional[str] = None
+    frame: Optional[str] = None
+    plate_crop: Optional[str] = None
+    confidence: Optional[float] = None
+    camera_id: Optional[int] = None
     log_entry: bool = True              # also record the pass (entry/exit) right now
-    photo: str | None = None            # v1.9.2 — owner photo already uploaded for this plate
+    photo: Optional[str] = None            # v1.9.2 — owner photo already uploaded for this plate
 
 
 @app.post("/api/easy/register")
@@ -1138,7 +1138,7 @@ def easy_register(body: EasyRegisterIn):
         raise HTTPException(500, "ثبت انجام نشد — دوباره تلاش کنید")
 
     already = existing is not None
-    out: dict[str, Any] = {
+    out: Dict[str, Any] = {
         "ok": True, "created": (not already), "vehicle_id": vid, "resident_id": rid,
         "plate_key": key, "plate_display": display,
         "message": ("این پلاک از قبل ثبت بود؛ نام مالک به آن وصل شد" if already
@@ -1224,12 +1224,12 @@ def archive_download_csv():
 # residents / vehicles / permits / settings                                  #
 # --------------------------------------------------------------------------- #
 class ResidentIn(BaseModel):
-    full_name: str | None = None
-    unit: str | None = None
-    phone: str | None = None
-    role: str | None = "resident"
-    active: int | None = None
-    note: str | None = None
+    full_name: Optional[str] = None
+    unit: Optional[str] = None
+    phone: Optional[str] = None
+    role: Optional[str] = "resident"
+    active: Optional[int] = None
+    note: Optional[str] = None
 
 
 @app.get("/api/residents")
@@ -1334,13 +1334,13 @@ async def residents_photo(rid: int, file: UploadFile = File(...)):
 
 
 class VehicleIn(BaseModel):
-    resident_id: int | None = None
-    plate: str | None = None          # human input, any spacing
-    make: str | None = None
-    color: str | None = None
-    blocked: int | None = None
-    block_reason: str | None = None
-    active: int | None = None
+    resident_id: Optional[int] = None
+    plate: Optional[str] = None          # human input, any spacing
+    make: Optional[str] = None
+    color: Optional[str] = None
+    blocked: Optional[int] = None
+    block_reason: Optional[str] = None
+    active: Optional[int] = None
 
 
 VALID_CAM_TYPES = {"rtsp", "http", "mjpeg", "file", "webcam"}
@@ -1348,7 +1348,7 @@ VALID_CAM_DIRS = {"entry", "exit", "both"}
 ALLOWED_PLATE_TYPES = ("شخصی", "معلولین و جانبازان")
 
 
-def _sane_date(value: str | None) -> str | None:
+def _sane_date(value: Optional[str]) -> Optional[str]:
     """Accept 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM:SS'; anything else is rejected."""
     if value in (None, ""):
         return None
@@ -1418,7 +1418,7 @@ def _resident_or_404(rid: int) -> dict:
     return row
 
 
-def parse_or_400(plate: str) -> tuple[str, str]:
+def parse_or_400(plate: str) -> Tuple[str, str]:
     p = parse_canonical(plate)
     if not p:
         raise HTTPException(400, "قالب پلاک نامعتبر است. نمونه درست: ۱۲ ب ۳۴۵ - ۴۲")
@@ -1459,7 +1459,7 @@ def vehicles_update(vid: int, body: VehicleIn):
     _vehicle_or_404(vid)
     if body.resident_id is not None:
         _resident_or_404(body.resident_id)
-    data: dict[str, Any] = {}
+    data: Dict[str, Any] = {}
     if body.plate:
         key, display = parse_or_400(body.plate)
         other = db.vehicle_by_key(key)
@@ -1484,14 +1484,14 @@ def vehicles_delete(vid: int):
 class PermitIn(BaseModel):
     vehicle_id: int
     kind: str = "ساکن"
-    valid_to: str | None = None
-    max_entries: int | None = None
-    allowed: int | None = None
-    note: str | None = None
+    valid_to: Optional[str] = None
+    max_entries: Optional[int] = None
+    allowed: Optional[int] = None
+    note: Optional[str] = None
 
 
 @app.get("/api/permits")
-def permits_list(vehicle_id: int | None = None):
+def permits_list(vehicle_id: Optional[int] = None):
     return db.permits(vehicle_id)
 
 
@@ -1506,11 +1506,11 @@ def permits_create(body: PermitIn):
 
 
 class PermitUpdate(BaseModel):
-    kind: str | None = None
-    valid_to: str | None = None
-    max_entries: int | None = None
-    allowed: int | None = None
-    note: str | None = None
+    kind: Optional[str] = None
+    valid_to: Optional[str] = None
+    max_entries: Optional[int] = None
+    allowed: Optional[int] = None
+    note: Optional[str] = None
 
 
 @app.put("/api/permits/{pid}")
@@ -1536,29 +1536,29 @@ def permits_delete(pid: int):
 
 
 class SettingsIn(BaseModel):
-    site_name: str | None = None
-    capacity: str | int | None = None
-    retention_days: str | int | None = None
-    sound_enabled: str | bool | None = None
-    guest_auto_allow: str | bool | None = None
-    min_agree: str | int | None = None
-    min_score: str | float | None = None
-    camera_min_conf: str | float | None = None
-    dedupe_seconds: str | int | None = None
-    speed_profile: str | None = None
-    engine: str | None = None
-    presence_seconds: str | int | None = None
-    absence_seconds: str | int | None = None
+    site_name: Optional[str] = None
+    capacity: Optional[Union[str, int]] = None
+    retention_days: Optional[Union[str, int]] = None
+    sound_enabled: Optional[Union[str, bool]] = None
+    guest_auto_allow: Optional[Union[str, bool]] = None
+    min_agree: Optional[Union[str, int]] = None
+    min_score: Optional[Union[str, float]] = None
+    camera_min_conf: Optional[Union[str, float]] = None
+    dedupe_seconds: Optional[Union[str, int]] = None
+    speed_profile: Optional[str] = None
+    engine: Optional[str] = None
+    presence_seconds: Optional[Union[str, int]] = None
+    absence_seconds: Optional[Union[str, int]] = None
     # v1.9.2 — verdict hold + what the operator sees on the verdict card
-    hold_seconds: str | int | None = None
-    show_owner_photo: str | bool | None = None
-    show_car_photo: str | bool | None = None
-    show_confidence: str | bool | None = None
-    show_plate_card: str | bool | None = None
-    hold_skip_on_new_plate: str | bool | None = None
-    vote_window: str | int | None = None
-    sound_volume: str | float | None = None
-    min_turnaround_seconds: str | int | None = None
+    hold_seconds: Optional[Union[str, int]] = None
+    show_owner_photo: Optional[Union[str, bool]] = None
+    show_car_photo: Optional[Union[str, bool]] = None
+    show_confidence: Optional[Union[str, bool]] = None
+    show_plate_card: Optional[Union[str, bool]] = None
+    hold_skip_on_new_plate: Optional[Union[str, bool]] = None
+    vote_window: Optional[Union[str, int]] = None
+    sound_volume: Optional[Union[str, float]] = None
+    min_turnaround_seconds: Optional[Union[str, int]] = None
 
 
 @app.get("/api/settings")
@@ -1583,8 +1583,8 @@ def settings_put(body: SettingsIn):
 # events / stats / maintenance                                               #
 # --------------------------------------------------------------------------- #
 @app.get("/api/events")
-def events_list(limit: int = 100, status: int | None = None, plate: str | None = None,
-                direction: str | None = None, days: int | None = None):
+def events_list(limit: int = 100, status: Optional[int] = None, plate: Optional[str] = None,
+                direction: Optional[str] = None, days: Optional[int] = None):
     since = None
     if days:
         from datetime import timedelta
@@ -1630,7 +1630,7 @@ def _purge_orphan_frames(days: int) -> int:
         cutoff = time.time() - max(0, days) * 86400
         if days <= 0:
             return 0
-        known: set[str] = set()
+        known: Set[str] = set()
         for e in db.events(limit=100000):
             for k in ("frame", "plate_crop"):
                 if e.get(k):
@@ -1692,11 +1692,11 @@ def version_info():
     return {"version": APP_VERSION, "history": []}
 
 
-def _lan_addresses() -> list[str]:
+def _lan_addresses() -> List[str]:
     """Best-effort list of this machine's LAN IPv4 addresses (what a phone on the
     same Wi-Fi would type to reach the dashboard, and where the phone camera can
     be reached from)."""
-    ips: list[str] = []
+    ips: List[str] = []
     try:
         import socket
         for target in (("8.8.8.8", 80), ("1.1.1.1", 80)):   # no packet is sent, just picks the route
@@ -1747,16 +1747,16 @@ def health():
 # «دفتر خطاها» — plain-language error log for the operator                   #
 # --------------------------------------------------------------------------- #
 class ErrorIn(BaseModel):
-    source: str | None = None
-    title: str | None = None
-    detail: str | None = None
-    hint: str | None = None
-    code: str | None = None
-    severity: str | None = None
+    source: Optional[str] = None
+    title: Optional[str] = None
+    detail: Optional[str] = None
+    hint: Optional[str] = None
+    code: Optional[str] = None
+    severity: Optional[str] = None
 
 
 @app.get("/api/errors")
-def errors_list(limit: int = 100, source: str | None = None):
+def errors_list(limit: int = 100, source: Optional[str] = None):
     return {"count": errlog.count(), "items": errlog.list(limit=limit, source=source)}
 
 

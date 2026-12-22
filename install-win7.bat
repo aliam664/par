@@ -1,6 +1,11 @@
 @echo off
 setlocal EnableDelayedExpansion
-chcp 65001 >nul
+REM NOTE: do NOT use chcp 65001 here. On Windows 7 the UTF-8 console
+REM code page makes pip output and colorama logging fail with
+REM "[WinError 31] A device attached to the system is not functioning".
+REM 1252 keeps the console working; Persian text is displayed by the
+REM browser UI, not by this window.
+chcp 1252 >nul
 cd /d "%~dp0"
 title Iran LPR - Windows 7 Installer
 
@@ -67,10 +72,24 @@ for /f "delims=" %%v in ('%PYEXE% -c "import sys;print(sys.version)"') do set "P
 echo [1/5] Using Python: !PYVER!
 
 REM ---------- 2) virtual environment ----------------------------
+REM A .venv is NOT portable: one copied from another PC (built with a
+REM different Python, e.g. 3.14) will not even start on Windows 7.
+REM Validate the interpreter first; rebuild when it is missing,
+REM wrong-version, or unable to print its version at all.
+set "VENVVER="
 if exist ".venv\Scripts\python.exe" (
-    echo [2/5] Virtual environment already exists - reusing it.
+    for /f "delims=" %%v in ('".venv\Scripts\python.exe" -c "import sys;print(str(sys.version_info[0])+'.'+str(sys.version_info[1]))" 2^>nul') do set "VENVVER=%%v"
+)
+if defined VENVVER if not "!VENVVER!"=="3.8" set "VENVVER="
+if defined VENVVER (
+    echo [2/5] Virtual environment already exists ^(Python !VENVVER!^) - reusing it.
 ) else (
-    echo [2/5] Creating virtual environment in .venv ...
+    if exist ".venv" (
+        echo [2/5] Existing .venv is missing a working Python 3.8 - rebuilding it...
+        rmdir /s /q ".venv"
+    ) else (
+        echo [2/5] Creating virtual environment in .venv ...
+    )
     %PYEXE% -m venv .venv
     if errorlevel 1 (
         echo [ERROR] Could not create the virtual environment.
@@ -114,7 +133,7 @@ echo [5/5] Verifying installation...
 for %%m in (models\yolo11n.pt models\ir_lpr_plate_detector.pt models\ir_lpr_char_detector.pt models\ir_lpr_char_classifier.pt) do (
     if not exist "%%m" echo [WARN] Missing model file: %%m
 )
-"%VPY%" -c "import torch,cv2,numpy,PIL,ultralytics,fastapi,uvicorn,openpyxl; print('imports OK: torch', torch.__version__, '| ultralytics', ultralytics.__version__, '| cv2', cv2.__version__)"
+"%VPY%" -c "import torch,cv2,numpy,PIL,ultralytics,fastapi,uvicorn,openpyxl,server; print('imports OK: torch', torch.__version__, '| ultralytics', ultralytics.__version__, '| cv2', cv2.__version__, '| server OK')"
 if errorlevel 1 (
     echo.
     echo [ERROR] Import check failed. If the error mentions a missing DLL,
