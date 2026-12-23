@@ -253,10 +253,25 @@ class PlateVoter:
         # v1.9.2 — «پلاک بعدی»: if a valid read shows a DIFFERENT plate than the one
         # we just decided, this is a new car. Start its count from this frame
         # instead of making it out-vote the previous car's stored frames.
-        if self._last_key and self._valid(r) and r.canonical != self._last_key:
-            self._reads.clear()
-            self._last_key = ""
+        if self._last_key and r.canonical and r.canonical != self._last_key:
+            if self._valid(r):
+                self._reads.clear()
+                self._last_key = ""
+            elif self._nearly_valid(r):
+                # v1.10.1 — a new car whose plate only passes the tolerant path
+                # (one shaky character) used to wait for the previous car's
+                # frames to slide out of the window before it could confirm,
+                # which looked like a permanent freeze. Two agreeing recent
+                # frames of the SAME new key mean a new car, not a same-car
+                # misread (a single stray misread never clears the window,
+                # so a lingering car cannot flicker).
+                recent = [x.canonical for x in list(self._reads)[-4:]]
+                if recent.count(r.canonical) >= 1:
+                    self._reads.clear()
+                    self._last_key = ""
         self._reads.append(r)
+        if self._last_key and not any(x.canonical == self._last_key for x in self._reads):
+            self._last_key = ""   # previous car fully slid out of the window
         cands = self._candidates()
         n_valid = sum(n for _, n, _ in cands)
 
