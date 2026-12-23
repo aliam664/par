@@ -14,7 +14,7 @@ if not defined ISCC (
   echo         Install it first from https://jrsoftware.org/isdl.php
   echo         ^( during setup, keep the default install folder ^).
   echo.
-  pause
+  if not defined GITHUB_ACTIONS pause
   exit /b 1
 )
 echo Using Inno Setup compiler: %ISCC%
@@ -31,7 +31,7 @@ robocopy "%ROOT%" "%ROOT%\stage" /E /XD .git data backups dist installer stage s
 if errorlevel 8 (
   echo.
   echo [ERROR] Staging failed ^(robocopy errorlevel %errorlevel%^).
-  pause
+  if not defined GITHUB_ACTIONS pause
   exit /b 1
 )
 copy /y installer\IranLPR.ico stage\IranLPR.ico >nul
@@ -49,7 +49,7 @@ echo Building IranLPR-Setup.exe ...
 if errorlevel 1 (
   echo.
   echo [ERROR] Inno Setup compilation failed. See the messages above.
-  pause
+  if not defined GITHUB_ACTIONS pause
   exit /b 1
 )
 
@@ -59,4 +59,4 @@ echo   DONE: dist\IranLPR-Setup.exe
 echo   Copy that single file anywhere and double-click it to
 echo   install / repair / reinstall on the target computer.
 echo ============================================================
-pause
+if not defined GITHUB_ACTIONS pause
