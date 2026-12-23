@@ -27,7 +27,7 @@ if exist dist rmdir /s /q dist
 mkdir stage
 mkdir stage-cloud
 mkdir dist
-robocopy "%ROOT%" "%ROOT%\stage" /E /XD .git data backups dist installer stage stage-cloud .venv __pycache__ updates /XF *.zip *.pyc *.log /NFL /NDL /NJH /NJS /R:1 /W:1 >nul
+robocopy "%ROOT%" "%ROOT%\stage" /E /XD .git data backups dist installer stage stage-cloud .venv __pycache__ updates /XF *.zip *.pyc *.log cloud.json /NFL /NDL /NJH /NJS /R:1 /W:1 >nul
 if errorlevel 8 (
   echo.
   echo [ERROR] Staging failed ^(robocopy errorlevel %errorlevel%^).
