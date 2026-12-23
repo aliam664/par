@@ -10,3 +10,8 @@ backups/
 .py38/
 # local cloud config (contains the publishable key; ship via package only)
 cloud.json
+
+# installer build artefacts (see installer/build-installer.bat)
+stage/
+stage-cloud/
+dist/
