@@ -16,6 +16,14 @@ on:
         description: "Publish a GitHub Release with the setup exe"
         type: boolean
         default: true
+      supabase_url:
+        description: "Supabase project URL baked into cloud.json (leave default for the parking project)"
+        required: false
+        default: "https://vnnjrnpgyvtuuqkaiyut.supabase.co"
+      supabase_key:
+        description: "Supabase publishable (anon) key - public-safe, protected by RLS"
+        required: false
+        default: "sb_publishable_BhlJNzIGmqY0i0Qq5rQoUg_cjMKLITE"
 
 permissions:
   contents: write
@@ -26,18 +34,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Write cloud config from secrets (optional)
+      - name: Write cloud config from inputs (optional)
         shell: powershell
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_URL: ${{ inputs.supabase_url }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_key }}
         run: |
           if ($env:SUPABASE_URL -and $env:SUPABASE_PUBLISHABLE_KEY) {
             $cloud = @{ enabled = $true; supabase_url = $env:SUPABASE_URL; supabase_anon_key = $env:SUPABASE_PUBLISHABLE_KEY; table_prefix = 'lpr_' } | ConvertTo-Json
             Set-Content -Path cloud.json -Value $cloud -Encoding utf8
-            Write-Host "cloud.json written from secrets"
+            Write-Host "cloud.json written from workflow inputs"
           } else {
-            Write-Host "No Supabase secrets set - installer will ship cloud.example.json (disabled)"
+            Write-Host "No Supabase inputs given - installer will ship cloud.example.json (disabled)"
           }
 
       - name: Ensure Inno Setup 6
