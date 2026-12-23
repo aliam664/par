@@ -212,7 +212,10 @@ class CameraWorker:
                     self._fps_n = 0
 
                 t0 = time.time()
-                ok, frame = cap.read()
+                try:
+                    ok, frame = cap.read()
+                except Exception:      # a backend hiccup must not kill the worker
+                    ok, frame = False, None
                 if not ok or frame is None:
                     self.status.last_error = "جریان تصویر قطع شد — تلاش برای اتصال مجدد"
                     self.status.last_error_ts = time.time()
@@ -234,16 +237,22 @@ class CameraWorker:
                     self._fps_t0, self._fps_n = time.time(), 0
 
                 # cheap JPEG for the dashboard view
-                small = cv2.resize(frame, (640, int(640 * frame.shape[0] / frame.shape[1])))
-                okj, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                if okj:
-                    with self._lock:
-                        self._last_jpeg, self._last_jpeg_ts = buf.tobytes(), time.time()
+                try:
+                    small = cv2.resize(frame, (640, int(640 * frame.shape[0] / frame.shape[1])))
+                    okj, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    if okj:
+                        with self._lock:
+                            self._last_jpeg, self._last_jpeg_ts = buf.tobytes(), time.time()
+                except Exception:      # dashboard preview must never stall recognition
+                    pass
 
                 # ---- recognition path (rate-limited) ----
                 if time.time() < self._cooldown_until:
                     continue
-                good, why = frame_quality(frame)
+                try:
+                    good, why = frame_quality(frame)
+                except Exception:      # a gate failure must never stall the loop
+                    good, why = True, ""
                 if not good:
                     self.status.skipped += 1
                     self.status.extra["last_skip"] = why

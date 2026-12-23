@@ -851,17 +851,27 @@ async function sendFrame(b64, opts = {}) {
   if (opts.camera_id) payload.camera_id = Number(opts.camera_id);
   else if (!opts.camera && String(val).startsWith('cam:')) payload.camera_id = Number(String(val).slice(4));
   if (opts.direction) payload.direction = opts.direction;
-  const r = await fetch('/api/stream/frame', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!r.ok) {
-    let msg = 'خطا در پردازش فریم (' + r.status + ')';
-    try { const j = await r.json(); if (j && j.detail) msg += ' — ' + (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)); } catch { /* keep */ }
-    throw new Error(msg);
+  // v1.10.1 — optional per-call timeout: the easy-mode loops pass one so a
+  // single hung request can never freeze recognition until a manual restart.
+  // Callers that pass no timeoutMs keep the exact old behaviour.
+  const ctrl = opts.timeoutMs ? new AbortController() : null;
+  const killer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs) : null;
+  try {
+    const r = await fetch('/api/stream/frame', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+    });
+    if (!r.ok) {
+      let msg = 'خطا در پردازش فریم (' + r.status + ')';
+      try { const j = await r.json(); if (j && j.detail) msg += ' — ' + (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)); } catch { /* keep */ }
+      throw new Error(msg);
+    }
+    return await r.json();
+  } finally {
+    if (killer) clearTimeout(killer);
   }
-  return r.json();
 }
 
 async function submitFile(file, isVideo = false) {
@@ -2426,6 +2436,7 @@ async function ezLoadCams() {
 async function ezStart() {
   const val = $('#ezCamSel')?.value || 'webcam';
   ezHideProblem();
+  ezHoldClear(); ez._rsig = ''; ez._soundKey = '';   // v1.10.1: slate clean on every (re)start
   $('#ezStart').disabled = true;
   if (val.startsWith('cam:')) {
     const id = Number(val.slice(4));
@@ -2437,6 +2448,7 @@ async function ezStart() {
       $('#ezStop').disabled = false;
       ezShowCamImage(true);
       ez.lastEventId = await ezLatestEventId();
+      ezResetVotes('cam-' + id);
       ezSchedule();
     } catch (e) {
       ez.active = false;
@@ -2457,6 +2469,7 @@ async function ezStart() {
   }
   // اگر کاربر یک وب‌کم مشخص (از میان چند وب‌کم) انتخاب کرده باشد
   const wantDev = val.startsWith('dev:') ? val.slice(4) : '';
+  ez._wantDev = wantDev;
   ezSetLive('در حال باز کردن دوربین…', true);
   const slow = setTimeout(() => {
     // مرورگر منتظر اجازهٔ کاربر است — به او بگوییم کجا را نگاه کند
@@ -2480,6 +2493,7 @@ async function ezStart() {
     ezSetLive('زنده', true);
     $('#ezStop').disabled = false;
     ez.backoff.ms = ez.backoff.min; ez.backoff.errs = 0;
+    ezResetVotes(state.session);
     ezSchedule();
     const lbl = (track?.label || '').replace(/\s*\(.*?\)\s*$/, '');
     toast(lbl ? `وب‌کم فعال شد (${lbl})` : 'وب‌کم فعال شد — خودرو را مقابل آن نگه دارید', 'ok');
@@ -2596,6 +2610,7 @@ async function ezPollIpCamera() {
 async function ezStop(silent = false) {
   ez.active = false;
   clearTimeout(ez.timer); ez.timer = null; ez.busy = false;
+  ezHoldClear(); ez._rsig = ''; ez._soundKey = ''; ez._grabbedOnce = false; ez._nulls = 0;
   const val = $('#ezCamSel')?.value || 'webcam';
   if (ez.camId) {
     try { await api(`/api/cameras/${ez.camId}/stop`, { method: 'POST' }); } catch { /* */ }
@@ -2654,6 +2669,37 @@ function ezSchedule() {
   ez.timer = setTimeout(async () => { await ezTick(); ezSchedule(); }, ez.backoff.ms);
 }
 
+/* ————————————————————— v1.10.1: بازیابی خودکار حلقه و وب‌کم ————————————————————— */
+/* پاک‌کردن بافر رأی‌گیری سرور برای یک session (شروع تازه هنگام روشن‌شدن دوربین) */
+function ezResetVotes(session) {
+  try {
+    const fd = new FormData(); fd.append('session', session);
+    fetch('/api/stream/reset', { method: 'POST', body: fd }).catch(() => {});
+  } catch { /* بی‌صدا */ }
+}
+
+/* اگر ترک وب‌کم بمیرد (خواب/قطع USB)، گرفتن فریم برای همیشه null می‌شود و
+   تشخیص تا ری‌استارت دستی گیر می‌کرد؛ اینجا استریم را خودمان دوباره باز می‌کنیم. */
+async function ezReopenWebcam(slot) {
+  const isB = slot === 'B';
+  const S = isB ? ez2 : ez;
+  const vid = $(isB ? '#ezVideo2' : '#ezVideo');
+  if (!vid || !S.active) return;
+  try {
+    if (vid.srcObject) { try { vid.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ } vid.srcObject = null; }
+    const stream = await ezOpenUserCamera(S._wantDev || '');
+    vid.srcObject = stream;
+    vid.srcObject.__ezOwned = true;
+    vid.classList.remove('hidden');
+    vid.muted = true;
+    vid.setAttribute('playsinline', '');
+    try { await vid.play(); } catch { /* autoplay may settle */ }
+    if (isB) ez2SetLive('زنده', true); else ezSetLive('زنده', true);
+  } catch (e) {
+    try { logError(isB ? 'دوربین دوم' : 'دوربین', 'باز کردن مجدد وب‌کم ممکن نشد', (e && (e.name || e.message)) || String(e), 'webcam_reopen'); } catch { /* */ }
+  }
+}
+
 async function ezTick() {
   if (!ez.active || ez.busy || !state.simple) return;
   ez.busy = true;
@@ -2666,10 +2712,16 @@ async function ezTick() {
       return;
     }
     const b64 = ezGrab();
-    if (!b64) { ez.busy = false; return; }
+    if (!b64) {
+      // v1.10.1 — چند فریم خالی پشت سر هم یعنی ترک وب‌کم مرده است؛ خودکار
+      // دوباره بازش کن به‌جای این‌که تشخیص تا ری‌استارت دستی گیر کند
+      if (ez._grabbedOnce && (ez._nulls = (ez._nulls || 0) + 1) >= 4) { ez._nulls = 0; await ezReopenWebcam('A'); }
+      ez.busy = false; return;
+    }
+    ez._grabbedOnce = true; ez._nulls = 0;
     // در حالت ساده همیشه وب‌کمِ همین دستگاه است؛ نامش را صریح می‌فرستیم تا اگر
     // منوی حالت کامل روی یک دوربین IP مانده بود، رخداد به نام اشتباه ثبت نشود.
-    const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم این دستگاه' });
+    const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم این دستگاه', timeoutMs: 12000 });
     ez.backoff.errs = 0;
     ezRender(out);
   } catch (e) {
@@ -2747,6 +2799,7 @@ async function ez2LatestEventIdFor(camId) {
 async function ez2Start() {
   const val = $('#ezCamSel2')?.value || 'none';
   ez2HideProblem();
+  ezHoldClear(); ez._rsig = ''; ez._soundKey = '';   // v1.10.1: slate clean on every (re)start
   if (!val || val === 'none') {
     ez2Problem('دوربین دوم انتخاب نشده', 'از منوی بالای کاشی دوم یک دوربین انتخاب کنید.');
     return;
@@ -2763,6 +2816,7 @@ async function ez2Start() {
       $('#ezStop2').disabled = false;
       ez2ShowCamImage(true);
       ez2.lastEventId = await ez2LatestEventIdFor(id);
+      ezResetVotes('cam-' + id);
       ez2Schedule();
     } catch (e) {
       ez2.active = false;
@@ -2782,6 +2836,7 @@ async function ez2Start() {
     return;
   }
   const wantDev = val.startsWith('dev:') ? val.slice(4) : '';
+  ez2._wantDev = wantDev;
   ez2SetLive('در حال باز کردن دوربین…', true);
   try {
     const stream = await ezOpenUserCamera(wantDev);
@@ -2798,6 +2853,7 @@ async function ez2Start() {
     ez2SetLive('زنده', true);
     $('#ezStop2').disabled = false;
     ez2.backoff.ms = ez2.backoff.min; ez2.backoff.errs = 0;
+    ezResetVotes(ez2.session);
     ez2Schedule();
     toast('دوربین دوم فعال شد', 'ok');
   } catch (e) {
@@ -2879,6 +2935,7 @@ async function ez2PollIpCamera() {
 async function ez2Stop(silent = false) {
   ez2.active = false;
   clearTimeout(ez2.timer); ez2.timer = null; ez2.busy = false;
+  ezHoldClear(); ez._rsig = ''; ez._soundKey = ''; ez2._grabbedOnce = false; ez2._nulls = 0;
   if (ez2.camId) {
     try { await api(`/api/cameras/${ez2.camId}/stop`, { method: 'POST' }); } catch { /* */ }
   }
@@ -2928,8 +2985,12 @@ async function ez2Tick() {
       return;
     }
     const b64 = ez2Grab();
-    if (!b64) { ez2.busy = false; return; }
-    const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم دوم', session: ez2.session });
+    if (!b64) {
+      if (ez2._grabbedOnce && (ez2._nulls = (ez2._nulls || 0) + 1) >= 4) { ez2._nulls = 0; await ezReopenWebcam('B'); }
+      ez2.busy = false; return;
+    }
+    ez2._grabbedOnce = true; ez2._nulls = 0;
+    const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم دوم', session: ez2.session, timeoutMs: 12000 });
     ez2.backoff.errs = 0;
     ezRender(out, 'B');
   } catch (e) {
