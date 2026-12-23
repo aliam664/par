@@ -48,7 +48,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.11.1"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -87,6 +87,9 @@ _WIN7_CLASSIC_ONLY = sys.version_info < (3, 9)
 
 _reader: Optional[Union[PlateReader, YOLO26Reader]] = None
 _reader_lock = threading.Lock()
+# (موتور انتخاب‌شده، سرعت) که بارگذاری‌اش شکست خورده است؛ تا وقتی تنظیمات
+# عوض نشود دیگر تلاش نمی‌شود (وگرنه در هر فریم مدل جایگزین از اول ساخته می‌شد).
+_reader_fallback_for: Optional[Tuple[str, str]] = None
 _voters: Dict[str, PlateVoter] = {}
 _voters_lock = threading.Lock()
 
@@ -99,7 +102,7 @@ def get_reader():
     If the selected engine cannot load (missing model, import error) we fall back
     to the other one instead of breaking the whole app.
     """
-    global _reader
+    global _reader, _reader_fallback_for
     st = db.settings()
     want_speed = st.get("speed_profile", "fast")
     want_engine = st.get("engine", "yolo11")
@@ -112,11 +115,21 @@ def get_reader():
         cur_engine = getattr(_reader, "engine_name", "yolo11") if _reader is not None else None
         if _reader is not None and _reader.speed == want_speed and cur_engine == want_engine:
             return _reader
+        # موتور YOLO26 قبلاً برای همین سرعت بارگذاری نشده است: به مدل جایگزین
+        # موجود بچسب و دوباره تلاش نکن (در هر فریم چند مدل از دیسک ساخته می‌شد
+        # و لاگ خطا پر می‌شد — روی بستهٔ بدون مدل‌های YOLO26 تشخیص قفل می‌کرد).
+        if _reader_fallback_for == (want_engine, want_speed):
+            if _reader is not None and _reader.speed == want_speed and cur_engine == "yolo11":
+                return _reader
+            _reader = PlateReader(use_classifier=False, speed=want_speed)
+            return _reader
         if want_engine == "yolo26":
             try:
                 _reader = YOLO26Reader(speed=want_speed)
+                _reader_fallback_for = None
             except Exception as exc:
                 errlog.add("تشخیص", "موتور YOLO26 بارگذاری نشد — موتور اصلی فعال شد", str(exc), code="engine")
+                _reader_fallback_for = (want_engine, want_speed)
                 _reader = PlateReader(use_classifier=False, speed=want_speed)
         else:
             _reader = PlateReader(use_classifier=False, speed=want_speed)
