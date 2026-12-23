@@ -856,36 +856,53 @@ body.simple .main { display: none !important; }
 body.simple { background: var(--bg, #070a12); }
 
 /* ——— قالب کلی: تمام‌صفحه و پرکنندهٔ فضا در هر رزولوشن (v1.10.0) ——— */
-.easy { padding: 10px 12px; box-sizing: border-box; }
-.easy-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex: 0 0 auto; }
+.easy { padding: 0; box-sizing: border-box; position: relative; overflow: hidden;
+  --ez-hist-h: 126px;      /* ارتفاع تقریبی نوار سابقهٔ شناور پایین صفحه */
+  --ez-btns-h: 58px; }     /* ارتفاع دکمه‌های شروع/توقف دوربین */
+/* سربرگ شناور روی تصویر: هیچ ارتفاعی از صفحه نمی‌گیرد */
+.easy-head { position: absolute; top: 0; inset-inline: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0;
+  padding: 10px 14px 18px; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(2, 5, 10, .85), rgba(2, 5, 10, .45) 55%, transparent); }
+.easy-head button, .easy-head select { pointer-events: auto; }
 .ez-head-tools { display: flex; align-items: center; gap: 8px; }
 .easy:fullscreen { height: 100%; }
 :-webkit-full-screen .easy { height: 100%; }
-.easy-brand { display: flex; align-items: center; gap: 10px; font-size: 1.1rem; }
+.easy-brand { display: flex; align-items: center; gap: 10px; font-size: 1.1rem; color: #fff; text-shadow: 0 1px 8px rgba(0, 0, 0, .75); }
 .easy-brand .logo {
   width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
   background: linear-gradient(135deg, var(--accent, #6c8cff), #3b5bdb); color: #fff;
   font-weight: 800; font-size: 1.05rem;
 }
-.easy-clock { font-size: 1.05rem; color: var(--txt-2, #b9c2d0); letter-spacing: .5px; }
+.easy-clock { font-size: 1.05rem; color: #e8edf7; letter-spacing: .5px; text-shadow: 0 1px 8px rgba(0, 0, 0, .75); }
 
-.easy-wrap {
-  flex: 1; min-height: 0; display: grid; gap: 12px;
-  grid-template-columns: minmax(0, 1fr) 400px;
-  grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-areas: "cams res" "hist hist";
-}
+.easy-wrap { position: absolute; inset: 0; min-height: 0; }
 .ez-card {
   background: var(--card, #0e1424); border: 1px solid var(--line, #1e2940);
   border-radius: 20px; padding: 14px; scroll-margin: 20px;
 }
-.ez-cams { grid-area: cams; display: flex; gap: 12px; min-height: 0; min-width: 0; }
-.ez-tile { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.ez-res { grid-area: res; min-height: 0; overflow-y: auto; }
+.ez-cams { position: absolute; inset: 0; display: flex; gap: 0; min-height: 0; min-width: 0; }
+/* کاشی دوربین چسبیده به لبه‌ها: نه پدینگ، نه بوردر کارت، نه گوشهٔ گرد.
+   یک دوربین = کل صفحه؛ دو دوربین = هر کدام نصف صفحه (کلاس dual از قبل در JS هست). */
+.ez-tile { flex: 1 1 0; min-width: 0; min-height: 0; position: relative; overflow: hidden;
+  display: block; padding: 0; border: 0; border-radius: 0; background: #000; }
+.ez-tile + .ez-tile { border-inline-start: 3px solid #000; }
+/* نتیجه: کارت شناور روی تصویر (پایینِ سربرگ و بالای دکمه‌های دوربین دوم می‌ماند) */
+.ez-res { position: absolute; top: 122px; inset-inline-end: 12px; z-index: 35;
+  width: min(372px, calc(100vw - 24px));
+  max-height: calc(100dvh - 122px - var(--ez-hist-h) - var(--ez-btns-h) - 36px);
+  overflow-y: auto; margin: 0; padding: 14px; border-radius: 18px;
+  background: rgba(9, 14, 24, .88); border: 1px solid rgba(255, 255, 255, .16);
+  backdrop-filter: blur(10px); box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
 .ez-cam { min-height: 0; }
-.ez-hist { grid-area: hist; }
+/* سابقه: نوار شناور پایینِ صفحه، چسبیده به لبهٔ پایین */
+.ez-hist { position: absolute; bottom: 0; inset-inline: 0; z-index: 30;
+  margin: 0; padding: 8px 14px 10px; padding-inline-end: 176px;
+  border: 0; border-radius: 0;
+  background: linear-gradient(to top, rgba(2, 5, 10, .94) 60%, rgba(2, 5, 10, .5));
+  backdrop-filter: blur(6px); }
 .ez-tile-last {
-  position: absolute; bottom: 10px; inset-inline-start: 10px; max-width: 82%;
+  position: absolute; bottom: calc(var(--ez-hist-h) + var(--ez-btns-h) + 24px); inset-inline-start: 12px; z-index: 26; max-width: 56%;
   background: rgba(0, 0, 0, .62); color: #fff; padding: 5px 12px; border-radius: 999px;
   font-size: .92rem; font-weight: 700; backdrop-filter: blur(4px);
   border: 1px solid rgba(255, 255, 255, .18); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -896,17 +913,21 @@ body.simple { background: var(--bg, #070a12); }
 .ez-h { margin: 0 0 10px; font-size: 1rem; color: var(--txt-2, #b9c2d0); font-weight: 700; }
 
 /* ——— دوربین ——— */
-.ez-cam-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-.ez-cam-head h2 { margin: 0; font-size: 1.05rem; }
+.ez-cam-head { position: absolute; top: 64px; inset-inline: 12px; z-index: 25;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0;
+  padding: 8px 10px; border-radius: 14px; flex-wrap: wrap;
+  background: rgba(4, 8, 15, .58); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(8px); }
+.ez-cam-head h2 { margin: 0; font-size: 1.05rem; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
 .ez-select {
-  background: #151d31; color: var(--txt, #e8edf7); border: 1px solid var(--line-2, #2a3652);
+  background: rgba(10, 16, 28, .88); color: var(--txt, #e8edf7); border: 1px solid var(--line-2, #2a3652);
   border-radius: 12px; padding: 8px 12px; font: inherit; font-size: .92rem; min-width: 150px;
 }
 .ez-video {
-  position: relative; width: 100%; flex: 1; min-height: 160px; border-radius: 16px; overflow: hidden;
-  background: #060910; border: 1px solid var(--line, #1e2940);
+  position: absolute; inset: 0; overflow: hidden; background: #000;
 }
-.ez-video video, .ez-video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* تصویر دوربین کل کاشی را پر می‌کند (لبه‌به‌لبه، بدون نوار سیاه)؛
+   تشخیص روی فریم کاملِ منبع انجام می‌شود و از برش نمایش اثری نمی‌گیرد. */
+.ez-video video, .ez-video img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
 .ez-video .hidden { display: none !important; }
 .ez-ph {
   position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px;
@@ -915,18 +936,23 @@ body.simple { background: var(--bg, #070a12); }
 .ez-ph-ic { font-size: 44px; opacity: .5; }
 .ez-ph small { color: var(--muted, #7b879c); opacity: .8; font-size: .85rem; }
 .ez-live {
-  position: absolute; top: 10px; inset-inline-start: 10px; display: inline-flex; align-items: center; gap: 6px;
+  position: absolute; top: 118px; inset-inline-start: 12px; z-index: 26; display: inline-flex; align-items: center; gap: 6px;
   background: rgba(0, 0, 0, .55); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: .78rem;
   backdrop-filter: blur(4px);
 }
 .ez-live i { width: 8px; height: 8px; border-radius: 50%; background: #8892a6; display: inline-block; }
 .ez-live.on i { background: var(--ok, #34d399); box-shadow: 0 0 0 4px rgba(52, 211, 153, .18); }
 .ez-cam-problem {
-  margin-top: 10px; padding: 12px 14px; border-radius: 14px; font-size: .92rem; line-height: 1.9;
-  background: rgba(244, 63, 94, .1); border: 1px dashed rgba(244, 63, 94, .45); color: #ffd9df;
+  position: absolute; top: 152px; inset-inline-start: 12px; z-index: 28;
+  max-width: min(540px, calc(100% - 24px));
+  padding: 12px 14px; border-radius: 14px; font-size: .92rem; line-height: 1.9;
+  background: rgba(58, 8, 18, .9); border: 1px dashed rgba(244, 63, 94, .55); color: #ffd9df;
+  backdrop-filter: blur(6px);
 }
-.ez-cam-btns { display: flex; gap: 10px; margin-top: 12px; }
-.ez-cam-btns .btn { flex: 1 1 0; min-height: 58px; font-size: 1.02rem; border-radius: 16px; }
+.ez-cam-btns { position: absolute; bottom: calc(var(--ez-hist-h) + 12px); inset-inline: 12px; z-index: 25;
+  display: flex; gap: 10px; margin: 0; }
+.ez-cam-btns .btn { flex: 1 1 0; min-height: var(--ez-btns-h); font-size: 1.02rem; border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
 
 /* ——— نتیجه ——— */
 .ez-verdict {
@@ -970,8 +996,8 @@ body.simple { background: var(--bg, #070a12); }
 }
 
 /* ——— سابقهٔ پلاک‌ها ——— */
-.ez-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ez-hist-list { display: flex; flex-direction: row; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.ez-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; margin-bottom: 4px; }
+.ez-hist-list { display: flex; flex-direction: row; gap: 8px; overflow-x: auto; padding-bottom: 0; }
 .ez-hist .ez-hrow { min-width: 248px; max-width: 248px; }
 .ez-empty { color: var(--muted, #7b879c); text-align: center; padding: 18px 0; font-size: .95rem; }
 .ez-hrow {
@@ -992,7 +1018,7 @@ body.simple { background: var(--bg, #070a12); }
 .ez-tag.ok { background: rgba(52, 211, 153, .16); color: var(--ok, #34d399); }
 .ez-tag.bad { background: rgba(244, 63, 94, .16); color: var(--bad, #fb7185); }
 .ez-tag.warn { background: rgba(251, 191, 36, .16); color: var(--warn, #fbbf24); }
-.ez-hist-msg { margin-top: 8px; font-size: .88rem; color: var(--txt-2, #b9c2d0); }
+.ez-hist-msg { margin-top: 4px; font-size: .88rem; color: var(--txt-2, #b9c2d0); }
 
 /* ——— دکمهٔ ظریف خروج از حالت ساده ——— */
 .ez-exit {
@@ -1005,13 +1031,20 @@ body.simple { background: var(--bg, #070a12); }
 
 /* ——— باریک یا پرتره: یک ستون + اسکرول صفحه (موبایل/تبلت/مانیتور عمودی) ——— */
 @media (max-width: 980px), (min-width: 981px) and (max-aspect-ratio: 1/1) {
-  body.simple .easy { display: block; height: auto; min-height: 100dvh; }
-  .easy { padding: 10px 10px 78px; }
-  .easy-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "cams" "res" "hist"; }
-  .ez-cams { flex-direction: column; }
-  .ez-tile { min-height: 300px; }
-  .ez-video { flex: none; height: 320px; max-height: 48dvh; }
-  .ez-res { overflow-y: visible; }
+  body.simple .easy { display: block; height: auto; min-height: 100dvh; overflow: visible; }
+  .easy { padding: 0 0 78px; }
+  .easy-wrap { position: static; }
+  .ez-cams { position: static; flex-direction: column; }
+  .ez-tile { flex: none; height: 52dvh; min-height: 300px; }
+  .ez-cams.dual .ez-tile { height: 38dvh; min-height: 260px; }
+  .ez-tile + .ez-tile { border-inline-start: 0; border-top: 3px solid #000; }
+  .ez-cam-btns { bottom: 12px; }
+  .ez-tile-last { bottom: calc(var(--ez-btns-h) + 24px); }
+  .ez-res { position: static; width: auto; max-height: none; overflow-y: visible;
+    border: 0; border-top: 3px solid #000; border-radius: 0;
+    background: var(--card, #0e1424); backdrop-filter: none; box-shadow: none; }
+  .ez-hist { position: static; padding: 12px 14px; padding-inline-end: 14px;
+    border-top: 3px solid #000; background: var(--card, #0e1424); backdrop-filter: none; }
   .ez-hist-list { flex-direction: column; overflow-x: visible; }
   .ez-hist .ez-hrow { min-width: 0; max-width: none; }
   .ez-verdict .ez-big { font-size: 1.3rem; }
