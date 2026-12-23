@@ -1,0 +1,80 @@
+name: Build Installer (Windows exe)
+
+# Builds dist\IranLPR-Setup.exe on a Windows runner using the
+# Inno Setup project in installer/, then optionally publishes it
+# as a GitHub Release asset. Trigger manually:
+#   gh workflow run build-installer.yml -f tag=v1.12.0 -f release=true
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update"
+        required: true
+        default: "v1.12.0"
+      release:
+        description: "Publish a GitHub Release with the setup exe"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write cloud config from secrets (optional)
+        shell: powershell
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if ($env:SUPABASE_URL -and $env:SUPABASE_PUBLISHABLE_KEY) {
+            $cloud = @{ enabled = $true; supabase_url = $env:SUPABASE_URL; supabase_anon_key = $env:SUPABASE_PUBLISHABLE_KEY; table_prefix = 'lpr_' } | ConvertTo-Json
+            Set-Content -Path cloud.json -Value $cloud -Encoding utf8
+            Write-Host "cloud.json written from secrets"
+          } else {
+            Write-Host "No Supabase secrets set - installer will ship cloud.example.json (disabled)"
+          }
+
+      - name: Ensure Inno Setup 6
+        shell: powershell
+        run: |
+          $candidates = @("$env:ProgramFiles\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          Write-Host "ISCC: $iscc"
+
+      - name: Build setup exe
+        shell: cmd
+        run: installer\build-installer.bat
+
+      - name: Upload setup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IranLPR-Setup
+          path: dist/IranLPR-Setup.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: Iran LPR Parking ${{ inputs.tag }} - Setup.exe
+          body: |
+            نصب با دابل‌کلیک روی IranLPR-Setup.exe.
+
+            اگر نسخهٔ قبلی نصب باشد، Setup خودش تشخیص می‌دهد و گزینه‌های Repair / Reinstall / Uninstall را پیشنهاد می‌کند؛ هنگام تعمیر، تنظیمات، سابقه و عکس‌ها حفظ می‌شوند و حذف برنامه دربارهٔ نگه‌داشتن دیتا سؤال می‌کند.
+
+            بعد از نصب از میانبر دسکتاپ اجرا کنید. اولین اجرا پیش‌نیازها را نصب می‌کند (یک بار اینترنت لازم است). به‌روزرسانی‌های بعدی به‌صورت خودکار و ساکت توسط خود برنامه دریافت می‌شوند.
+
+            System requirements: Windows 10/11 64-bit (Windows 7 also supported by the app itself).
+          files: dist/IranLPR-Setup.exe
