@@ -181,6 +181,8 @@ class PlateReader:
     res = reader.read_plate_crop(crop)    # already-cropped plate image
     """
 
+    engine_name = "yolo11"
+
     def __init__(self, models_dir: str | Path = MODELS, use_vehicle_detector: bool = True,
                  use_classifier: bool = True, speed: str = "balanced"):
         self.dir = Path(models_dir)
