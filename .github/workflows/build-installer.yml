@@ -30,6 +30,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build:
@@ -67,7 +68,17 @@ jobs:
 
       - name: Build setup exe
         shell: cmd
-        run: installer\build-installer.bat
+        run: installer\build-installer.bat > build.log 2>&1
+
+      - name: Report build failure diagnostics
+        if: failure()
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tail = ""
+          if (Test-Path build.log) { $tail = (Get-Content build.log -Tail 80) -join "`n" }
+          gh issue create --title "Installer build failed (run ${{ github.run_id }})" --body ($tail + "`n`nRun: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}")
 
       - name: Upload setup artifact
         uses: actions/upload-artifact@v4
