@@ -6,7 +6,7 @@ set "ROOT=%CD%"
 REM ---------- 1) find Inno Setup 6 ----------
 set "ISCC="
 for %%D in ("C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "C:\Program Files\Inno Setup 6\ISCC.exe") do (
-  if not defined ISCC if exist %%~D set "ISCC=%%~D"
+  if not defined ISCC if exist "%%~D" set "ISCC=%%~D"
 )
 if not defined ISCC (
   echo.
