@@ -541,15 +541,20 @@
 <section id="easy" class="easy" aria-label="حالت ساده">
   <header class="easy-head">
     <div class="easy-brand"><span class="logo">پ</span><b>پارکینگ هوشمند</b></div>
-    <span class="easy-clock num" id="ezClock">—</span>
+    <div class="ez-head-tools">
+      <span class="easy-clock num" id="ezClock">—</span>
+      <button class="btn ghost sm" id="ezFull" type="button" title="تمام‌صفحه (کلید F)">⛶ تمام‌صفحه</button>
+    </div>
   </header>
 
   <div class="easy-wrap">
-    <!-- ۱) دوربین -->
-    <div class="ez-card ez-cam">
+    <!-- ۱) دوربین‌ها: یک یا دو کاشی کنار هم، پرکنندهٔ کل فضای صفحه -->
+    <div class="ez-cams" id="ezCams">
+    <div class="ez-card ez-cam ez-tile" id="ezTileA">
       <div class="ez-cam-head">
         <h2 id="ezCamTitle">دوربین</h2>
         <select id="ezCamSel" class="ez-select" aria-label="انتخاب دوربین"></select>
+        <button class="btn ghost sm" id="ezAddCam2" type="button" title="نمایش دوربین دوم کنار این دوربین">＋ دوربین دوم</button>
       </div>
       <div class="ez-video" id="ezVideoBox">
         <div class="ez-ph" id="ezVideoPh">
@@ -560,6 +565,7 @@
         <video id="ezVideo" autoplay playsinline muted class="hidden"></video>
         <img id="ezStill" class="hidden" alt="">
         <span class="ez-live" id="ezLive"><i></i><span id="ezLiveTxt">خاموش</span></span>
+        <span class="ez-tile-last hidden" id="ezLastA"></span>
       </div>
       <div class="ez-cam-problem hidden" id="ezCamProblem"></div>
       <div class="ez-cam-btns">
@@ -567,6 +573,30 @@
         <button class="btn huge" id="ezStop" type="button" disabled>■ توقف</button>
       </div>
     </div>
+
+    <!-- دوربین دوم (v1.10.0): با انتخاب از منو ظاهر می‌شود و خودش روشن می‌شود -->
+    <div class="ez-card ez-cam ez-tile hidden" id="ezTileB">
+      <div class="ez-cam-head">
+        <h2 id="ezCamTitle2">دوربین دوم</h2>
+        <select id="ezCamSel2" class="ez-select" aria-label="انتخاب دوربین دوم"></select>
+      </div>
+      <div class="ez-video" id="ezVideoBox2">
+        <div class="ez-ph" id="ezVideoPh2">
+          <div class="ez-ph-ic">◉</div>
+          <div>دوربین دوم خاموش است</div>
+          <small>از منوی بالا یک دوربین انتخاب کنید</small>
+        </div>
+        <video id="ezVideo2" autoplay playsinline muted class="hidden"></video>
+        <span class="ez-live" id="ezLive2"><i></i><span id="ezLiveTxt2">خاموش</span></span>
+        <span class="ez-tile-last hidden" id="ezLastB"></span>
+      </div>
+      <div class="ez-cam-problem hidden" id="ezCamProblem2"></div>
+      <div class="ez-cam-btns">
+        <button class="btn huge primary" id="ezStart2" type="button">▶ شروع دوربین دوم</button>
+        <button class="btn huge" id="ezStop2" type="button" disabled>■ توقف</button>
+      </div>
+    </div>
+    </div><!-- /.ez-cams -->
 
     <!-- ۲) نتیجه + ثبت پلاک -->
     <div class="ez-card ez-res">

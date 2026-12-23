@@ -178,7 +178,10 @@ def cmd_update(zip_path: str) -> int:
             "title": man.get("title", ""), "notes": man.get("notes", []),
             "applied_at": stamp, "installed_from": cur_ver,
         })
-        cur["history"] = sorted(hist, key=lambda h: h.get("version", ""))
+        def _vkey(h):
+            # numeric version sort: plain string sort would order 1.10.0 before 1.9.3
+            return [int(x) if x.isdigit() else 0 for x in str(h.get("version", "")).split(".")]
+        cur["history"] = sorted(hist, key=_vkey)
         save_version(cur)
 
         print(f"\napplied {len(applied)} file(s), {backed} backed up")
