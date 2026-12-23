@@ -48,7 +48,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.11.1"
+APP_VERSION = "1.12.0"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -90,6 +90,9 @@ _reader_lock = threading.Lock()
 # (موتور انتخاب‌شده، سرعت) که بارگذاری‌اش شکست خورده است؛ تا وقتی تنظیمات
 # عوض نشود دیگر تلاش نمی‌شود (وگرنه در هر فریم مدل جایگزین از اول ساخته می‌شد).
 _reader_fallback_for: Optional[Tuple[str, str]] = None
+# شمارندهٔ تشخیص‌های در حال اجرا (برای ناظر آپدیت: فقط در لحظهٔ خالی آپدیت کن)
+_active_recognitions = 0
+_active_lock = threading.Lock()
 _voters: Dict[str, PlateVoter] = {}
 _voters_lock = threading.Lock()
 
@@ -242,7 +245,19 @@ def _public_event(e: dict) -> dict:
 # --------------------------------------------------------------------------- #
 # recognition                                                                 #
 # --------------------------------------------------------------------------- #
-def _run_pipeline(img: np.ndarray, session: str, camera: str, commit: bool,
+def _run_pipeline(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """Wrapper: شمارندهٔ تشخیص فعال برای ناظر آپدیت خودکار (supervisor.py)."""
+    global _active_recognitions
+    with _active_lock:
+        _active_recognitions += 1
+    try:
+        return _run_pipeline_inner(*args, **kwargs)
+    finally:
+        with _active_lock:
+            _active_recognitions -= 1
+
+
+def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool,
                   force_direction: Optional[str] = None, single: bool = False,
                   camera_id: Optional[int] = None, snapshot_name: Optional[str] = None,
                   min_conf: Optional[float] = None) -> Dict[str, Any]:
@@ -1752,6 +1767,7 @@ def health():
             "threads": THREADS,
             "lan_addresses": _lan_addresses(),
             "cameras_live": live,
+            "active_recognitions": _active_recognitions,
             "cameras_total": len(cams),
             "errors": errlog.count()}
 

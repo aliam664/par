@@ -41,4 +41,4 @@ fi
 
 # ۴) اجرا
 echo "[۳/۳] اجرای سرور روی http://localhost:$PORT — برای توقف Ctrl+C را بزنید."
-exec "$VPY" -m uvicorn server:app --host 0.0.0.0 --port "$PORT"
+exec "$VPY" supervisor.py

@@ -1,0 +1,6 @@
+{
+  "enabled": false,
+  "supabase_url": "",
+  "supabase_anon_key": "",
+  "table_prefix": "lpr_"
+}

@@ -93,7 +93,7 @@ echo       First start takes about a minute while the AI models load.
 echo       Keep this window open. To stop: press Ctrl+C or close this window.
 echo.
 start "" /min cmd /c "ping -n 13 127.0.0.1 >nul & start http://localhost:%PORT%"
-"%VPY%" -m uvicorn server:app --host 0.0.0.0 --port %PORT%
+"%VPY%" supervisor.py
 
 echo.
 echo Server stopped.
