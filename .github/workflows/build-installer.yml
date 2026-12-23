@@ -6,6 +6,9 @@ name: Build Installer (Windows exe)
 #   gh workflow run build-installer.yml -f tag=v1.12.0 -f release=true
 
 on:
+  push:
+    tags:
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       tag:
@@ -40,6 +43,8 @@ jobs:
           SUPABASE_URL: ${{ inputs.supabase_url }}
           SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_key }}
         run: |
+          if (-not $env:SUPABASE_URL) { $env:SUPABASE_URL = 'https://vnnjrnpgyvtuuqkaiyut.supabase.co' }
+          if (-not $env:SUPABASE_PUBLISHABLE_KEY) { $env:SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_BhlJNzIGmqY0i0Qq5rQoUg_cjMKLITE' }
           if ($env:SUPABASE_URL -and $env:SUPABASE_PUBLISHABLE_KEY) {
             $cloud = @{ enabled = $true; supabase_url = $env:SUPABASE_URL; supabase_anon_key = $env:SUPABASE_PUBLISHABLE_KEY; table_prefix = 'lpr_' } | ConvertTo-Json
             Set-Content -Path cloud.json -Value $cloud -Encoding utf8
@@ -72,10 +77,10 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: ${{ inputs.release }}
+        if: ${{ github.event_name == 'push' || inputs.release }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag }}
+          tag_name: ${{ inputs.tag || github.ref_name }}
           name: Iran LPR Parking ${{ inputs.tag }} - Setup.exe
           body: |
             نصب با دابل‌کلیک روی IranLPR-Setup.exe.
