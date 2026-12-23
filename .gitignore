@@ -8,3 +8,5 @@ backups/
 *.log
 # Windows 7 installer artefacts (see install-win7.bat / WINDOWS-7.md)
 .py38/
+# local cloud config (contains the publishable key; ship via package only)
+cloud.json
