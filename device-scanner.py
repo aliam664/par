@@ -23,12 +23,21 @@ DeviceScanner — برنامهٔ مستقل اسکن دستگاه‌های شب�
 ۵) گزارش سه‌تایی می‌سازد: متن ساده، صفحهٔ HTML فارسی و JSON؛
    و حالت پایش (watch) دارد که قطع/وصل دستگاه‌ها را خبر می‌دهد.
 
+تغییرات نسخهٔ ۱.۱.۰
+-------------------
+• شمارش کانال‌های NVR موازی (۸ نخ) و پشتیبانی از فریمورهای با شماره‌گذاری صفرمبنای کانال.
+• انتخاب بهترین نتیجهٔ وب بین چند پورت (برند/عنوان/سرور) + پشتیبانی از HTTPS پورت ۴۴۳.
+• کشف سریع‌تر هاست (پورت‌های کمتر در مرحلهٔ اول) و تشخیص «فقط در کش ARP» به‌عنوان دستگاه خاموش احتمالی.
+• اصلاح پرامپت رمز: یوزر پیش‌فرضِ داده‌شده حفظ می‌شود؛ برای هایک‌ویژن هم پرسیده می‌شود.
+• جدول سازندهٔ MAC فقط موارد مطمئن؛ نام دستگاه سریال از کلید والد رجیستری هم خوانده می‌شود.
+• خروجی کنسول UTF-8 مطمئن روی ویندوز و انتخاب آی‌پی کارت اصلی برای بازهٔ پیش‌فرض و ONVIF.
+
 اجرا در ویندوز (دابل‌کلیک روی run-scanner.bat) یا:
     python device-scanner.py
     python device-scanner.py --network 192.168.1.0/24 --user admin --pass YOURPASS
     python device-scanner.py --watch 60
 
-فقط روی شبکه‌ای اجرا کنید که مال خودتان است یا izin دارید آن را اسکن کنید.
+فقط روی شبکه‌ای اجرا کنید که مال خودتان است یا اجازه دارید آن را اسکن کنید.
 اسکن عمداً ملایم طراحی شده (timeout کوتاه و سقف تعداد هاست) تا به دستگاه‌ها فشار نیاید.
 """
 from __future__ import annotations
@@ -45,6 +54,7 @@ import os
 import platform
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -56,10 +66,11 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 PROBE_PORTS = [80, 443, 554, 8000, 8080, 8554, 37777, 21, 22, 23, 53, 135, 445, 631, 9100, 8888, 10000]
-HTTP_PORTS = [80, 8080, 8000, 8888, 10000]
+HTTP_PORTS = [80, 443, 8080, 8000, 8888, 10000]
+DISCOVERY_PORTS = [80, 443, 554, 37777, 8000, 8080]  # مرحلهٔ اولِ «زنده است؟» — سریع و سبک
 DA_OPEN_PORT = 37777  # پورت اختصاصی سرویس داهوا
 
 # نگاشت VID:PID -> نام چیپ مبدل USB به سریال (مشهورها)
@@ -81,34 +92,17 @@ KNOWN_CHIPS = {
 }
 
 # پیشوند MAC -> سازنده (فقط موارد مطمئن و مشهور)
+# فقط پیشوندهای مطمئن؛ سازندهٔ قطعی دستگاه از روی اثر انگشت سرویس‌ها مشخص می‌شود،
+# نه از روی MAC. مورد نامطمئن عمداً در جدول نیست تا گزارش گمراه نکند.
 MAC_VENDORS = {
     "00E04C": "Realtek",
-    "B8AFA9": "Realtek?",
-    "3C7C3F": "Intel?",
+    "080027": "VirtualBox",
+    "005056": "VMware",
+    "000C29": "VMware",
+    "525400": "QEMU/KVM",
     "50C7BF": "TP-Link",
-    "F483CD": "TP-Link",
-    "shared": "",
-    "2C3A8A": "Dahua?",
-    "4419B6": "Hikvision?",
-    "C056E3": "Hikvision?",
-    "A8BF06": "Hikvision?",
-    "64B457": "Hikvision?",
-    "E09D6C": "Hikvision?",
-    "AC9A96": "Hikvision?",
-    "F0A5EF": "Hikvision?",
-    "94E979": "Hikvision?",
-    "4CBD8F": "Hikvision?",
-    "00408C": "Hikvision?",
-    "BCAD28": "Hikvision?",
-    "54ABDB": "Hikvision?",
-    "D8BBA9": "Hikvision?",
-    "60B9C9": "Hikvision?",
-    "3416F2": "Hikvision?",
-    "144D85": "Hikvision?",
-    "50F1B8": "Hikvision?",
-    "34E2B5": "Dahua?",
-    "941D64": "Dahua?",
-    "4CC170": "Dahua?",
+    "2C3A8A": "Dahua",
+    "4419B6": "Hikvision",
 }
 
 
@@ -147,12 +141,28 @@ def local_ipv4s():
     return sorted(ips)
 
 
+def primary_ip():
+    """آی‌پی کارت اصلی (همان که ترافیک اینترنتی از آن می‌رود)؛ اگر نشد، اولین آی‌پی."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith("127."):
+            return ip
+    except Exception:
+        pass
+    ips = local_ipv4s()
+    return ips[0] if ips else None
+
+
 def primary_network():
-    for ip in local_ipv4s():
+    ip = primary_ip()
+    if ip:
         try:
             return ipaddress.ip_network("%s/24" % ip, strict=False), ip
         except Exception:
-            continue
+            pass
     return ipaddress.ip_network("192.168.1.0/24"), None
 
 
@@ -234,9 +244,10 @@ def discover_hosts(net, use_ping=True, timeout=0.35, workers=48):
         with ThreadPoolExecutor(max_workers=workers) as ex:
             list(ex.map(_ping, hosts))
 
+    probe_timeout = min(timeout, 0.3)
     def _probe(ip):
-        for port in PROBE_PORTS:
-            if tcp_open(ip, port, timeout):
+        for port in DISCOVERY_PORTS:
+            if tcp_open(ip, port, probe_timeout):
                 mark(ip, "tcp:%d" % port)
                 return
     with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -272,11 +283,15 @@ def port_scan(ip, ports, timeout=0.4):
 
 
 def http_fingerprint(ip, port, timeout=2.0):
-    scheme = "http"
+    # پورت ۴۴۳ = نسخهٔ امن وب دوربین‌ها؛ گواهی خودامضاست و فقط برای خواندن عنوان/سرور نادیده گرفته می‌شود.
+    scheme = "https" if int(port) == 443 else "http"
     url = "%s://%s:%d/" % (scheme, ip, port)
     req = urllib.request.Request(url, headers={"User-Agent": "DeviceScanner/%s" % VERSION})
     try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # LAN مستقیم، بدون پراکسی
+        handlers = [urllib.request.ProxyHandler({})]  # LAN مستقیم، بدون پراکسی
+        if scheme == "https":
+            handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+        opener = urllib.request.build_opener(*handlers)
         with opener.open(req, timeout=timeout) as resp:
             body = resp.read(12000).decode("utf-8", "ignore")
             server = resp.headers.get("Server", "") or ""
@@ -343,7 +358,7 @@ def parse_onvif_response(xml_bytes):
     return {"ip": ip, "xaddrs": xaddrs, "types": types, "scopes": scopes[:300]}
 
 
-def onvif_discover(seconds=4.0, local_ip=None):
+def onvif_discover(seconds=4.0, local_ip=None, broadcast_ip=None):
     found = {}
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
@@ -357,9 +372,21 @@ def onvif_discover(seconds=4.0, local_ip=None):
                 s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local_ip))
             except Exception:
                 pass
-        s.bind(("", 3702))
+        try:
+            s.bind(("", 3702))
+        except OSError:
+            try:
+                s.bind(("", 0))  # پورت ۳۷۰۲ اشغال است؟ روی پورت آزاد گوش می‌دهیم؛ جواب‌ها یونیکست برمی‌گردند
+            except OSError:
+                s.close()
+                return found
         probe = ONVIF_PROBE.format(uuid=str(uuid.uuid4())).encode()
         s.sendto(probe, ("239.255.255.250", 3702))
+        if broadcast_ip:  # پشتیبان: برادکست محلی برای دستگاه‌هایی که مولتی‌کست را نمی‌گیرند
+            try:
+                s.sendto(probe, (str(broadcast_ip), 3702))
+            except OSError:
+                pass
         s.settimeout(0.5)
         deadline = time.time() + seconds
         while time.time() < deadline:
@@ -401,6 +428,8 @@ def classify(sig):
     if DA_OPEN_PORT in ports:
         signs.append("پورت اختصاصی داهوا 37777 باز است")
         brand = brand or "Dahua"
+    if 8000 in ports and not brand:
+        signs.append("پورت ۸۰۰۰ باز است (در بعضی DVR/NVRها رایج است؛ به‌تنهایی برند را ثابت نمی‌کند)")
     if "dahua" in text_all:
         signs.append("صفحه/سرویس خود را داهوا معرفی می‌کند")
     if "hikvision" in text_all:
@@ -468,26 +497,61 @@ def _opener_with_auth(ip, port, user, password):
         urllib.request.HTTPBasicAuthHandler(pm))
 
 
+def _dahua_snapshot_once(opener, ip, http_port, cgi_channel, timeout):
+    url = "http://%s:%d/cgi-bin/snapshot.cgi?channel=%d" % (ip, http_port, cgi_channel)
+    req = urllib.request.Request(url, headers={"User-Agent": "DeviceScanner/%s" % VERSION})
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            head = resp.read(64)
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if resp.status == 200 and (ctype.startswith("image/") or head[:2] == b"\xff\xd8"):
+                return True
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return "auth"
+    except Exception:
+        pass
+    return False
+
+
 def dahua_active_channels(ip, http_port, user, password, max_ch=32, timeout=1.6):
-    """با snapshot.cgi هر کانال را تست می‌کند؛ رمز اشتباه (401) را جدا گزارش می‌دهد."""
+    """کانال‌های فعال را با snapshot.cgi تست می‌کند (موازی، حداکثر ۸ نخ).
+
+    خروجی: (channels, auth_failed, offset)
+      channels: [{"n": شمارهٔ RTSP, "cgi": شمارهٔ CGI}, ...]
+      بعضی فریمورها شمارهٔ CGI را از صفر می‌دهند؛ اگر با شماره‌گذاری از یک چیزی
+      پیدا نشد، از صفر هم امتحان می‌شود و offset=1 برمی‌گردد تا لینک RTSP درست ساخته شود.
+    رمز اشتباه (401) جدا گزارش می‌شود و همان‌جا متوقف می‌شود.
+    """
     opener = _opener_with_auth(ip, http_port, user, password)
-    active, auth_failed = [], False
-    for ch in range(1, max_ch + 1):
-        url = "http://%s:%d/cgi-bin/snapshot.cgi?channel=%d" % (ip, http_port, ch)
-        req = urllib.request.Request(url, headers={"User-Agent": "DeviceScanner/%s" % VERSION})
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                head = resp.read(64)
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                if resp.status == 200 and (ctype.startswith("image/") or head[:2] == b"\xff\xd8"):
+
+    def scan(cgi_numbers):
+        state = {"auth": False}
+
+        def one(ch):
+            if state["auth"]:
+                return ch, False
+            r = _dahua_snapshot_once(opener, ip, http_port, ch, timeout)
+            if r == "auth":
+                state["auth"] = True
+                return ch, False
+            return ch, r is True
+
+        active = []
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for ch, ok in ex.map(one, cgi_numbers):
+                if ok:
                     active.append(ch)
-        except urllib.error.HTTPError as e:
-            if e.code == 401:
-                auth_failed = True
-                break
-        except Exception:
-            continue
-    return active, auth_failed
+        return sorted(active), state["auth"]
+
+    active, auth_failed = scan(range(1, max_ch + 1))
+    offset = 0
+    if not active and not auth_failed:
+        active0, auth_failed = scan(range(0, max_ch))
+        if active0:
+            active, offset = active0, 1
+    channels = [{"n": c + offset, "cgi": c} for c in active]
+    return channels, auth_failed, offset
 
 
 def hikvision_channels(ip, http_port, user, password, timeout=2.0):
@@ -553,7 +617,7 @@ def enumerate_serial_windows():
         pass
 
     # ۲) قدم‌زدن در Enum\USB و Enum\FTDIBUS برای PortName و VID/PID و نام دستگاه
-    def walk(key, path, depth):
+    def walk(key, path, depth, inherited_desc=""):
         if depth > 5:
             return
         # مقادیر همین کلید
@@ -569,15 +633,16 @@ def enumerate_serial_windows():
                 vals[n] = v
         except Exception:
             pass
+        def _clean(v):
+            return v.lstrip("@").split(";")[-1].strip() if isinstance(v, str) else ""
+        own_desc = _clean(vals.get("FriendlyName") or vals.get("DeviceDesc") or vals.get("Mfg") or "")
+        effective_desc = own_desc or inherited_desc
         port = vals.get("PortName")
         if isinstance(port, str) and re.fullmatch(r"COM\d+", port or ""):
             rec = base_rec(port)
             vid, pid = _vid_pid_from_path(path)
-            desc = vals.get("FriendlyName") or vals.get("DeviceDesc") or ""
-            if isinstance(desc, str):
-                desc = desc.lstrip("@").split(";")[-1].strip()
-            if desc and not rec.get("desc"):
-                rec["desc"] = desc
+            if effective_desc and not rec.get("desc"):
+                rec["desc"] = effective_desc
             if vid is not None:
                 rec["vid_pid"] = "%04X:%04X" % (vid, pid)
                 rec["chip"] = chip_name(vid, pid)
@@ -593,7 +658,7 @@ def enumerate_serial_windows():
                 i += 1
                 try:
                     with winreg.OpenKey(key, sub) as sk:
-                        walk(sk, path + "\\" + sub, depth + 1)
+                        walk(sk, path + "\\" + sub, depth + 1, effective_desc)
                 except Exception:
                     continue
         except Exception:
@@ -741,20 +806,29 @@ def build_result(args, net, devices, serials, usb_summary, gateway):
     }
 
 
-def device_links_text(dev, user, secret):
-    lines = []
+def device_link_groups(dev, user, secret):
+    """لینک‌های آماده به‌صورت ساخت‌یافته: [(عنوان گروه|None, [(برچسب, url), ...]), ...]"""
     brand = dev.get("brand", "")
     ip = dev["ip"]
+    groups = []
     chans = dev.get("channels") or []
     if chans:
         for ch in chans:
             n = ch["n"] if isinstance(ch, dict) else ch
-            lines.append("  کانال %d:" % n)
-            for label, url in ready_links(brand, ip, n, user, secret):
-                lines.append("    %-24s %s" % (label + ":", url))
+            groups.append(("کانال %d" % n, ready_links(brand, ip, n, user, secret)))
     elif dev.get("kind") in CAMERA_KINDS:
-        for label, url in ready_links(brand, ip, 1, user, secret):
-            lines.append("  %-24s %s" % (label + ":", url))
+        groups.append((None, ready_links(brand, ip, 1, user, secret)))
+    return groups
+
+
+def device_links_text(dev, user, secret):
+    lines = []
+    for title, links in device_link_groups(dev, user, secret):
+        if title:
+            lines.append("  %s:" % title)
+        indent = "    " if title else "  "
+        for label, url in links:
+            lines.append("%s%-24s %s" % (indent, label + ":", url))
     return lines
 
 
@@ -808,9 +882,13 @@ def render_html(result, user, secret_for_links):
         return html.escape(str(x or ""))
     rows = []
     for d in result["devices"]:
-        links = "<br>".join("%s<br><code dir='ltr'>%s</code>" % (e(lbl), e(url))
-                            for lbl, url in [(l.split(":", 1)[0].strip(), l.split(":", 1)[1].strip())
-                                             for l in device_links_text(d, user, secret_for_links) if l.startswith("  ") and "://" in l])
+        parts = []
+        for gtitle, glinks in device_link_groups(d, user, secret_for_links):
+            if gtitle:
+                parts.append("<b>%s</b>" % e(gtitle))
+            for lbl, url in glinks:
+                parts.append("%s<br><code dir='ltr'>%s</code>" % (e(lbl), e(url)))
+        links = "<br>".join(parts)
         rows.append(
             "<tr><td dir='ltr'>%s</td><td>%s<br><small dir='ltr'>%s</small></td><td>%s / %s</td>"
             "<td dir='ltr'>%s</td><td>%s</td><td>%s</td></tr>" % (
@@ -874,16 +952,17 @@ def beep():
 
 
 def watch_loop(args, devices, serials, out_dir):
+    interval = max(2, int(args.watch or 0))
     targets = {}
     for d in devices:
         if d.get("kind") in CAMERA_KINDS or d.get("is_gateway"):
             targets[d["ip"]] = bool(d.get("open_ports"))
     com_set = set(s["com"] for s in serials)
     log_path = out_dir / "watch.log"
-    say("\n[watch] پایش شروع شد (هر %d ثانیه) — Ctrl+C برای توقف. مسیر لاگ: %s" % (args.watch, log_path))
+    say("\n[watch] پایش شروع شد (هر %d ثانیه) — Ctrl+C برای توقف. مسیر لاگ: %s" % (interval, log_path))
     try:
         while True:
-            time.sleep(args.watch)
+            time.sleep(interval)
             stamp = now_local().strftime("%Y-%m-%d %H:%M:%S")
             changes = []
             for ip in list(targets):
@@ -939,6 +1018,10 @@ def main(argv=None):
         except Exception:
             pass
 
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     say("DeviceScanner v%s" % VERSION)
     say("If Windows Firewall asks, click Allow.\n")
 
@@ -954,7 +1037,9 @@ def main(argv=None):
             say("آدرس شبکه نامعتبر است: %s" % e)
             return 2
     else:
-        net, _ = primary_network()
+        net, my_primary_ip = primary_network()
+    if args.network:
+        my_primary_ip = primary_ip()
     n_hosts = net.num_addresses - 2 if net.prefixlen < 31 else net.num_addresses
     if n_hosts > 1024 and not args.force_large:
         say("بازهٔ %s بزرگ است (%d هاست). برای ایمنی اول یک بازهٔ کوچک‌تر (/24 یا کمتر) اسکن کنید، یا با --force-large ادامه دهید." % (net, n_hosts))
@@ -978,7 +1063,8 @@ def main(argv=None):
     # ONVIF
     onvif = {}
     if not args.no_onvif:
-        onvif = onvif_discover(seconds=4.0, local_ip=my_ips[0] if my_ips else None)
+        onvif = onvif_discover(seconds=4.0, local_ip=my_primary_ip,
+                               broadcast_ip=net.broadcast_address if net.prefixlen < 31 else None)
         for ip in onvif:
             alive.setdefault(ip, {"via": set(), "mac": ""})["via"].add("onvif")
 
@@ -991,46 +1077,57 @@ def main(argv=None):
         http = {}
         http_candidates = [p for p in HTTP_PORTS if p in ports]
         http_candidates += [p for p in ports if p not in HTTP_PORTS
-                            and p not in (443, 554, 37777, 21, 22, 23, 53, 135, 445, 631, 9100)]
+                            and p not in (554, 37777, 21, 22, 23, 53, 135, 445, 631, 9100)]
+        best_http, best_score = {}, -1
         for p in http_candidates:
-            http = http_fingerprint(ip, p)
-            if http.get("title") or http.get("server") or http.get("brand"):
+            cand = http_fingerprint(ip, p)
+            score = (3 if cand.get("brand") else 0) + (1 if cand.get("title") else 0) + (1 if cand.get("server") else 0)
+            if score > best_score:
+                best_http, best_score = cand, score
+            if cand.get("brand"):
                 break
+        http = best_http
         rtsp = rtsp_options(ip, 554) if 554 in ports else {}
+        rtsp_port = 554 if 554 in ports else None
+        if not rtsp.get("server") and not rtsp.get("public"):
+            for p in extra_ports:  # تست RTSP روی پورت سفارشی — قبل از طبقه‌بندی تا نوع درست شود
+                if p in ports:
+                    r = rtsp_options(ip, p)
+                    if r.get("server") or r.get("public"):
+                        rtsp, rtsp_port = r, p
+                        break
         sig = {"ports": ports, "http": http, "rtsp": rtsp, "onvif": onvif.get(ip),
                "is_gateway": (ip == gateway)}
         kind, brand, signs = classify(sig)
+        seen_via = sorted(info.get("via") or [])
+        if seen_via == ["arp-cache"] and not ports:
+            kind = "دستگاه قدیمی در کش ARP (احتمالاً خاموش)"
+            signs = signs + ["فقط در کش ARP دیده شده؛ پینگ و پورت جواب نداده است"]
         dev = {
             "ip": ip, "mac": info.get("mac", ""), "vendor_mac": mac_vendor(info.get("mac", "")),
-            "is_self": ip in my_ips, "is_gateway": ip == gateway,
-            "open_ports": ports, "http": http, "rtsp": rtsp,
+            "is_self": ip in my_ips, "is_gateway": ip == gateway, "seen_via": seen_via,
+            "open_ports": ports, "http": http, "rtsp": rtsp, "rtsp_port": rtsp_port,
             "onvif": onvif.get(ip), "kind": kind, "brand": brand, "signs": signs,
             "channels": [], "channels_note": "",
         }
-        if 554 in ports and extra_ports:
-            pass
-        if 554 not in ports:
-            for p in extra_ports:  # برای تست RTL/RTSP روی پورت سفارشی
-                r = rtsp_options(ip, p)
-                if r.get("server") or r.get("public"):
-                    dev["rtsp"] = r
-                    dev["rtsp_port"] = p
-                    break
         devices.append(dev)
         say("  %s  %s/%s" % (ip, kind, brand))
 
     # ورود به NVR (مثل IP Finder) — پسورد اختیاری و هرگز ذخیره نمی‌شود
-    nvr_user = args.user or ""
+    nvr_user = args.user or ("admin" if args.nvr_pass else "")
     nvr_pass = args.nvr_pass or ""
     dahua_devs = [d for d in devices if d.get("brand") == "Dahua"]
-    if dahua_devs and not nvr_pass and not args.no_login and sys.stdin.isatty():
+    hik_devs = [d for d in devices if d.get("brand") == "Hikvision"]
+    login_devs = [(d, "Dahua NVR") for d in dahua_devs] + [(d, "Hikvision") for d in hik_devs]
+    if login_devs and not nvr_pass and not args.no_login and sys.stdin.isatty():
         say("\nCameras behind an NVR are hidden. To list them, enter the NVR login.")
         say("(Press Enter with an empty password to skip. The password is NOT saved.)")
-        for d in dahua_devs:
-            say("  %s  Dahua NVR" % d["ip"])
+        for d, label in login_devs:
+            say("  %s  %s" % (d["ip"], label))
+        default_user = args.user or "admin"
         try:
-            entered = input("Username [admin]:").strip()
-            nvr_user = entered or "admin"
+            entered = input("Username [%s]:" % default_user).strip()
+            nvr_user = entered or default_user
             nvr_pass = getpass.getpass("Password:")
         except (EOFError, KeyboardInterrupt):
             nvr_user, nvr_pass = "", ""
@@ -1039,20 +1136,22 @@ def main(argv=None):
         for d in dahua_devs:
             http_port = (d.get("http") or {}).get("port") or (80 if 80 in d["open_ports"] else 80)
             try:
-                chans, auth_failed = dahua_active_channels(d["ip"], http_port, nvr_user, nvr_pass, max_ch=args.channels)
+                chans, auth_failed, offset = dahua_active_channels(d["ip"], http_port, nvr_user, nvr_pass, max_ch=args.channels)
             except Exception as e:
                 d["channels_note"] = "شمارش کانال‌ها ممکن نشد: %s" % str(e)[:120]
                 continue
             if auth_failed:
                 d["channels_note"] = "رمز NVR رد شد (401) — کانال‌ها شمارش نشدند."
             else:
-                d["channels"] = [{"n": c} for c in chans]
-                d["channels_note"] = "کانال‌های فعال پشت NVR: %s" % (", ".join(str(c) for c in chans) or "هیچ‌کدام روی تست snapshot جواب ندادند")
+                d["channels"] = chans
+                _note = "کانال‌های فعال پشت NVR: %s" % (", ".join(str(c["n"]) for c in chans) or "هیچ‌کدام روی تست snapshot جواب ندادند")
+                if offset:
+                    _note += " (شماره‌گذاری کانال در این مدل از صفر است؛ شماره‌های بالا به شمارهٔ RTSP برگردانده شده‌اند)"
+                d["channels_note"] = _note
     elif dahua_devs and nvr_user and not nvr_pass:
         for d in dahua_devs:
             d["channels_note"] = "رمز NVR داده نشد؛ کانال‌های پشت NVR شمارش نشدند (شبکهٔ داخلی NVR)."
 
-    hik_devs = [d for d in devices if d.get("brand") == "Hikvision"]
     if hik_devs and nvr_user and nvr_pass:
         for d in hik_devs:
             http_port = (d.get("http") or {}).get("port") or 80
