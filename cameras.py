@@ -36,6 +36,8 @@ class CameraStatus:
     fps: float = 0.0            # سازگار با قبل: برابر stream_fps (سرعت واقعی استریم دوربین)
     stream_fps: float = 0.0     # فریم‌های گرفته‌شده از دوربین در ثانیه (ترد گیرنده)
     analysis_fps: float = 0.0   # تلاش‌های تشخیص در ثانیه (ترد تحلیل)
+    viewers: int = 0            # بیننده‌های زندهٔ MJPEG این دوربین
+    busy_skips: int = 0         # نوبت‌هایی که چون پردازشگر مشغول بود رد شدند
     frames: int = 0
     skipped: int = 0
     last_error: str = ""
@@ -52,6 +54,7 @@ class CameraStatus:
             "camera_id": self.camera_id, "state": self.state,
             "fps": round(self.fps, 2), "stream_fps": round(self.stream_fps, 2),
             "analysis_fps": round(self.analysis_fps, 2),
+            "viewers": self.viewers, "busy_skips": self.busy_skips,
             "frames": self.frames, "skipped": self.skipped,
             "last_error": self.last_error,
             "last_error_age": round(time.time() - self.last_error_ts) if self.last_error_ts else None,
@@ -102,6 +105,10 @@ def open_capture(url: str, open_timeout_ms: int = OPEN_TIMEOUT_MS,
         params += [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(open_timeout_ms)]
     if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
         params += [cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(read_timeout_ms)]
+    if hasattr(cv2, "CAP_PROP_HW_ACCELERATION") and hasattr(cv2, "VIDEO_ACCELERATION_ANY"):
+        # دیکود سخت‌افزاری اگر بیلد OpenCV پشتیبانی کند (به‌ویژه H.265 روی ویندوز)؛
+        # اگر پشتیبانی نکند بی‌اثر است و به دیکود نرم‌افزاری برمی‌گردد
+        params += [cv2.CAP_PROP_HW_ACCELERATION, cv2.VIDEO_ACCELERATION_ANY]
     try:
         cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, params) if params else cv2.VideoCapture(url, cv2.CAP_FFMPEG)
     except Exception:
@@ -154,6 +161,10 @@ class CameraWorker:
         self._ana_t0 = time.time()
         self._ana_n = 0
         self._last_seen_ts = 0.0
+        self._jpeg_seq = 0
+        self._jpeg_cond = threading.Condition(self._lock)
+        self._viewers = 0
+        self._pipe_ema = None
 
     # ---------------------------- lifecycle ---------------------------- #
     def start(self):
@@ -220,6 +231,7 @@ class CameraWorker:
                 ts = time.time()
                 with self._lock:
                     self._latest_frame, self._latest_ts = frame, ts
+                self._encode_preview(frame)   # نرخ به بیننده گره خورده؛ از ریتم تحلیل مستقل است
                 self.status.frames += 1
                 self.status.last_frame_ts = ts
                 self.status.last_ok_ts = ts
@@ -235,20 +247,25 @@ class CameraWorker:
                 pass
 
     def _encode_preview(self, frame):
-        """JPEG پیش‌نمایش حداکثر ۵ بار در ثانیه.
+        """JPEG پیش‌نمایش: وقتی بینندهٔ زنده هست ~۱۱ بار در ثانیه، وگرنه ۲ بار.
 
         قبلاً روی تک‌تک فریم‌های استریم (۲۵ بار در ثانیه) resize+encode انجام می‌شد
-        و با تردهای تشخیص برای CPU رقابت می‌کرد و هر دو را کند می‌کرد."""
+        و با تردهای تشخیص برای CPU رقابت می‌کرد. حالا نرخ انکود به تعداد بیننده‌های
+        MJPEG گره خورده و هر انکود تازه با یک شمارهٔ ترتیبی (seq) به استریم اعلام می‌شود."""
         now = time.time()
-        if now - self._last_jpeg_ts < 0.2:
+        with self._lock:
+            gap = 0.09 if self._viewers > 0 else 0.5
+        if now - self._last_jpeg_ts < gap:
             return
         try:
             h, w = frame.shape[:2]
             small = cv2.resize(frame, (640, max(1, int(640 * h / max(1, w)))))
             okj, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if okj:
-                with self._lock:
+                with self._jpeg_cond:
                     self._last_jpeg, self._last_jpeg_ts = buf.tobytes(), now
+                    self._jpeg_seq += 1
+                    self._jpeg_cond.notify_all()
         except Exception:      # dashboard preview must never stall recognition
             pass
 
@@ -364,12 +381,20 @@ class CameraWorker:
                     d = cam.get("direction")
                     out = self.pipeline(frame, self._session, f"دوربین {cam['name']}",
                                         True, None if d == "both" else d, False, int(self.cam["id"]),
-                                        None, min_conf)
+                                        None, min_conf, background=True)
                 except Exception as exc:                   # never kill the worker, never hammer it
                     self.status.last_error = f"خطای پردازش: {exc}"
                     self.status.last_error_ts = time.time()
                     next_due = t_an0 + 0.5
                     continue
+                if out.get("skipped_busy"):
+                    # پردازشگر (قفل سراسری استنتاج) مشغول دوربین/درخواست دیگری است:
+                    # این نوبت را رد کن؛ فریم کهنه در صف نمی‌ماند و ترد گیرنده آزاد می‌ماند
+                    self.status.busy_skips += 1
+                    next_due = t_an0 + 0.25
+                    continue
+                _dur = time.time() - t_an0
+                self._pipe_ema = _dur if self._pipe_ema is None else 0.65 * self._pipe_ema + 0.35 * _dur
                 self._ana_n += 1
                 if t_an0 - self._ana_t0 >= 2.0:
                     self.status.analysis_fps = self._ana_n / max(0.1, t_an0 - self._ana_t0)
@@ -394,7 +419,10 @@ class CameraWorker:
                             pass
                     self._cooldown_until = time.time() + float(cam.get("cooldown_s") or 6)
                     self.db.reset_session(self._session)
-                next_due = t_an0 + interval
+                # فاصلهٔ تحلیل تطبیقی: دست‌کم interval کاربر، و دست‌کم زمان واقعی پردازش —
+                # دوربین کند دیگر با درخواست‌های بی‌وقفه پردازشگر را خفه نمی‌کند
+                _gap = interval if not self._pipe_ema else max(interval, self._pipe_ema * 1.15)
+                next_due = t_an0 + _gap
         finally:
             if self._cap is not None:
                 try:
@@ -438,6 +466,30 @@ class CameraWorker:
     def latest_jpeg(self) -> bytes | None:
         with self._lock:
             return self._last_jpeg
+
+    # ------------------------------ live stream ------------------------------ #
+    def viewer_join(self) -> None:
+        with self._lock:
+            self._viewers += 1
+            self.status.viewers = self._viewers
+
+    def viewer_leave(self) -> None:
+        with self._lock:
+            self._viewers = max(0, self._viewers - 1)
+            self.status.viewers = self._viewers
+
+    def jpeg_seq_now(self) -> int:
+        with self._lock:
+            return self._jpeg_seq
+
+    def next_jpeg_since(self, seq: int, timeout: float = 10.0):
+        """منتظر JPEG تازهٔ بعدی بعد از seq می‌ماند؛ برمی‌گرداند (seq, bytes|None)."""
+        with self._jpeg_cond:
+            if self._jpeg_seq == seq:
+                self._jpeg_cond.wait(timeout=timeout)
+            if self._jpeg_seq == seq:
+                return seq, None
+            return self._jpeg_seq, self._last_jpeg
 
     def snapshot(self) -> np.ndarray | None:
         """Latest frame as an array (used by the REST snapshot endpoint)."""
@@ -523,6 +575,11 @@ class CameraManager:
     def jpeg(self, camera_id: int) -> bytes | None:
         w = self.workers.get(camera_id)
         return w.latest_jpeg() if w and w.alive else None
+
+    def worker(self, camera_id: int):
+        """ورکر زندهٔ دوربین (برای استریم MJPEG) یا None."""
+        w = self.workers.get(camera_id)
+        return w if w and w.alive else None
 
     def snapshot(self, camera_id: int) -> np.ndarray | None:
         w = self.workers.get(camera_id)
