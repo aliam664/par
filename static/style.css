@@ -907,8 +907,9 @@ body.simple { background: var(--bg, #070a12); }
   display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 14px;
   background: rgba(5, 8, 15, .5); border: 1px solid rgba(255, 255, 255, .13);
   backdrop-filter: blur(10px) saturate(1.25); -webkit-backdrop-filter: blur(10px) saturate(1.25); }
-.ez-cam-head h2 { margin: 0; font-size: clamp(.93rem, 2vmin, 1.05rem); font-weight: 700; color: #fff; white-space: nowrap; }
-.ez-cam-head .ez-select { margin-inline-start: auto; min-width: 128px; max-width: 48%; }
+.ez-cam-head h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 42%;
+  font-size: clamp(.93rem, 2vmin, 1.05rem); font-weight: 700; color: #fff; white-space: nowrap; }
+.ez-cam-head .ez-select { margin-inline-start: auto; min-width: 0; flex: 1 1 128px; max-width: 52%; }
 .ez-cam-head .btn { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .17);
   color: #eef2fb; backdrop-filter: blur(6px); }
 .ez-select { background: rgba(8, 12, 22, .78); color: var(--txt, #eef2fb);
@@ -930,6 +931,7 @@ body.simple { background: var(--bg, #070a12); }
 .ez-tile-last.ok { border-color: rgba(52, 211, 153, .7); color: #a7f3d0; }
 .ez-tile-last.bad { border-color: rgba(251, 113, 133, .8); color: #fecdd3; }
 .ez-tile-last.warn { border-color: rgba(251, 191, 36, .8); color: #fde68a; }
+.ez-cams.dual .ez-tile-last { max-width: 72%; }
 .ez-cam-problem { position: absolute; top: 66px; inset-inline-start: 12px; z-index: 28;
   max-width: min(540px, calc(100% - 24px));
   padding: 12px 16px; border-radius: 16px; font-size: .92rem; line-height: 1.9;
@@ -946,24 +948,24 @@ body.simple { background: var(--bg, #070a12); }
 .ez-cam-btns .btn:not(.primary) { background: rgba(9, 13, 24, .72); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
 /* ——— کارت نتیجه: شناور پایین مرکز؛ در بیکاری (بدون پلاک/نتیجه) کاملاً محو ——— */
-.ez-verdict-card { position: absolute; z-index: 36; left: 50%; bottom: calc(var(--ez-hist-peek) + 14px);
+.ez-verdict-card { position: absolute; z-index: 36; left: 50%; bottom: calc(var(--ez-hist-peek) + var(--ez-btns-h) + 24px);
   transform: translateX(-50%); width: min(620px, calc(100% - 24px));
   max-height: min(64dvh, 100%); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   padding: clamp(16px, 2.4vmin, 24px); border-radius: 26px;
   background: linear-gradient(180deg, rgba(16, 22, 40, .84), rgba(9, 13, 24, .9));
   border: 1px solid rgba(255, 255, 255, .16);
   backdrop-filter: blur(16px) saturate(1.25); -webkit-backdrop-filter: blur(16px) saturate(1.25);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 24px 60px rgba(0, 0, 0, .5);
   transition: opacity .3s var(--ease, ease), transform .3s var(--ease, ease), visibility .3s,
               border-color .3s var(--ease, ease), box-shadow .3s var(--ease, ease); }
 .easy-wrap:has(.ez-verdict.idle):has(#ezPlateWrap.hidden):has(#ezWho.hidden):has(#ezOkBox.hidden) > .ez-verdict-card {
   opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(-50%) translateY(16px); }
 .ez-verdict-card:has(.ez-verdict.allowed) { border-color: rgba(52, 211, 153, .45);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .5), 0 14px 48px rgba(16, 185, 129, .20); }
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 24px 60px rgba(0, 0, 0, .5), 0 14px 48px rgba(16, 185, 129, .20); }
 .ez-verdict-card:has(.ez-verdict.denied) { border-color: rgba(251, 113, 133, .5);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .5), 0 14px 48px rgba(225, 29, 72, .20); }
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 24px 60px rgba(0, 0, 0, .5), 0 14px 48px rgba(225, 29, 72, .20); }
 .ez-verdict-card:has(.ez-verdict.unreg) { border-color: rgba(251, 191, 36, .5);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .5), 0 14px 48px rgba(245, 158, 11, .20); }
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 24px 60px rgba(0, 0, 0, .5), 0 14px 48px rgba(245, 158, 11, .20); }
 .ez-verdict-card::-webkit-scrollbar { width: 6px; }
 .ez-verdict-card::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: 999px; }
 .ez-verdict-card::-webkit-scrollbar-track { background: transparent; }
@@ -978,11 +980,11 @@ body.simple { background: var(--bg, #070a12); }
 .ez-verdict .ez-sub { font-size: clamp(.9rem, 2vmin, 1rem); color: var(--txt-2, #c3cbe0); line-height: 1.85; margin-top: 2px; }
 .ez-verdict .ez-sub a { color: var(--brand, #6c8cff); }
 .ez-verdict.allowed .ez-big, .ez-verdict.allowed .ez-icon { color: var(--ok, #34d399); }
-.ez-verdict.allowed .ez-icon { background: rgba(52, 211, 153, .14); border-color: rgba(52, 211, 153, .5); }
+.ez-verdict.allowed .ez-icon { background: rgba(52, 211, 153, .14); border-color: rgba(52, 211, 153, .5); box-shadow: 0 0 0 6px rgba(52, 211, 153, .10); }
 .ez-verdict.denied .ez-big, .ez-verdict.denied .ez-icon { color: var(--bad, #fb7185); }
-.ez-verdict.denied .ez-icon { background: rgba(244, 63, 94, .14); border-color: rgba(244, 63, 94, .5); }
+.ez-verdict.denied .ez-icon { background: rgba(244, 63, 94, .14); border-color: rgba(244, 63, 94, .5); box-shadow: 0 0 0 6px rgba(244, 63, 94, .10); }
 .ez-verdict.unreg .ez-big, .ez-verdict.unreg .ez-icon { color: var(--warn, #fbbf24); }
-.ez-verdict.unreg .ez-icon { background: rgba(251, 191, 36, .14); border-color: rgba(251, 191, 36, .5); }
+.ez-verdict.unreg .ez-icon { background: rgba(251, 191, 36, .14); border-color: rgba(251, 191, 36, .5); box-shadow: 0 0 0 6px rgba(251, 191, 36, .10); }
 
 /* پلاک خوانده‌شده: اندازه با عرض صفحه مقیاس می‌شود (مکانیزم em ویجت پلاک) */
 #ezPlateWrap { margin-top: 14px; display: grid; justify-items: center; }
@@ -1032,7 +1034,8 @@ body.simple { background: var(--bg, #070a12); }
   background: rgba(52, 211, 153, .10); border: 1px solid rgba(52, 211, 153, .4); }
 
 /* ——— شیت ثبت پلاک: ثابت پایین صفحه، با انیمیشن لغزش آرام بالا می‌آید ——— */
-.ez-form { position: fixed; inset-inline: 12px; bottom: 12px; z-index: 70;
+.ez-form { position: fixed; inset-inline: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 70;
+  max-height: calc(100dvh - 24px); overflow-y: auto; scrollbar-width: thin;
   width: min(560px, calc(100vw - 24px)); margin-inline: auto;
   padding: 18px; border-radius: 24px;
   background: linear-gradient(180deg, #16203a, #0d1324);
@@ -1061,7 +1064,15 @@ body.simple { background: var(--bg, #070a12); }
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   transform: translateY(calc(100% - var(--ez-hist-peek)));
   transition: transform .38s var(--ease, ease); }
-.ez-hist.open, .ez-hist:hover, .ez-hist:focus-within { transform: translateY(0); }
+.ez-hist.open, .ez-hist:focus-within { transform: translateY(0); }
+@media (hover: hover) {
+  .ez-hist:hover { transform: translateY(0); }
+  .ez-hist:hover .ez-hist-chev { transform: rotate(180deg); }
+}
+.ez-hist.open .ez-hist-chev { transform: rotate(180deg); }
+.ez-hist-chev { color: var(--muted, #8d99b5); font-size: .8rem; line-height: 1;
+  margin-inline-end: auto; transition: transform .35s var(--ease, ease); }
+.ez-hist-head:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(108, 140, 255, .35); border-radius: 10px; }
 .ez-hist-head { min-height: var(--ez-hist-peek); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ez-h { margin: 0; font-size: clamp(.92rem, 1.9vmin, 1.02rem); color: var(--txt-2, #c3cbe0); font-weight: 700; }
 .ez-hist-list { display: flex; flex-direction: row; gap: 10px; overflow-x: auto; overflow-y: hidden;
@@ -1089,7 +1100,7 @@ body.simple { background: var(--bg, #070a12); }
 .ez-hist-list::-webkit-scrollbar-track { background: transparent; }
 
 /* ——— دکمهٔ ظریف خروج از حالت ساده ——— */
-.ez-exit { position: fixed; inset-inline-end: 12px; bottom: 12px; z-index: 60;
+.ez-exit { position: fixed; inset-inline-end: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 60;
   background: rgba(13, 18, 32, .72); color: #9aa6bd; border: 1px solid var(--line-2, rgba(255, 255, 255, .14));
   border-radius: var(--r-full, 999px); padding: 8px 15px; font: inherit; font-size: .82rem; font-weight: 600;
   cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: .75;
@@ -1139,6 +1150,11 @@ body.simple { background: var(--bg, #070a12); }
   .ez-who-car img, .ez-car-ph { width: 78px; height: 60px; }
   .ez-cam-head .ez-select { min-width: 104px; }
   .ez-cam-head h2 { font-size: .92rem; }
+}
+
+@media (max-width: 480px) {
+  .easy-brand b { display: none; }
+  .easy-clock { font-size: .92rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
