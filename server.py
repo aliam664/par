@@ -19,6 +19,7 @@ Endpoints (all JSON, grouped by feature)
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -36,7 +37,7 @@ from typing import Any, Optional, Union, List, Dict, Tuple, Set
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -48,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.13.0"
+APP_VERSION = "1.14.0"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -87,6 +88,7 @@ _WIN7_CLASSIC_ONLY = sys.version_info < (3, 9)
 
 _reader: Optional[Union[PlateReader, YOLO26Reader]] = None
 _reader_lock = threading.Lock()
+_inference_lock = threading.Lock()   # اجرای واقعی مدل تشخیص سریال است (امنیت نخ + عدالت بین دوربین‌ها)
 # (موتور انتخاب‌شده، سرعت) که بارگذاری‌اش شکست خورده است؛ تا وقتی تنظیمات
 # عوض نشود دیگر تلاش نمی‌شود (وگرنه در هر فریم مدل جایگزین از اول ساخته می‌شد).
 _reader_fallback_for: Optional[Tuple[str, str]] = None
@@ -245,6 +247,23 @@ def _public_event(e: dict) -> dict:
 # --------------------------------------------------------------------------- #
 # recognition                                                                 #
 # --------------------------------------------------------------------------- #
+def _reader_read(img: np.ndarray, background: bool):
+    """مدل تشخیص را زیر قفل سراسری استنتاج اجرا می‌کند.
+
+    اجرای هم‌زمان YOLO روی یک نمونه امن نیست و کندی می‌آورد؛ پس استنتاج سریال می‌شود.
+    حالت پس‌زمینه (دوربین‌های IP) هرگز در صف نمی‌ماند: اگر قفل گرفته بود، None برمی‌گردد
+    و فراخواننده این نوبت را روی فریم تازهٔ بعدی رد می‌کند. درخواست دستی کاربر مسدودکننده است."""
+    if background:
+        if not _inference_lock.acquire(blocking=False):
+            return None
+        try:
+            return get_reader().read(img)
+        finally:
+            _inference_lock.release()
+    with _inference_lock:
+        return get_reader().read(img)
+
+
 def _run_pipeline(*args: Any, **kwargs: Any) -> Dict[str, Any]:
     """Wrapper: شمارندهٔ تشخیص فعال برای ناظر آپدیت خودکار (supervisor.py)."""
     global _active_recognitions
@@ -260,13 +279,18 @@ def _run_pipeline(*args: Any, **kwargs: Any) -> Dict[str, Any]:
 def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool,
                   force_direction: Optional[str] = None, single: bool = False,
                   camera_id: Optional[int] = None, snapshot_name: Optional[str] = None,
-                  min_conf: Optional[float] = None) -> Dict[str, Any]:
+                  min_conf: Optional[float] = None, background: bool = False) -> Dict[str, Any]:
     t0 = time.time()
     try:
-        res = get_reader().read(img)
+        res = _reader_read(img, background)
     except Exception as exc:
         errlog.add("تشخیص", "خواندن تصویر ممکن نشد", str(exc), code="frame_read")
         raise HTTPException(500, "خواندن تصویر ممکن نشد — دوباره تلاش کنید")
+    if res is None:   # پس‌زمینه و پردازشگر مشغول بود ← این نوبت رد شود، بدون خطا و بدون صف
+        return {"read": {}, "plate": None, "canonical": "", "plate_conf": 0.0,
+                "elapsed_ms": 0, "crop_reasons": [], "error": "busy",
+                "car_photo": None, "owner_photo": None, "decision": None,
+                "skipped_busy": True}
     # per-camera minimum plate confidence (set from the camera dialog). Below it the
     # frame is ignored, so a noisy camera does not accumulate low-quality votes.
     if min_conf is not None and res.plate_conf < min_conf:
@@ -623,6 +647,34 @@ def cameras_frame(cid: int):
         raise HTTPException(404, "فریمی موجود نیست")
     return Response(content=jpg, media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/cameras/{cid}/stream")
+async def cameras_stream(cid: int, request: Request):
+    """استریم زندهٔ MJPEG: هر فریم تازه همان لحظه ارسال می‌شود (بدون پولینگ مرورگر)."""
+    w = cam_mgr.worker(cid) if cam_mgr else None
+    if w is None:
+        raise HTTPException(404, "دوربین در حال اجرا نیست")
+
+    async def gen():
+        w.viewer_join()
+        seq = w.jpeg_seq_now()
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                seq2, jpg = await asyncio.to_thread(w.next_jpeg_since, seq, 1.0)
+                if not jpg:      # فریم تازه‌ای نیامد؛ اتصال زنده می‌ماند
+                    continue
+                seq = seq2
+                yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                       + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+        finally:
+            w.viewer_leave()
+
+    return StreamingResponse(
+        gen(), media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.get("/api/cameras/{cid}/snapshot")

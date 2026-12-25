@@ -473,8 +473,8 @@ function renderCamGrid() {
       : failed ? 'وصل نشد'
       : 'خاموش';
     return `<div class="cam-tile ${live ? 'live' : connecting ? 'connecting' : 'off'}" data-cam="${c.id}">
-      ${live ? `<img src="/api/cameras/${c.id}/frame?t=${Date.now()}" alt="" loading="lazy"
-                    onerror="this.onerror=null;this.src='/api/cameras/${c.id}/snapshot?t='+Date.now()">`
+      ${live ? `<img src="/api/cameras/${c.id}/stream" alt="" loading="lazy" data-fb=""
+                    onerror="this.onerror=null;this.dataset.fb='1';this.src='/api/cameras/${c.id}/frame?t='+Date.now()">`
              : failed ? `<div class="ph"><div><b>${esc(name)}</b><span style="color:var(--bad)">اتصال برقرار نشد</span>
                     <small style="display:block;margin-top:4px;color:var(--muted)">دوربین را روشن کنید یا آدرس را بررسی کنید</small></div></div>`
              : connecting ? `<div class="ph"><div><b>${esc(name)}</b>در حال اتصال به دوربین…</div></div>`
@@ -544,9 +544,9 @@ const _camErrLogged = new Map();
 
 function startTileLoop() {
   if (state.tileTimer) return;
-  // v1.2.0 — تازه‌سازی تصویر کاشی‌ها از پول وضعیت جداست: تصویر هر ۲۵۰ms (۴fps، برابر
-  // سقف انکود پیش‌نمایش سرور)، وضعیت هر ۱.۸ ثانیه. قبلاً هر دو روی ۱.۸ ثانیه بودند و
-  // پیش‌نمایش عملاً ~۰.۵ فریم‌برثانیه نشان داده می‌شد — یکی از علت‌های «FPS خیلی پایین».
+  // v1.14.0 — تصویر کاشی‌ها استریم زندهٔ MJPEG است و خودش تازه می‌شود؛ این حلقه فقط
+  // کاشی‌هایی را که به عکس تکی برگشته‌اند (قطعی استریم) تازه نگه می‌دارد و وضعیت
+  // دوربین‌ها هر ۱.۸ ثانیه پول می‌شود.
   state.tileFast = setInterval(() => {
     if (state.view !== 'scan' && state.view !== 'cameras') return;
     const now = Date.now();
@@ -554,9 +554,13 @@ function startTileLoop() {
       if ((c.status || {}).state !== 'live') continue;
       const img = document.querySelector(`.cam-tile[data-cam="${c.id}"] img`);
       if (!img) continue;
-      if (!img.complete && now - Number(img.dataset.fpsTs || 0) < 600) continue;  // بارگذاری قبلی هنوز تمام نشده
-      img.dataset.fpsTs = now;
-      img.src = `/api/cameras/${c.id}/frame?t=${now}`;
+      if (img.dataset.fb === '1') {   // fallback: عکس تکی
+        if (!img.complete && now - Number(img.dataset.fpsTs || 0) < 600) continue;
+        img.dataset.fpsTs = now;
+        img.src = `/api/cameras/${c.id}/frame?t=${now}`;
+      } else if (!img.getAttribute('src') || !img.getAttribute('src').includes('/stream')) {
+        img.src = `/api/cameras/${c.id}/stream`;
+      }
     }
   }, 250);
   state.tileTimer = setInterval(async () => {
@@ -2544,6 +2548,22 @@ async function ezOpenUserCamera(deviceId = '') {
 }
 
 /* برای دوربین IP: تصویر زنده از فریم ورکر (هر ~۷۰۰ms تازه می‌شود) */
+/* تصویر زندهٔ دوربین IP در حالت ساده: استریم MJPEG؛ اگر استریم قطع شد خودکار
+   به عکس تکی برمی‌گردد تا تصویر هیچ‌وقت یخ نزند. S شیء ez یا ez2 است. */
+function ezCamImgLive(img, camId, S) {
+  if (!img || !camId) return;
+  clearInterval(S._camImg);
+  img.dataset.fb = '';
+  if (!img.src || !img.src.endsWith('/stream')) img.src = `/api/cameras/${camId}/stream`;
+  img.onerror = () => {
+    if (img.dataset.fb === '1' || !img.isConnected) return;
+    img.dataset.fb = '1';
+    const snap = () => { if (img.isConnected) img.src = `/api/cameras/${camId}/frame?t=${Date.now()}`; };
+    snap();
+    S._camImg = setInterval(snap, 700);
+  };
+}
+
 function ezShowCamImage(on) {
   if (!ez.camId) return;
   const box = $('#ezVideoBox');
@@ -2557,13 +2577,7 @@ function ezShowCamImage(on) {
     }
     img.classList.remove('hidden');
     $('#ezVideoPh')?.classList.add('hidden');
-    img.src = `/api/cameras/${ez.camId}/frame?t=${Date.now()}`;
-    clearInterval(ez._camImg);
-    ez._camImg = setInterval(() => {
-      if (!ez.active || !ez.camId) return;
-      const el = $('#ezCamImg');
-      if (el) el.src = `/api/cameras/${ez.camId}/frame?t=${Date.now()}`;
-    }, 700);
+    ezCamImgLive(img, ez.camId, ez);
     api('/api/cameras').then((cams) => {
       const c = (cams || []).find((x) => Number(x.id) === Number(ez.camId));
       if (c) {
@@ -2575,7 +2589,7 @@ function ezShowCamImage(on) {
     }).catch(() => {});
   } else {
     clearInterval(ez._camImg);
-    if (img) img.classList.add('hidden');
+    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); img.dataset.fb = ''; }
   }
 }
 
@@ -2893,13 +2907,7 @@ function ez2ShowCamImage(on) {
     }
     img.classList.remove('hidden');
     $('#ezVideoPh2')?.classList.add('hidden');
-    img.src = `/api/cameras/${ez2.camId}/frame?t=${Date.now()}`;
-    clearInterval(ez2._camImg);
-    ez2._camImg = setInterval(() => {
-      if (!ez2.active || !ez2.camId) return;
-      const el = $('#ezCamImg2');
-      if (el) el.src = `/api/cameras/${ez2.camId}/frame?t=${Date.now()}`;
-    }, 700);
+    ezCamImgLive(img, ez2.camId, ez2);
     api('/api/cameras').then((cams) => {
       const c = (cams || []).find((x) => Number(x.id) === Number(ez2.camId));
       if (c) {
@@ -2911,7 +2919,7 @@ function ez2ShowCamImage(on) {
     }).catch(() => {});
   } else {
     clearInterval(ez2._camImg);
-    if (img) img.classList.add('hidden');
+    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); img.dataset.fb = ''; }
   }
 }
 
@@ -3449,6 +3457,15 @@ function bindEasy() {
   });
   // v1.10.0 — تمام‌صفحه با دکمه یا کلید F (وقتی در حال تایپ نیستیم)
   $('#ezFull')?.addEventListener('click', ezToggleFullscreen);
+  const ezHistHeadEl = $('#ezHistHead');
+  if (ezHistHeadEl && !ezHistHeadEl.dataset.bound) {
+    ezHistHeadEl.dataset.bound = '1';
+    ezHistHeadEl.style.cursor = 'pointer';
+    ezHistHeadEl.addEventListener('click', (e) => {
+      if (e.target.closest('#ezArchive')) return;
+      document.querySelector('.ez-hist')?.classList.toggle('open');
+    });
+  }
   document.addEventListener('fullscreenchange', ezSyncFullBtn);
   document.addEventListener('keydown', (e) => {
     if (!state.simple || e.ctrlKey || e.metaKey || e.altKey) return;
