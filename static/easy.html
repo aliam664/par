@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ایران LPR — حالت ساده</title>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/easy.css">
+<link rel="icon" href="data:,">
+</head>
+<body class="simple">
+
+<!-- ═══ هدر باریک: برند، وضعیت سامانه، ساعت، صدا، تمام‌صفحه، خروج ═══ -->
+<header class="ez-top">
+  <div class="ez-brand"><span class="ez-logo">پ</span><b>پارکینگ هوشمند</b></div>
+  <div class="ez-top-tools">
+    <span class="ez-conn"><i id="ezConnDot"></i><span id="ezConnTxt">سامانه</span></span>
+    <span class="ez-clock num" id="ezClock">—</span>
+    <button class="btn ghost sm ez-top-btn" id="ezMute" type="button">صدا: روشن</button>
+    <button class="btn ghost sm ez-top-btn" id="ezFull" type="button" title="تمام‌صفحه (کلید F)">⛶ تمام‌صفحه</button>
+    <a class="btn ghost sm ez-top-btn" id="ezExit" href="/?full=1" title="نمایش همهٔ بخش‌ها و تنظیمات">حالت کامل</a>
+  </div>
+</header>
+<div class="ez-connbar hidden" id="ezConnBar">ارتباط با سامانه قطع شد — برنامه (پنجرهٔ run.bat) را بررسی کنید؛ تصویر ممکن است ثابت مانده باشد.</div>
+
+<main class="ez-layout">
+  <!-- ═══ صحنهٔ ویدیو ═══ -->
+  <div class="ez-cams" id="ezCams">
+    <div class="ez-tile" id="ezTileA">
+      <div class="ez-video" id="ezVideoBox">
+        <div class="ez-ph" id="ezVideoPh">
+          <div class="ez-ph-ic">◉</div>
+          <div>دوربین خاموش است</div>
+          <small>روی دکمهٔ شروع بزنید تا تصویر بیاید</small>
+        </div>
+        <video id="ezVideo" autoplay playsinline muted class="hidden"></video>
+        <img id="ezCamImg" class="hidden" alt="">
+        <span class="ez-live" id="ezLive"><i></i><span id="ezLiveTxt">خاموش</span></span>
+        <span class="ez-tile-last hidden" id="ezLastA"></span>
+        <div class="ez-cam-problem hidden" id="ezCamProblem"></div>
+      </div>
+    </div>
+
+    <div class="ez-tile hidden" id="ezTileB">
+      <div class="ez-video" id="ezVideoBox2">
+        <div class="ez-ph" id="ezVideoPh2">
+          <div class="ez-ph-ic">◉</div>
+          <div>دوربین دوم خاموش است</div>
+          <small>از منوی پایین یک دوربین انتخاب کنید</small>
+        </div>
+        <video id="ezVideo2" autoplay playsinline muted class="hidden"></video>
+        <img id="ezCamImg2" class="hidden" alt="">
+        <span class="ez-live" id="ezLive2"><i></i><span id="ezLiveTxt2">خاموش</span></span>
+        <span class="ez-tile-last hidden" id="ezLastB"></span>
+        <div class="ez-cam-problem hidden" id="ezCamProblem2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ نوار نتیجه: همیشه در جریان صفحه، هم‌پوشانی ندارد ═══ -->
+  <section class="ez-verdictbar" id="ezVerdictCard" aria-label="نتیجهٔ تشخیص">
+    <div class="ez-verdict idle" id="ezVerdict" aria-live="polite">
+      <div class="ez-icon" id="ezIcon">◌</div>
+      <div class="ez-verdict-txt">
+        <div class="ez-big" id="ezBig">در انتظار خودرو</div>
+        <div class="ez-sub" id="ezSub">خودرو را مقابل دوربین نگه دارید</div>
+      </div>
+      <span class="ez-slot-lbl" id="ezVerdictSlot"></span>
+    </div>
+    <div id="ezPlateWrap" class="hidden"><div id="ezPlate"></div></div>
+
+    <div class="ez-hold hidden" id="ezHold">
+      <div class="ez-hold-bar"><i id="ezHoldFill"></i></div>
+      <div class="ez-hold-txt"><span id="ezHoldTxt">—</span></div>
+    </div>
+
+    <div class="ez-who hidden" id="ezWho">
+      <div class="ez-who-photo">
+        <img id="ezOwnerPhoto" class="hidden" alt="">
+        <div class="ez-who-ph" id="ezOwnerPh">👤</div>
+        <button class="ez-who-add" id="ezPhotoBtn" type="button" title="افزودن یا تغییر عکس صاحب خودرو">＋ عکس</button>
+        <input id="ezPhotoFile" type="file" accept="image/*" class="hidden">
+      </div>
+      <div class="ez-who-info">
+        <div class="ez-who-name" id="ezWhoName">—</div>
+        <div class="ez-who-unit" id="ezWhoUnit"></div>
+        <div class="ez-who-conf" id="ezWhoConf"></div>
+      </div>
+      <div class="ez-who-car">
+        <img id="ezCarPhoto" class="hidden" alt="">
+        <div class="ez-car-ph hidden" id="ezCarPh">🚗</div>
+        <span class="ez-car-cap">عکس خودرو</span>
+      </div>
+    </div>
+
+    <div class="ez-ok-box hidden" id="ezOkBox"></div>
+  </section>
+
+  <!-- ═══ ردیف کنترل دوربین‌ها ═══ -->
+  <div class="ez-controls">
+    <div class="ez-ctl-group" id="ezCtlA">
+      <h2 class="ez-ctl-title" id="ezCamTitle">دوربین اول</h2>
+      <select id="ezCamSel" class="ez-select" aria-label="انتخاب دوربین"></select>
+      <button class="btn huge primary" id="ezStart" type="button">▶ شروع دوربین</button>
+      <button class="btn huge" id="ezStop" type="button" disabled>■ توقف</button>
+      <button class="btn ghost" id="ezAddCam2" type="button" title="نمایش دوربین دوم کنار این دوربین">＋ دوربین دوم</button>
+    </div>
+    <div class="ez-ctl-group hidden" id="ezCtlB">
+      <h2 class="ez-ctl-title" id="ezCamTitle2">دوربین دوم</h2>
+      <select id="ezCamSel2" class="ez-select" aria-label="انتخاب دوربین دوم"></select>
+      <button class="btn huge primary" id="ezStart2" type="button">▶ شروع دوربین دوم</button>
+      <button class="btn huge" id="ezStop2" type="button" disabled>■ توقف</button>
+    </div>
+  </div>
+
+  <!-- ═══ سابقهٔ پلاک‌ها ═══ -->
+  <div class="ez-hist">
+    <div class="ez-hist-head" id="ezHistHead" tabindex="0" role="button" aria-label="باز و بسته کردن سابقهٔ پلاک‌ها">
+      <h2 class="ez-h">سابقهٔ پلاک‌ها</h2>
+      <span class="ez-hist-chev" aria-hidden="true">▾</span>
+      <button class="btn ghost sm" id="ezArchive" type="button" title="ساخت فایل اکسل و پوشه‌های عکس">بایگانی ↧</button>
+    </div>
+    <div id="ezHist" class="ez-hist-list"><div class="ez-empty">فعلاً ترددی ثبت نشده است</div></div>
+    <div class="ez-hist-msg" id="ezHistMsg"></div>
+  </div>
+</main>
+
+<!-- ═══ شیت ثبت پلاک تازه (با پرده و دکمهٔ بستن) ═══ -->
+<div class="ez-scrim hidden" id="ezScrim"></div>
+<div class="ez-form hidden" id="ezForm" role="dialog" aria-modal="true" aria-labelledby="ezFormTitle">
+  <div class="ez-form-head">
+    <div class="ez-form-title" id="ezFormTitle">این پلاک ثبت نشده — همین حالا ثبتش کنید</div>
+    <button class="ez-form-close" id="ezFormClose" type="button" aria-label="بستن فرم ثبت">✕</button>
+  </div>
+  <div class="ez-row">
+    <label for="ezName">نام و نام خانوادگی</label>
+    <input id="ezName" type="text" autocomplete="off" placeholder="مثلاً علی رضایی">
+  </div>
+  <div class="ez-row ez-row-2">
+    <div>
+      <label for="ezUnit">واحد</label>
+      <input id="ezUnit" type="text" autocomplete="off" placeholder="مثلاً ۱۲">
+    </div>
+    <div>
+      <label for="ezMake">مدل ماشین <span class="ez-opt">(اختیاری)</span></label>
+      <input id="ezMake" type="text" autocomplete="off" placeholder="پژو 206">
+    </div>
+  </div>
+  <button class="btn huge ok" id="ezSave" type="button">✓ تأیید و ثبت پلاک</button>
+  <div class="ez-form-msg" id="ezFormMsg"></div>
+</div>
+
+<div id="modalRoot"></div>
+<div class="toast-wrap" id="toastWrap"></div>
+<audio id="sndPlayer" preload="auto"></audio>
+<script src="/js/core.js"></script>
+<script src="/js/easy.js"></script>
+</body>
+</html>

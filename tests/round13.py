@@ -194,8 +194,8 @@ def live_tests() -> None:
         return
     check("سرور فعال است", bool(h.get("ok")))
     _ver = str(h.get("version") or "")
-    check("نسخهٔ سرور 1.9.x است (خانوادهٔ همین انتشار)",
-          _ver.startswith("1.9."), f"version={_ver}")
+    check("نسخهٔ سرور 1.15.x است (خانوادهٔ همین انتشار)",
+          _ver.startswith("1.15."), f"version={_ver}")
 
     st = _get("/api/settings")
     check("تنظیم presence_seconds پیش‌فرض 300 ثانیه", str(st.get("presence_seconds")) == "300",
@@ -205,8 +205,9 @@ def live_tests() -> None:
 
     # صفحهٔ ساده در HTML هست
     html = urllib.request.urlopen(BASE + "/", timeout=30).read().decode("utf-8")
-    check("صفحهٔ ساده (#easy) در HTML هست", 'id="easy"' in html and 'id="ezStart"' in html)
-    check("دکمهٔ «حالت کامل» در HTML هست", 'id="ezExit"' in html and "حالت کامل" in html)
+    html_easy = urllib.request.urlopen(BASE + "/easy.html", timeout=30).read().decode("utf-8")
+    check("صفحهٔ ساده در /easy.html هست", 'id="ezStart"' in html_easy and 'id="ezVerdict"' in html_easy)
+    check("دکمهٔ «حالت کامل» در HTML هست", 'id="ezExit"' in html_easy and "حالت کامل" in html_easy)
 
     # ثبت سریع با یک درخواست — از پلاک آزمایشی که در پایگاه داده نیست
     TEST_KEY = "97-و-353-53"

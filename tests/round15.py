@@ -305,14 +305,15 @@ check("خودروی دوم (پلاک متفاوت) در ۲ فریم تأیید �
 
 print("== ۶) HTML/JS: بخش مالک و خودرو یک قالب است + شناسهٔ تکراری نیست")
 html = (ROOT / "static" / "index.html").read_text("utf-8")
-js = (ROOT / "static" / "app.js").read_text("utf-8")
+js = "".join((ROOT / p).read_text("utf-8") for p in ("static/js/core.js", "static/js/dashboard.js", "static/js/easy.js"))  # v1.15.0
 check("بخش «مالک و خودرو» وجود دارد", "مالک و خودرو" in html)
 check("جدول خودروها ستون عکس دارد", "<th>عکس</th>" in html)
 check("فیلدهای تنظیمات صبر در صفحه هست",
       all(x in html for x in ("setHold", "setVoteWindow", "setShowOwnerPhoto",
                               "setShowCarPhoto", "setShowConfidence", "setShowPlateCard")))
+html_easy = (ROOT / "static" / "easy.html").read_text("utf-8")  # v1.15.0: حالت ساده صفحهٔ مستقل است
 check("کارت عکس و دقت در حالت ساده هست",
-      all(x in html for x in ("ezWho", "ezOwnerPhoto", "ezCarPhoto", "ezWhoConf", "ezHold")))
+      all(x in html_easy for x in ("ezWho", "ezOwnerPhoto", "ezCarPhoto", "ezWhoConf", "ezHold")))
 check("تابع‌های جدید JS تعریف شده‌اند",
       all(x in js for x in ("ezHoldStart", "ezRenderWho", "ezLoadHoldCfg", "ownerPhotoModal",
                             "loadResidentsExtra")))
