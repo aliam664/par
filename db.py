@@ -496,9 +496,15 @@ class DB:
                       "last_seen_ts = ? WHERE id = ?", (seen_ts, event_id))
 
     def events(self, limit: int = 100, status: int | None = None, plate: str | None = None,
-               since: str | None = None, direction: str | None = None) -> list[dict]:
+               since: str | None = None, direction: str | None = None,
+               after_id: int | None = None) -> list[dict]:
         q = "SELECT * FROM access_events WHERE 1=1"
         args: list[Any] = []
+        if after_id:
+            # «فقط رخدادهای تازه‌تر از N» — بدون این فیلتر، هر پولینگ همان رخداد
+            # آخر را برمی‌گرداند و کلاینت هر بار نتیجه را از نو روی صفحه می‌آورد.
+            q += " AND id > ?"
+            args.append(int(after_id))
         if status is not None:
             q += " AND status=?"
             args.append(status)

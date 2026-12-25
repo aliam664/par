@@ -168,22 +168,28 @@ class CameraWorker:
 
     # ---------------------------- lifecycle ---------------------------- #
     def start(self):
-        if self._thread and self._thread.is_alive():
-            return
-        self._stop.clear()
+        if self._thread and self._thread.is_alive() and not self._stop.is_set():
+            return                      # همین نسل در حال اجراست (شروع دوباره بی‌اثر)
+        # v1.15.2 (نسل‌های رویداد توقف): اگر ترد قبلی در join گیر کرده باشد، Start قفل نمی‌شود —
+        # ترد کهنه رویداد خودش را می‌بیند و می‌میرد، ترد تازه با رویداد تازه شروع می‌کند.
+        self._stop = threading.Event()
         self.status = CameraStatus(camera_id=int(self.cam["id"]), state="connecting",
                                    started_at=time.time())
-        self._thread = threading.Thread(target=self._safe_run, name=f"cam-{self.cam['id']}", daemon=True)
+        self._thread = threading.Thread(target=self._safe_run, args=(self._stop,),
+                                        name=f"cam-{self.cam['id']}", daemon=True)
         self._thread.start()
 
-    def _safe_run(self):
+    def _safe_run(self, stop_ev=None):
         """Any unexpected exception must land in the status, not kill the thread silently."""
+        if stop_ev is None:
+            stop_ev = self._stop
         try:
-            self._run()
+            self._run(stop_ev)
         except Exception as exc:                     # pragma: no cover - defensive
-            self.status.state = "error"
-            self.status.last_error = f"خطای غیرمنتظرهٔ دوربین: {exc}"
-            self.status.last_error_ts = time.time()
+            if stop_ev is self._stop:                # فقط نسل جاری وضعیت را لمس کند
+                self.status.state = "error"
+                self.status.last_error = f"خطای غیرمنتظرهٔ دوربین: {exc}"
+                self.status.last_error_ts = time.time()
 
     def stop(self):
         self._stop.set()
@@ -209,7 +215,9 @@ class CameraWorker:
         with self._lock:
             return self._latest_frame, self._latest_ts
 
-    def _grab_loop(self, cap):
+    def _grab_loop(self, cap, stop_ev=None):
+        if stop_ev is None:
+            stop_ev = self._stop
         """ترد گیرنده: همیشه تازه‌ترین فریم را نگه می‌دارد و FPS واقعی استریم را می‌شمارد.
 
         قبلاً یک ترد هم می‌گرفت هم تحلیل می‌کرد و بین تحلیل‌ها می‌خوابید؛ نتیجه:
@@ -217,13 +225,13 @@ class CameraWorker:
         تحلیل بود نه سرعت دوربین. حالا گرفتن و تحلیل از هم جداست.
         """
         try:
-            while not self._stop.is_set():
+            while not stop_ev.is_set():
                 try:
                     ok, frame = cap.read()
                 except Exception:      # a backend hiccup must not kill the grabber silently
                     ok, frame = False, None
                 if not ok or frame is None:
-                    if not self._stop.is_set():
+                    if not stop_ev.is_set():
                         self.status.state = "reconnecting"
                         self.status.last_error = "جریان تصویر قطع شد — تلاش برای اتصال مجدد"
                         self.status.last_error_ts = time.time()
@@ -270,7 +278,7 @@ class CameraWorker:
             pass
 
     # ------------------------------ loop ------------------------------- #
-    def _run(self):
+    def _run(self, stop_ev):
         cam = self.db.camera(int(self.cam["id"])) or self.cam
         interval = float(cam.get("interval_s") or 1.0)
         min_conf = float(self.db.settings().get("camera_min_conf", "0.55"))
@@ -278,17 +286,17 @@ class CameraWorker:
         _conf_ts = 0.0
         next_due = 0.0
         try:
-            while not self._stop.is_set():
+            while not stop_ev.is_set():
                 if cam.get("type") == "webcam":
                     # browser-side camera: the page streams frames here, nothing to open
-                    self._stop.wait(1.0)
+                    stop_ev.wait(1.0)
                     continue
                 # ---- (re)connect and hand the capture to the grabber thread ----
                 if self._grab_thread is None or not self._grab_thread.is_alive():
                     if self._grab_thread is not None and self._cap is not None:
                         fails += 1
-                        self._stop.wait(min(1.0 + fails, 5.0))
-                        if self._stop.is_set():
+                        stop_ev.wait(min(1.0 + fails, 5.0))
+                        if stop_ev.is_set():
                             break
                     cap = open_capture(cam["url"] or "")
                     self._cap = cap
@@ -303,7 +311,7 @@ class CameraWorker:
                         self.status.last_error = ("اتصال به دوربین برقرار نشد — آدرس، "
                                                  "نام کاربری/رمز، شبکه یا روشن بودن دوربین را بررسی کنید")
                         self.status.last_error_ts = time.time()
-                        self._stop.wait(min(4 + fails * 2, 20))
+                        stop_ev.wait(min(4 + fails * 2, 20))
                         continue
                     ok, probe = cap.read()
                     if not ok or probe is None:
@@ -316,7 +324,7 @@ class CameraWorker:
                         self.status.state = "error"
                         self.status.last_error = "دوربین وصل شد ولی تصویر نمی‌فرستد (فریم خالی)"
                         self.status.last_error_ts = time.time()
-                        self._stop.wait(min(4 + fails, 15))
+                        stop_ev.wait(min(4 + fails, 15))
                         continue
                     self.status.resolution = f"{probe.shape[1]}×{probe.shape[0]}"
                     self.status.state = "live"
@@ -331,7 +339,7 @@ class CameraWorker:
                         self._latest_frame, self._latest_ts = probe, time.time()
                     self._last_seen_ts = 0.0
                     self._grab_thread = threading.Thread(
-                        target=self._grab_loop, args=(cap,),
+                        target=self._grab_loop, args=(cap, stop_ev),
                         name=f"camgrab-{self.cam['id']}", daemon=True)
                     self._grab_thread.start()
                     next_due = 0.0
@@ -339,15 +347,15 @@ class CameraWorker:
                 # ---- wait for a fresh frame at/after its analysis due time ----
                 frame = None
                 frame_ts = 0.0
-                while not self._stop.is_set():
+                while not stop_ev.is_set():
                     if self._grab_thread is None or not self._grab_thread.is_alive():
                         break
                     f, fts = self._latest_snapshot()
                     if f is not None and fts > self._last_seen_ts and time.time() >= next_due:
                         frame, frame_ts = f, fts
                         break
-                    self._stop.wait(0.05)
-                if self._stop.is_set():
+                    stop_ev.wait(0.05)
+                if stop_ev.is_set():
                     break
                 if frame is None:
                     continue  # گیرنده مرده است؛ بالای حلقه دوباره وصل می‌شود
@@ -424,13 +432,14 @@ class CameraWorker:
                 _gap = interval if not self._pipe_ema else max(interval, self._pipe_ema * 1.15)
                 next_due = t_an0 + _gap
         finally:
-            if self._cap is not None:
+            c = self._cap
+            self._cap = None
+            if c is not None:
                 try:
-                    cap.release()
+                    c.release()
                 except Exception:
                     pass
-                self._cap = None
-            if self.status.state != "stopped":
+            if stop_ev is self._stop and self.status.state != "stopped":
                 self.status.state = "error" if self.status.last_error else "stopped"
 
     def _link_frame(self, out: dict, snap: str) -> None:

@@ -75,6 +75,37 @@ def _safe_target(rel: str) -> Path:
     return p
 
 
+_MAX_ENTRY_BYTES = 512 * 1024 * 1024     # هیچ فایل پکیج از این بزرگ‌تر نیست (مدل‌ها ≪ این‌اند)
+
+
+def _atomic_extract(zf: zipfile.ZipFile, src: str, target: Path) -> None:
+    """v1.15.2: اول فایل موقت در همان پوشه، بعد جایگزینی اتمیک — قطع برق وسط کپی، فایل را بریده رها نمی‌کند."""
+    tmp = target.parent / (target.name + ".tmp-partial")
+    try:
+        with zf.open(src) as fp, open(tmp, "wb") as out:
+            shutil.copyfileobj(fp, out)
+        tmp.replace(target)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+
+
+def _atomic_copy(saved: Path, target: Path) -> None:
+    tmp = target.parent / (target.name + ".tmp-partial")
+    try:
+        shutil.copy2(saved, tmp)
+        tmp.replace(target)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+
+
 def _find_manifest(zf: zipfile.ZipFile) -> tuple[str, dict]:
     names = zf.namelist()
     for cand in ("update.json", "manifest.json"):
@@ -153,13 +184,15 @@ def cmd_update(zip_path: str) -> int:
             if src not in zf.namelist():
                 print(f"  ! missing in zip: {src}")
                 continue
+            if zf.getinfo(src).file_size > _MAX_ENTRY_BYTES:
+                print(f"  ! entry too large, skipped: {src}")
+                continue
             if target.exists():
                 (backup / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(target, backup / rel)
                 backed += 1
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(src) as fp, open(target, "wb") as out:
-                shutil.copyfileobj(fp, out)
+            _atomic_extract(zf, src, target)
             applied.append(f"{'add    ' if op == 'add' else 'replace'} {rel}")
 
         # 3) remember what we did (so rollback knows)
@@ -208,7 +241,7 @@ def cmd_rollback() -> int:
         target = _safe_target(rel)
         if saved.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(saved, target)
+            _atomic_copy(saved, target)
             restored += 1
         elif op == "add" and target.exists():
             target.unlink()          # file did not exist before the update

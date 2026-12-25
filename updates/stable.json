@@ -1,6 +1,6 @@
 {
-  "version": "1.12.0",
-  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/iran-lpr-update-v1.12.0.zip",
-  "sha256": "704ff668de9cb3b87d14fa342d5c62114e3c04715d98d16cecfa16c2431ee2ee",
-  "notes": "به‌روزرسانی خودکار ساکت + ناظر + اتصال سوپابیس اختیاری"
+  "version": "1.15.2",
+  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.15.2.zip",
+  "sha256": "9d07c1cc9be28d310a98782300ce4708d80dbb11c330ffe938e566580194ab3b",
+  "notes": "ادغام ۱.۱۵.۱ موازی + سخت‌سازی صنعتی: خنک‌سازی بارگذاری موتور، سقف نشست و بدنه، آپدیت اتمیک، نسل‌های توقف دوربین"
 }

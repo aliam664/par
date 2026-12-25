@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.15.0"
+APP_VERSION = "1.15.2"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -92,10 +92,15 @@ _inference_lock = threading.Lock()   # اجرای واقعی مدل تشخیص �
 # (موتور انتخاب‌شده، سرعت) که بارگذاری‌اش شکست خورده است؛ تا وقتی تنظیمات
 # عوض نشود دیگر تلاش نمی‌شود (وگرنه در هر فریم مدل جایگزین از اول ساخته می‌شد).
 _reader_fallback_for: Optional[Tuple[str, str]] = None
+_reader_fail_for: Optional[Tuple[str, str]] = None   # (engine, speed) که ساخت موتور برایش شکست خورد
+_reader_fail_until = 0.0
+_reader_fail_msg = ""
+_READER_COOLDOWN_S = 60.0
 # شمارندهٔ تشخیص‌های در حال اجرا (برای ناظر آپدیت: فقط در لحظهٔ خالی آپدیت کن)
 _active_recognitions = 0
 _active_lock = threading.Lock()
 _voters: Dict[str, PlateVoter] = {}
+_MAX_VOTERS = 512    # سقف نشست‌های رأی‌گیری: رشتهٔ نشست را هر کلاینتی می‌سازد؛ بدون سقف، حافظه آرام آرام پر می‌شد
 _voters_lock = threading.Lock()
 
 
@@ -106,8 +111,13 @@ def get_reader():
     engine=yolo26  -> the YOLO26 end2end reader (lpr_v26.YOLO26Reader)
     If the selected engine cannot load (missing model, import error) we fall back
     to the other one instead of breaking the whole app.
+
+    v1.15.2 (سخت‌سازی صنعتی): اگر حتی ساخت موتور جایگزین هم شکست بخورد (مدل خراب/حذف‌شده)،
+    شکست تا _READER_COOLDOWN_S حافظه‌دار می‌شود و فراخوانی‌های بعدی فوری رد می‌شوند —
+    قبلاً هر فریم یک بار مدل را زیر قفل استنتاج از دیسک لود می‌کرد و همهٔ دوربین‌ها قفل می‌شدند.
+    خوانندهٔ قبلی (حتی با پروفایل قدیمی‌تر) اگر موجود باشد سرویس می‌دهد تا تلاش بعدی ممکن شود.
     """
-    global _reader, _reader_fallback_for
+    global _reader, _reader_fallback_for, _reader_fail_for, _reader_fail_until, _reader_fail_msg
     st = db.settings()
     want_speed = st.get("speed_profile", "fast")
     want_engine = st.get("engine", "yolo11")
@@ -120,26 +130,44 @@ def get_reader():
         cur_engine = getattr(_reader, "engine_name", "yolo11") if _reader is not None else None
         if _reader is not None and _reader.speed == want_speed and cur_engine == want_engine:
             return _reader
-        # موتور YOLO26 قبلاً برای همین سرعت بارگذاری نشده است: به مدل جایگزین
-        # موجود بچسب و دوباره تلاش نکن (در هر فریم چند مدل از دیسک ساخته می‌شد
-        # و لاگ خطا پر می‌شد — روی بستهٔ بدون مدل‌های YOLO26 تشخیص قفل می‌کرد).
-        if _reader_fallback_for == (want_engine, want_speed):
-            if _reader is not None and _reader.speed == want_speed and cur_engine == "yolo11":
-                return _reader
-            _reader = PlateReader(use_classifier=False, speed=want_speed)
-            return _reader
-        if want_engine == "yolo26":
-            try:
-                _reader = YOLO26Reader(speed=want_speed)
-                _reader_fallback_for = None
-            except Exception as exc:
-                errlog.add("تشخیص", "موتور YOLO26 بارگذاری نشد — موتور اصلی فعال شد", str(exc), code="engine")
-                _reader_fallback_for = (want_engine, want_speed)
+        if _reader_fail_for == (want_engine, want_speed) and time.time() < _reader_fail_until:
+            if _reader is not None:
+                return _reader          # خوانندهٔ قبلی بهتر از توقف کامل تشخیص است
+            raise RuntimeError(_reader_fail_msg or "موتور تشخیص بارگذاری نشد")
+        try:
+            # موتور YOLO26 قبلاً برای همین سرعت بارگذاری نشده است: به مدل جایگزین
+            # موجود بچسب و دوباره تلاش نکن (در هر فریم چند مدل از دیسک ساخته می‌شد
+            # و لاگ خطا پر می‌شد — روی بستهٔ بدون مدل‌های YOLO26 تشخیص قفل می‌کرد).
+            if _reader_fallback_for == (want_engine, want_speed):
+                if _reader is not None and _reader.speed == want_speed and cur_engine == "yolo11":
+                    return _reader
                 _reader = PlateReader(use_classifier=False, speed=want_speed)
-        else:
-            _reader = PlateReader(use_classifier=False, speed=want_speed)
+            elif want_engine == "yolo26":
+                try:
+                    _reader = YOLO26Reader(speed=want_speed)
+                    _reader_fallback_for = None
+                except Exception as exc:
+                    errlog.add("تشخیص", "موتور YOLO26 بارگذاری نشد — موتور اصلی فعال شد", str(exc), code="engine")
+                    _reader_fallback_for = (want_engine, want_speed)
+                    _reader = PlateReader(use_classifier=False, speed=want_speed)
+            else:
+                _reader = PlateReader(use_classifier=False, speed=want_speed)
+        except Exception as exc:
+            _reader_fail_for = (want_engine, want_speed)
+            _reader_fail_until = time.time() + _READER_COOLDOWN_S
+            _reader_fail_msg = f"{type(exc).__name__}: {exc}"
+            errlog.add("تشخیص", "موتور تشخیص بارگذاری نشد", _reader_fail_msg, code="engine")
+            if _reader is not None:
+                return _reader          # سرویس تنزل‌یافته با خوانندهٔ قبلی ادامه پیدا کند
+            raise RuntimeError(_reader_fail_msg) from exc
+        _reader_fail_for = None
+        _reader_fail_msg = ""
         return _reader
 
+
+def _reader_is_broken() -> bool:
+    """True وقتی آخرین تلاش بارگذاری موتور شکست خورده و هنوز در مهلت خنک‌سازی هستیم."""
+    return _reader is None and _reader_fail_for is not None and time.time() < _reader_fail_until
 
 def get_voter(session: str) -> PlateVoter:
     st = db.settings()
@@ -154,6 +182,10 @@ def get_voter(session: str) -> PlateVoter:
                            window=win,
                            min_score=float(st.get("min_score", "0.62")))
             _voters[session] = v
+        if session in _voters:
+            _voters[session] = _voters.pop(session)   # LRU: تازه‌ترین در انتها
+        while len(_voters) > _MAX_VOTERS:
+            _voters.pop(next(iter(_voters)))          # قدیمی‌ترین نشست را حذف کن
         return v
 
 
@@ -366,14 +398,15 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
     reuse = None
     if last_ev and last_ev.get("frame") and (FRAMES / Path(str(last_ev["frame"])).name).exists():
         reuse = last_ev
-    if get_reader() is not None:
-        if reuse is not None and not single:
-            frame_name = reuse.get("frame")
-            plate_crop = reuse.get("plate_crop")
-        else:
-            frame_name = snapshot_name or save_frame(img, "evt")
-            if read.best is not None and read.best.crop is not None:
-                plate_crop = save_frame(read.best.crop, "plt")
+    # خواننده همین حالا با موفقیت اجرا شده؛ فراخوانی دوبارهٔ get_reader وسط خط‌لوله
+    # (v1.15.2) می‌توانست با تغییر پروفایل وسط درخواست، مدل را از نو بسازد یا خطای بارگذاری بدهد.
+    if reuse is not None and not single:
+        frame_name = reuse.get("frame")
+        plate_crop = reuse.get("plate_crop")
+    else:
+        frame_name = snapshot_name or save_frame(img, "evt")
+        if read.best is not None and read.best.crop is not None:
+            plate_crop = save_frame(read.best.crop, "plt")
     try:
         d = engine.decide(read.key, read.plate, confidence=read.score, camera=camera,
                           frame=frame_name, plate_crop=plate_crop,
@@ -1664,13 +1697,15 @@ def settings_put(body: SettingsIn):
 # --------------------------------------------------------------------------- #
 @app.get("/api/events")
 def events_list(limit: int = 100, status: Optional[int] = None, plate: Optional[str] = None,
-                direction: Optional[str] = None, days: Optional[int] = None):
+                direction: Optional[str] = None, days: Optional[int] = None,
+                after_id: Optional[int] = None):
     since = None
     if days:
         from datetime import timedelta
         since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     return [_public_event(e) for e in db.events(limit=min(limit, 1000), status=status,
-                                                plate=plate, since=since, direction=direction)]
+                                                plate=plate, since=since, direction=direction,
+                                                after_id=after_id)]
 
 
 @app.get("/api/stats")
@@ -1753,7 +1788,7 @@ def photos(name: str, role: str = Query("staff")):
     in production put this behind real authentication)."""
     if role not in ("staff", "manager"):
         raise HTTPException(403, "دسترسی به تصویر مالک مجاز نیست")
-    if "/" in name or ".." in name:
+    if "/" in name or "\\" in name or ".." in name:
         raise HTTPException(400, "bad name")
     p = PHOTOS / name
     if not p.exists():
@@ -1810,6 +1845,8 @@ def health():
     cams = cam_mgr.all_status() if cam_mgr else {}
     live = sum(1 for x in cams.values() if x.get("state") == "live")
     return {"ok": True, "reader_loaded": _reader is not None,
+            "engine_ok": not _reader_is_broken(),
+            "engine_error": _reader_fail_msg if _reader_is_broken() else "",
             "models": sorted(p.name for p in (ROOT / "models").glob("*.pt")),
             "version": APP_VERSION,
             "speed_profile": st.get("speed_profile", "fast"),
@@ -1868,5 +1905,35 @@ async def _unhandled(request: Request, exc: Exception):
                         content={"detail": "خطای داخلی سامانه — جزئیات در صفحهٔ «خطاهای سامانه» ثبت شد",
                                  "error": detail})
 
+
+class _BodyLimitMiddleware:
+    """سقف اندازهٔ بدنه پیش از پارس (v1.15.2): بدنهٔ غول‌پیکر نباید RAM را پیش از
+    بررسی‌های داخل اندپوینت پر کند. فقط Content-Length صریح را می‌گیرد؛ بدنه‌های
+    chunked همچنان با سقف‌های داخل اندپوینت‌ها مهار می‌شوند."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("method") in ("POST", "PUT", "PATCH"):
+            limit = (MAX_CLIP_BYTES + 4 * 1024 * 1024 if scope.get("path") == "/api/recognize-video"
+                     else 16 * 1024 * 1024)
+            for k, v in scope.get("headers") or []:
+                if k.lower() == b"content-length":
+                    try:
+                        too_big = int(v) > limit
+                    except (TypeError, ValueError):
+                        too_big = False
+                    if too_big:
+                        resp = JSONResponse(
+                            status_code=413,
+                            content={"detail": "حجم درخواست بیشتر از حد مجاز است"})
+                        await resp(scope, receive, send)
+                        return
+                    break
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_BodyLimitMiddleware)
 
 app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
