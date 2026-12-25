@@ -186,8 +186,15 @@ async function bigStop() {
 function setSimple(on) {
   state.simple = !!on;
   try { localStorage.setItem(LS_SIMPLE, state.simple ? '1' : '0'); } catch { /* ignore */ }
+  if (!state.simple) {
+    // v1.15.0 — خروج از حالت ساده، دوربین‌ها و حلقه‌های همین صفحه را هم می‌بندد
+    // (قبلاً ورکر دوربین IP روشن می‌ماند و CPU بی‌دلیل مصرف می‌شد)
+    if (typeof ezStop === 'function') ezStop(true);
+    clearInterval(ez._clockTimer);
+    clearInterval(ez._histTimer);
+    clearInterval(ez._sysTimer);
+  }
   applySeniorMode();
-  if (!state.simple && typeof ez2Stop === 'function') ez2Stop(true);
   if (state.simple) { refreshEasy(); return; }
   if (!['scan', 'cameras', 'residents', 'log', 'errors'].includes(state.view)) switchView('scan');
 }
@@ -2364,31 +2371,67 @@ function startClock() {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   حالت ساده (v1.9.0) — یک صفحهٔ مستقل و مینیمال
-   سه چیز: دوربین · نتیجه و ثبت پلاک · سابقهٔ پلاک‌ها. هیچ چیز اضافه‌ای نیست.
-   منطق: همان مسیر رأی‌گیری و تصمیم سرور استفاده می‌شود؛ این‌جا فقط نمایش و
-   یک دکمهٔ «تأیید و ثبت» که با یک درخواست، ساکن + خودرو + مجوز + تردد را می‌سازد.
+   حالت ساده — بازنویسی v1.15.0
+
+   سه چیز، نه بیشتر: صحنهٔ دوربین‌ها · پنل نتیجه/ثبت پلاک · سابقه.
+   منطق تشخیص دست‌نخورده است (همان رأی‌گیری و موتور تصمیم سرور)؛ این‌جا فقط
+   نمایش، دو حلقهٔ فریم (وب‌کم) و پولِ رویداد (دوربین IP) است.
+
+   نکته‌های این نسخه:
+   • یک دکمهٔ «شروع/توقف» برای کل صحنه (قبلاً چهار دکمهٔ غول‌پیکر بود)
+   • هر کاشی مستقل بالا/پایین می‌شود؛ عوض‌کردن دوربینِ یک کاشی بقیه را قطع نمی‌کند
+   • دوربین IP: استریم MJPEG با بازگشت خودکار از عکس تکی به استریم + پایش سلامت
+     ورکر و تلاش دوبارهٔ اتصال؛ خطاها داخل همان کاشی و با دکمهٔ «تلاش دوباره»
+   • برای دوربین IP عکس مالک، عکس خودرو و دقت تشخیص هم نمایش داده می‌شود
+   • فرم ثبت با آمدن فریم‌های خالی (ماشین رفت) بسته نمی‌شود؛ تایپ‌ها پاک نمی‌شوند
+   • خروج از حالت ساده، دوربین‌های همین صفحه را هم می‌بندد (قبلاً ورکر روشن می‌ماند)
    ═══════════════════════════════════════════════════════════════════════════ */
+
 const ez = {
-  active: false,          // آیا وب‌کم ساده روشن است
-  camId: null,            // دوربین IP انتخاب‌شده (یا null = وب‌کم همین دستگاه)
-  busy: false,
-  timer: null,
-  backoff: { ms: 400, min: 400, max: 1400, errs: 0 },
-  session: 'ez-' + Math.random().toString(36).slice(2, 9),
-  lastKey: '',            // پلاکی که فرم برایش باز است
-  lastOut: null,
-  lastEventId: 0,         // برای دوربین IP: آخرین رویدادی که نشان داده شد
-  // v1.9.2 — «چند ثانیه صبر»: بعد از تصمیم، نتیجه به‌اندازهٔ hold_seconds روی صفحه
-  // می‌ماند تا کاربر نام، عکس و دقت را ببیند. در این مدت فریم‌ها خوانده و رأی‌گیری
-  // می‌شوند ولی نتیجهٔ تازه‌ای ثبت/نمایش داده نمی‌شود.
-  hold: null,             // {until, key, timer, raf}
+  running: false,          // آیا صحنه روشن است (دست‌کم یک کاشی)
+  starting: false,
+  hold: null,              // { until, key, timer, raf }
   holdCfg: { seconds: 6, skipNewPlate: true, showOwnerPhoto: true, showCarPhoto: true,
              showConfidence: true, showPlateCard: true },
+  lastOut: null,
+  lastKey: '',             // پلاکی که فرم برایش باز است
   lastPhotoKey: '',
+  _formPlate: '',          // پلاک قفل‌شدهٔ همین فرم (دو دوربین هم‌زمان)
+  _formDismissed: '',      // پلاکی که کاربر فرمش را بست → دوباره باز نشود
+  _shown: false,           // آیا نتیجه‌ای روی پنل هست؟
+  _owners: null,           // کش خودروها (نام/واحد/عکس مالک)
+  _ownersAt: 0,
+  _rsig: '', _soundKey: '', _vsig: '', _psig: '',
+  _cfgLoaded: false, _autoTried: false,
+  _clockTimer: null, _histTimer: null, _sysTimer: null,
+  _canvasA: null, _canvasB: null,
 };
 
-/* ————————————————————— v1.9.2: خواندن تنظیمات «صبر» از سرور ————————————————————— */
+/* نگاشت شناسه‌های هر کاشی (A = اول، B = دوم) */
+const EZ_T = {
+  A: { tile: '#ezTileA', box: '#ezVideoBox', video: '#ezVideo', img: '#ezCamImg',
+       ph: '#ezVideoPh', live: '#ezLive', liveTx: '#ezLiveTxt', prob: '#ezCamProblem',
+       last: '#ezLastA', res: '#ezResA', sel: '#ezCamSel' },
+  B: { tile: '#ezTileB', box: '#ezVideoBox2', video: '#ezVideo2', img: '#ezCamImg2',
+       ph: '#ezVideoPh2', live: '#ezLive2', liveTx: '#ezLiveTxt2', prob: '#ezCamProblem2',
+       last: '#ezLastB', res: '#ezResB', sel: '#ezCamSel2' },
+};
+
+function ezNewTile(slot) {
+  return {
+    slot,
+    active: false, busy: false, kind: '', camId: null, devId: '',
+    session: 'ez-' + slot.toLowerCase() + '-' + Math.random().toString(36).slice(2, 8),
+    timer: null, backoff: { ms: 450, min: 450, max: 1800, errs: 0 },
+    lastEventId: 0,
+    _wantDev: '', _nulls: 0, _grabbedOnce: false,
+    _camImg: null, _imgRetry: null, _imgStall: null, _imgMode: '',
+    _health: null, _restartAt: 0, _restarts: 0,
+  };
+}
+const ezTiles = { A: ezNewTile('A'), B: ezNewTile('B') };
+
+/* ───────────────────────── تنظیمات و فهرست دوربین ───────────────────────── */
 async function ezLoadHoldCfg() {
   try {
     const s = await api('/api/settings');
@@ -2400,133 +2443,475 @@ async function ezLoadHoldCfg() {
       showConfidence: String(s.show_confidence ?? '1') === '1',
       showPlateCard: String(s.show_plate_card ?? '1') === '1',
     };
-    if (ez.holdCfg.showPlateCard === false) $('#ezPlateWrap')?.classList.add('hidden');
-  } catch { /* بی‌صدا: مقادیر پیش‌فرض می‌مانند */ }
-}
-
-function ezShow() {
-  // فقط وقتی body.simple باشد دیده می‌شود؛ CSS کار نمایش را انجام می‌دهد
-  if (state.simple) refreshEasy();
-}
-
-/* ————————————————————— انتخاب دوربین ————————————————————— */
-async function ezLoadCams() {
-  const sel = $('#ezCamSel');
-  const sel2 = $('#ezCamSel2');
-  if (!sel) return;
-  const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
-  const cur = sel.value || stored(LS_EZCAM_A) || (ez.camId ? 'cam:' + ez.camId : 'webcam');
-  const cur2 = (sel2 && sel2.value) || stored(LS_EZCAM_B) || (ez2.camId ? 'cam:' + ez2.camId : 'none');
-  const paint = (devs, cams) => {
-    const webOpts = devs.length
-      ? devs.map((d, i) => `<option value="dev:${esc(d.deviceId)}">وب‌کم ${fa(i + 1)}${d.label ? ' — ' + esc(d.label.replace(/\s*\(.*?\)\s*$/, '')) : ''}</option>`).join('')
-      : `<option value="webcam">وب‌کم این دستگاه</option>`;
-    const camOpts = (cams || []).map((c) => `<option value="cam:${c.id}">${esc(c.name)}</option>`).join('');
-    sel.innerHTML = webOpts + camOpts;
-    if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
-    else if (sel.options.length) sel.value = sel.options[0].value;
-    if (sel2) {
-      sel2.innerHTML = `<option value="none">— دوربین دوم خاموش —</option>` + webOpts + camOpts;
-      if ([...sel2.options].some((o) => o.value === cur2)) sel2.value = cur2;
-      else sel2.value = 'none';
+    const site = String(s.site_name || '').trim();
+    if (site) {
+      const a = $('#ezSiteName'); if (a) a.textContent = site;
+      const b = $('#siteName'); if (b) b.textContent = site;
     }
-  };
-  // 1) دوربین‌های IP را بی‌درنگ پر کن (تا منو هیچ‌وقت خالی نماند)
-  let cams = [];
-  try { cams = await api('/api/cameras'); state.cams = cams; } catch { /* بی‌صدا */ }
-  paint([], cams);
-  // 2) وب‌کم‌های این دستگاه: ممکن است مرورگر تا اجازهٔ دوربین معطل بماند، پس
-  //    با سقف زمانی کوتاه صبر می‌کنیم و منو را دوباره با فهرست واقعی می‌سازیم
-  let devs = [];
+  } catch { /* مقادیر پیش‌فرض می‌مانند */ }
+}
+
+async function ezListDevices() {
   try {
-    if (navigator.mediaDevices?.enumerateDevices) {
-      const all = await Promise.race([
-        navigator.mediaDevices.enumerateDevices(),
-        new Promise((res) => setTimeout(() => res([]), 2500)),
-      ]);
-      devs = (all || []).filter((d) => d.kind === 'videoinput');
-    }
-  } catch { /* بدون فهرست دستگاه هم ادامه می‌دهیم */ }
-  if (devs.length) paint(devs, cams);
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    const all = await Promise.race([
+      navigator.mediaDevices.enumerateDevices(),
+      new Promise((res) => setTimeout(() => res([]), 2500)),
+    ]);
+    return (all || []).filter((d) => d.kind === 'videoinput');
+  } catch { return []; }
+}
+
+function ezPaintCamSelects(cams, devs, curA, curB) {
+  const selA = $('#ezCamSel');
+  const selB = $('#ezCamSel2');
+  const webOpts = devs.length
+    ? devs.map((d, i) => `<option value="dev:${esc(d.deviceId)}">وب‌کم ${fa(i + 1)}${d.label ? ' — ' + esc(String(d.label).replace(/\s*\(.*?\)\s*$/, '')) : ''}</option>`).join('')
+    : '<option value="webcam">وب‌کم این دستگاه</option>';
+  const camOpts = (cams || []).map((c) => `<option value="cam:${c.id}">${esc(c.name || ('دوربین ' + c.id))}</option>`).join('');
+  const addOpt = '<option value="__add">＋ افزودن دوربین IP…</option>';
+  if (selA) {
+    selA.innerHTML = webOpts + camOpts + addOpt;
+    const want = curA && [...selA.options].some((o) => o.value === curA) ? curA : (selA.options[0]?.value || 'webcam');
+    selA.value = want;
+  }
+  if (selB) {
+    selB.innerHTML = '<option value="none">— دوربین دوم خاموش —</option>' + webOpts + camOpts + addOpt;
+    const want = curB && [...selB.options].some((o) => o.value === curB) ? curB : 'none';
+    selB.value = want;
+  }
+}
+
+async function ezLoadCams() {
+  const selA = $('#ezCamSel');
+  if (!selA) return;
+  const ls = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+  const curA = selA.value || ls(LS_EZCAM_A) || 'webcam';
+  const selB = $('#ezCamSel2');
+  const curB = (selB && selB.value && selB.value !== '__add') ? selB.value : (ls(LS_EZCAM_B) || 'none');
+  let cams = [];
+  try { cams = (await api('/api/cameras')) || []; state.cams = cams; } catch { /* بی‌صدا */ }
+  const devs = await ezListDevices();
+  ezPaintCamSelects(cams, devs, curA, curB);
   ezSyncDual();
 }
-async function ezStart() {
-  const val = $('#ezCamSel')?.value || 'webcam';
-  ezHideProblem();
-  ezHoldClear(); ez._rsig = ''; ez._soundKey = '';   // v1.10.1: slate clean on every (re)start
-  $('#ezStart').disabled = true;
-  if (val.startsWith('cam:')) {
-    const id = Number(val.slice(4));
-    ez.camId = id;
-    try {
-      await api(`/api/cameras/${id}/start`, { method: 'POST' });
-      ez.active = true;
-      ezSetLive('در حال اتصال…', true);
-      $('#ezStop').disabled = false;
-      ezShowCamImage(true);
-      ez.lastEventId = await ezLatestEventId();
-      ezResetVotes('cam-' + id);
-      ezSchedule();
-    } catch (e) {
-      ez.active = false;
-      ezProblem('دوربین وصل نشد', humanErr(e));
-      $('#ezStart').disabled = false;
-      logError('دوربین', 'روشن کردن دوربین ممکن نشد', (e && e.message) || String(e), 'cam_connect');
-    }
-    return;
+
+/* ───────────────────────────── وضعیت و کنترل‌ها ───────────────────────────── */
+function ezSetButtons(mode) {
+  const st = $('#ezStart');
+  const sp = $('#ezStop');
+  if (st) {
+    st.disabled = mode !== 'idle';
+    st.setAttribute('aria-busy', mode === 'starting' ? 'true' : 'false');
+    const tx = st.querySelector('.ez-btn-tx');
+    if (tx) tx.textContent = mode === 'starting' ? 'در حال اتصال…' : 'شروع دوربین';
   }
-  // ---- وب‌کم همین دستگاه ----
-  ez.camId = null;
+  if (sp) sp.disabled = mode === 'idle';
+  const add = $('#ezAddCam2');
+  if (add) add.classList.toggle('hidden', !$('#ezTileB')?.classList.contains('hidden'));
+}
+
+function ezSyncDual(force) {
+  const sel = $('#ezCamSel2');
+  const want = force !== undefined ? !!force
+    : !!((sel && sel.value && sel.value !== 'none' && sel.value !== '__add')
+         || ezTiles.B.active || ezTiles.B.camId);
+  $('#ezCams')?.classList.toggle('dual', want);
+  $('#ezTileB')?.classList.toggle('hidden', !want);
+  $('#ezAddCam2')?.classList.toggle('hidden', want);
+  if (!want && (ezTiles.B.active || ezTiles.B.camId)) ezTileStop('B');
+}
+
+function ezSetLive(slot, txt, state_) {
+  const T = EZ_T[slot];
+  const el = $(T.liveTx);
+  if (el) el.textContent = txt;
+  const badge = $(T.live);
+  if (!badge) return;
+  badge.classList.remove('on', 'wait', 'err');
+  if (state_) badge.classList.add(state_);
+}
+
+function ezSetRes(slot, txt) {
+  const el = $(EZ_T[slot].res);
+  if (!el) return;
+  el.textContent = txt || '';
+  el.classList.toggle('hidden', !txt);
+}
+
+function ezProblem(slot, title, help, action) {
+  const box = $(EZ_T[slot].prob);
+  if (!box) return;
+  const retry = action === 'retry'
+    ? '<button type="button" data-ez-retry="1">تلاش دوباره</button>' : '';
+  box.innerHTML = `<b>${esc(title)}</b>${help ? esc(help) : ''}${retry}`;
+  box.classList.remove('hidden');
+}
+function ezHideProblem(slot) {
+  const box = $(EZ_T[slot].prob);
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+}
+
+/* ───────────────────────────── روشن/خاموش ───────────────────────────── */
+async function ezStart() {
+  if (ez.starting) return;
+  if (ez.running) return;
+  ez.starting = true;
+  ezSetButtons('starting');
+  ezResetDisplay();
+  const slots = ['A'];
+  if (!$('#ezTileB')?.classList.contains('hidden')) slots.push('B');
+  let ok = 0;
+  for (const slot of slots) {
+    if (await ezTileStart(slot)) ok += 1;
+  }
+  ez.starting = false;
+  ez.running = ok > 0;
+  ezSetButtons(ez.running ? 'running' : 'idle');
+  if (!ok) toast('دوربین روشن نشد — پیام داخل کادر دوربین را بخوانید', 'err');
+}
+
+async function ezTileStart(slot) {
+  const S = ezTiles[slot];
+  const T = EZ_T[slot];
+  const sel = $(T.sel);
+  if (!sel) return false;
+  const val = sel.value || 'webcam';
+  if (!val || val === 'none' || val === '__add') return false;
+  ezHideProblem(slot);
+  ezSetRes(slot, '');
+  S.kind = val.startsWith('cam:') ? 'cam' : 'webcam';
+  S.camId = S.kind === 'cam' ? Number(val.slice(4)) : null;
+  S.devId = val.startsWith('dev:') ? val.slice(4) : '';
+  S._wantDev = S.devId;
+  S._restarts = 0; S._restartAt = 0; S._nulls = 0; S._grabbedOnce = false;
+  ezSetLive(slot, 'در حال اتصال…', 'wait');
+
+  if (S.kind === 'cam') {
+    try {
+      await api(`/api/cameras/${S.camId}/start`, { method: 'POST' });
+    } catch (e) {
+      S.active = false;
+      ezSetLive(slot, 'وصل نشد', 'err');
+      ezProblem(slot, 'دوربین وصل نشد',
+        (humanErr(e) || '') + ' — آدرس و شبکهٔ دوربین را در «حالت کامل ← دوربین‌ها» بررسی کنید.', 'retry');
+      return false;
+    }
+    S.active = true;
+    S.backoff.ms = S.backoff.min = 600;
+    ezShowCamImage(slot, true);
+    S.lastEventId = await ezLatestEventIdFor(S.camId);
+    ezResetVotes('cam-' + S.camId);
+    ezStartHealth(slot);
+    setTimeout(() => ezCheckHealth(slot), 700);   // نشان «زنده» را سریع نشان بده
+    ezTileSchedule(slot);
+    return true;
+  }
+
+  /* ---- وب‌کم همین دستگاه ---- */
   const req = camRequirement();
   if (!req.ok || !navigator.mediaDevices?.getUserMedia) {
-    ezProblem('وب‌کم روی این آدرس کار نمی‌کند',
-      `برنامه را از http://localhost:8000 یا https باز کنید (نه از ${req.host}). مرورگرها روی آدرس IP اجازهٔ دوربین نمی‌دهند.`);
-    $('#ezStart').disabled = false;
-    return;
+    ezSetLive(slot, 'خاموش', '');
+    ezProblem(slot, 'وب‌کم روی این آدرس کار نمی‌کند',
+      `مرورگرها روی آدرس IP اجازهٔ دوربین نمی‌دهند. برنامه را از http://localhost:8000 یا https باز کنید (آدرس فعلی: ${req.host}).`, '');
+    return false;
   }
-  // اگر کاربر یک وب‌کم مشخص (از میان چند وب‌کم) انتخاب کرده باشد
-  const wantDev = val.startsWith('dev:') ? val.slice(4) : '';
-  ez._wantDev = wantDev;
-  ezSetLive('در حال باز کردن دوربین…', true);
   const slow = setTimeout(() => {
-    // مرورگر منتظر اجازهٔ کاربر است — به او بگوییم کجا را نگاه کند
-    ezProblem('مرورگر منتظر اجازهٔ دوربین است',
-      'بالای صفحه (نوار آدرس) روی آیکون دوربین یا 🔒 بزنید و «اجازه دادن» را انتخاب کنید. اگر پنجره‌ای باز نشد، یک بار F5 بزنید.');
-  }, 4000);
+    if (!S.active) ezProblem(slot, 'مرورگر منتظر اجازهٔ دوربین است',
+      'بالای صفحه روی آیکون دوربین یا 🔒 بزنید و «اجازه دادن» را انتخاب کنید؛ بعد یک بار F5.', '');
+  }, 4500);
   try {
-    const stream = await ezOpenUserCamera(wantDev);
+    const stream = await ezOpenUserCamera(S.devId);
     clearTimeout(slow);
-    ezHideProblem();
-    const video = $('#ezVideo');
-    video.srcObject = stream;
-    video.srcObject.__ezOwned = true;
-    video.classList.remove('hidden');
-    video.muted = true;
-    video.setAttribute('playsinline', '');
-    $('#ezVideoPh')?.classList.add('hidden');
-    try { await video.play(); } catch { /* autoplay may settle */ }
+    const vid = $(T.video);
+    if (!vid) return false;
+    vid.srcObject = stream;
+    vid.classList.remove('hidden');
+    vid.muted = true;
+    vid.setAttribute('playsinline', '');
+    $(T.img)?.classList.add('hidden');
+    $(T.ph)?.classList.add('hidden');
+    try { await vid.play(); } catch { /* autoplay ممکن است کمی بعد جا بیفتد */ }
     const track = stream.getVideoTracks()[0];
-    ez.active = true;
-    ezSetLive('زنده', true);
-    $('#ezStop').disabled = false;
-    ez.backoff.ms = ez.backoff.min; ez.backoff.errs = 0;
-    ezResetVotes(state.session);
-    ezSchedule();
-    const lbl = (track?.label || '').replace(/\s*\(.*?\)\s*$/, '');
-    toast(lbl ? `وب‌کم فعال شد (${lbl})` : 'وب‌کم فعال شد — خودرو را مقابل آن نگه دارید', 'ok');
-    ezLoadCams();            // برچسب دستگاه‌ها بعد از اجازه مشخص می‌شود
+    S.active = true;
+    S.backoff.ms = S.backoff.min; S.backoff.errs = 0;
+    ezSetLive(slot, 'زنده', 'on');
+    ezHideProblem(slot);
+    const gs = (track && track.getSettings && track.getSettings()) || {};
+    const showRes = () => {
+      const w = vid.videoWidth || gs.width || 0;
+      const h = vid.videoHeight || gs.height || 0;
+      ezSetRes(slot, w && h ? `${w}×${h}` : (track && track.label ? 'وب‌کم' : ''));
+    };
+    showRes();
+    setTimeout(() => { if (S.active) showRes(); }, 1200);   // ابعاد واقعی ویدیو کمی بعد آماده می‌شود
+    ezResetVotes(S.session);
+    ezTileSchedule(slot);
+    ezLoadCams();                        // برچسب دستگاه‌ها بعد از اجازه روشن می‌شود
+    return true;
   } catch (e) {
     clearTimeout(slow);
     const [title, help] = camErrText(e);
-    ezProblem(title, help);
-    ezSetLive('خاموش', false);
-    $('#ezStart').disabled = false;
+    ezSetLive(slot, 'خاموش', '');
+    ezProblem(slot, title, help, 'retry');
     logError('دوربین', title, (e && (e.name || e.message)) || String(e), 'webcam', help);
+    return false;
   }
 }
 
-/* باز کردن وب‌کم با زنجیرهٔ جایگزین: اگر محدودیت سخت‌گیرانه رد شد، ساده‌تر امتحان می‌کنیم
-   تا کاربر هیچ‌وقت با «وب‌کم باز نشد» تنها نماند. */
+async function ezTileStop(slot) {
+  const S = ezTiles[slot];
+  const T = EZ_T[slot];
+  S.active = false;
+  clearTimeout(S.timer); S.timer = null;
+  S.busy = false;
+  clearInterval(S._health); S._health = null;
+  ezCamImgStop(slot);
+  const vid = $(T.video);
+  if (vid) {
+    if (vid.srcObject) {
+      try { vid.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ }
+    }
+    vid.srcObject = null;
+    vid.classList.add('hidden');
+  }
+  const img = $(T.img);
+  if (img) { img.classList.add('hidden'); img.removeAttribute('src'); img.dataset.mode = ''; }
+  $(T.ph)?.classList.remove('hidden');
+  ezSetLive(slot, 'خاموش', '');
+  ezHideProblem(slot);
+  ezSetRes(slot, '');
+  if (S.kind === 'cam' && S.camId) {
+    try { await api(`/api/cameras/${S.camId}/stop`, { method: 'POST' }); } catch { /* */ }
+  }
+  S.kind = ''; S.camId = null;
+}
+
+async function ezStop(silent = false) {
+  await ezTileStop('A');
+  await ezTileStop('B');
+  ez.running = false;
+  ezResetDisplay();
+  ezSetButtons('idle');
+  if (!silent) toast('دوربین‌ها خاموش شدند');
+}
+
+function ez2Stop() { return ezTileStop('B'); }
+
+function ezRetry() {
+  const go = async () => { await ezStop(true); await ezStart(); };
+  go();
+}
+
+/* ───────────────────────────── دوربین IP: تصویر ───────────────────────────── */
+function ezCamImgStop(slot) {
+  const S = ezTiles[slot];
+  clearInterval(S._camImg); S._camImg = null;
+  clearTimeout(S._imgRetry); S._imgRetry = null;
+  clearTimeout(S._imgStall); S._imgStall = null;
+  const img = $(EZ_T[slot].img);
+  if (img) img.onerror = null;
+}
+
+function ezShowCamImage(slot, on) {
+  const S = ezTiles[slot];
+  const img = $(EZ_T[slot].img);
+  if (!on) {
+    ezCamImgStop(slot);
+    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); img.dataset.mode = ''; }
+    return;
+  }
+  if (!S.camId || !img) return;
+  img.classList.remove('hidden');
+  $(EZ_T[slot].ph)?.classList.add('hidden');
+  ezCamImgLive(img, S.camId, S, slot);
+}
+
+/* استریم MJPEG با بازگشت خودکار: اگر استریم قطع/بی‌حرکت شد، عکس تکی می‌گیریم و
+   هر ۱۵ ثانیه استریم را دوباره امتحان می‌کنیم (قبلاً بازگشت یک‌طرفه بود). */
+function ezCamImgLive(img, camId, S, slot) {
+  ezCamImgStop(slot);
+  const streamUrl = () => `/api/cameras/${camId}/stream?t=${Date.now()}`;
+  const snapUrl = () => `/api/cameras/${camId}/frame?t=${Date.now()}`;
+  const toSnap = () => {
+    if (!S.active) return;
+    if (S._imgMode === 'snap') return;
+    S._imgMode = 'snap';
+    img.onerror = null;
+    img.src = snapUrl();
+    clearInterval(S._camImg);
+    S._camImg = setInterval(() => {
+      if (!S.active || !img.isConnected) return;
+      img.src = snapUrl();
+    }, 800);
+    clearTimeout(S._imgRetry);
+    S._imgRetry = setTimeout(toStream, 15000);
+  };
+  const toStream = () => {
+    if (!S.active) return;
+    S._imgMode = 'stream';
+    clearInterval(S._camImg); S._camImg = null;
+    clearTimeout(S._imgRetry); S._imgRetry = null;
+    img.onerror = () => toSnap();
+    img.src = streamUrl();
+    clearTimeout(S._imgStall);
+    S._imgStall = setTimeout(() => { if (!img.naturalWidth) toSnap(); }, 7000);
+  };
+  toStream();
+}
+
+async function ezLatestEventIdFor(camId) {
+  try {
+    const rows = await api('/api/events?limit=1');
+    if (!rows || !rows.length) return 0;
+    if (!camId) return Number(rows[0].id) || 0;
+    const mine = rows.find((e) => Number(e.camera_id) === Number(camId));
+    return mine ? Number(mine.id) || 0 : 0;
+  } catch { return 0; }
+}
+
+function ezStartHealth(slot) {
+  const S = ezTiles[slot];
+  clearInterval(S._health);
+  S._health = setInterval(() => ezCheckHealth(slot), 3000);
+}
+
+async function ezCheckHealth(slot) {
+  const S = ezTiles[slot];
+  if (!S.active || S.kind !== 'cam' || !S.camId) return;
+  let st = null;
+  try { st = await api(`/api/cameras/${S.camId}/status`); } catch { return; }
+  if (!S.active) return;
+  const state_ = String((st && st.state) || 'stopped');
+  if (st && st.resolution) ezSetRes(slot, st.resolution);
+  if (state_ === 'live') {
+    ezSetLive(slot, 'زنده', 'on');
+    ezHideProblem(slot);
+    S._restarts = 0;
+    return;
+  }
+  if (state_ === 'connecting' || state_ === 'reconnecting') {
+    ezSetLive(slot, 'در حال اتصال…', 'wait');
+    return;
+  }
+  ezSetLive(slot, state_ === 'error' ? 'قطع شد' : 'متوقف', 'err');
+  const now = Date.now();
+  if (S._restarts < 5 && now - (S._restartAt || 0) > 8000) {
+    S._restartAt = now;
+    S._restarts += 1;
+    try { await api(`/api/cameras/${S.camId}/start`, { method: 'POST' }); } catch { /* */ }
+    return;
+  }
+  if (S._restarts >= 5) {
+    ezProblem(slot, 'ارتباط با دوربین برقرار نشد',
+      (st && st.last_error) ? String(st.last_error) : 'آدرس، شبکه یا روشن‌بودن دوربین را بررسی کنید.', 'retry');
+  }
+}
+
+/* ───────────────────────────── حلقهٔ فریم ───────────────────────────── */
+function ezTileGrab(slot) {
+  const video = $(EZ_T[slot].video);
+  if (!video || !video.videoWidth) return null;
+  const MAXW = 960;                       // موتور روی ۳۲۰ کار می‌کند؛ بزرگ‌تر سودی ندارد
+  const scale = Math.min(1, MAXW / video.videoWidth);
+  const w = Math.round(video.videoWidth * scale);
+  const h = Math.round(video.videoHeight * scale);
+  const key = slot === 'B' ? '_canvasB' : '_canvasA';
+  if (!ez[key]) ez[key] = document.createElement('canvas');
+  const c = ez[key];
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  try {
+    c.getContext('2d').drawImage(video, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.85);
+  } catch { return null; }
+}
+
+function ezTileSchedule(slot) {
+  const S = ezTiles[slot];
+  clearTimeout(S.timer);
+  S.timer = null;
+  if (!S.active || !state.simple) return;
+  const wait = document.hidden ? 1500 : S.backoff.ms;
+  S.timer = setTimeout(async () => { await ezTileTick(slot); ezTileSchedule(slot); }, wait);
+}
+
+async function ezTileTick(slot) {
+  const S = ezTiles[slot];
+  if (!S.active || S.busy || !state.simple || document.hidden) return;
+
+  if (S.kind === 'cam') {
+    try { await ezPollIpCamera(slot); } catch { /* شبکه لرزید؛ نوبت بعد */ }
+    return;
+  }
+
+  S.busy = true;
+  const t0 = performance.now();
+  try {
+    const b64 = ezTileGrab(slot);
+    if (!b64) {
+      // چند فریم خالی پشت سر هم = ترک وب‌کم مرده؛ خودمان دوباره بازش می‌کنیم
+      if (S._grabbedOnce && (S._nulls = (S._nulls || 0) + 1) >= 4) {
+        S._nulls = 0;
+        await ezReopenWebcam(slot);
+      }
+      return;
+    }
+    S._grabbedOnce = true; S._nulls = 0;
+    const out = await sendFrame(b64, {
+      mode: 'live',
+      camera: slot === 'B' ? 'وب‌کم دوم' : 'وب‌کم این دستگاه',
+      session: S.session,
+      timeoutMs: 15000,
+    });
+    S.backoff.errs = 0;
+    ezRender(out, slot);
+  } catch (e) {
+    S.backoff.errs += 1;
+    if (S.backoff.errs === 4) {
+      ezProblem(slot, 'ارتباط با سامانه قطع است',
+        'پنجرهٔ برنامه (run.bat) باید باز بماند؛ بعد از وصل‌شدن، صفحه را با F5 تازه کنید.', '');
+    }
+  } finally {
+    S.busy = false;
+  }
+  const took = Math.max(0, performance.now() - t0);
+  const period = Math.max(520, Math.min(2000, took * 1.12));
+  S.backoff.ms = Math.max(120, period - took);
+}
+
+function ezResetVotes(session) {
+  try {
+    const fd = new FormData();
+    fd.append('session', session);
+    fetch('/api/stream/reset', { method: 'POST', body: fd }).catch(() => {});
+  } catch { /* بی‌صدا */ }
+}
+
+async function ezReopenWebcam(slot) {
+  const S = ezTiles[slot];
+  const vid = $(EZ_T[slot].video);
+  if (!vid || !S.active || S.kind === 'cam') return;
+  try {
+    if (vid.srcObject) {
+      try { vid.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ }
+      vid.srcObject = null;
+    }
+    const stream = await ezOpenUserCamera(S._wantDev || '');
+    vid.srcObject = stream;
+    vid.classList.remove('hidden');
+    vid.muted = true;
+    vid.setAttribute('playsinline', '');
+    try { await vid.play(); } catch { /* */ }
+    ezSetLive(slot, 'زنده', 'on');
+    ezHideProblem(slot);
+  } catch (e) {
+    logError(slot === 'B' ? 'دوربین دوم' : 'دوربین', 'باز کردن مجدد وب‌کم ممکن نشد',
+      (e && (e.name || e.message)) || String(e), 'webcam_reopen');
+    ezSetLive(slot, 'قطع شد', 'err');
+  }
+}
+
+/* وب‌کم با زنجیرهٔ جایگزین: اگر محدودیت سخت رد شد، ساده‌تر امتحان می‌کنیم. */
 async function ezOpenUserCamera(deviceId = '') {
   const md = navigator.mediaDevices;
   const tries = deviceId
@@ -2539,512 +2924,78 @@ async function ezOpenUserCamera(deviceId = '') {
   let lastErr = null;
   for (const c of tries) {
     try { return await md.getUserMedia(c); }
-    catch (e) { lastErr = e;
-      // این دو خطا با ساده‌تر کردن محدودیت درست نمی‌شوند: اجازه یا نبودِ دستگاه
-      if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError', 'NotFoundError', 'DevicesNotFoundError'].includes(e && e.name)) throw e;
+    catch (e) {
+      lastErr = e;
+      // این خطاها با ساده‌ترکردن محدودیت درست نمی‌شوند
+      if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError',
+           'NotFoundError', 'DevicesNotFoundError'].includes(e && e.name)) throw e;
     }
   }
   throw lastErr || new Error('وب‌کم باز نشد');
 }
 
-/* برای دوربین IP: تصویر زنده از فریم ورکر (هر ~۷۰۰ms تازه می‌شود) */
-/* تصویر زندهٔ دوربین IP در حالت ساده: استریم MJPEG؛ اگر استریم قطع شد خودکار
-   به عکس تکی برمی‌گردد تا تصویر هیچ‌وقت یخ نزند. S شیء ez یا ez2 است. */
-function ezCamImgLive(img, camId, S) {
-  if (!img || !camId) return;
-  clearInterval(S._camImg);
-  img.dataset.fb = '';
-  if (!img.src || !img.src.endsWith('/stream')) img.src = `/api/cameras/${camId}/stream`;
-  img.onerror = () => {
-    if (img.dataset.fb === '1' || !img.isConnected) return;
-    img.dataset.fb = '1';
-    const snap = () => { if (img.isConnected) img.src = `/api/cameras/${camId}/frame?t=${Date.now()}`; };
-    snap();
-    S._camImg = setInterval(snap, 700);
+/* ───────────────────────── دوربین IP: رویدادها ───────────────────────── */
+async function ezOwners() {
+  if (ez._owners && (Date.now() - ez._ownersAt) < 20000) return ez._owners;
+  try {
+    const rows = await api('/api/vehicles');
+    const map = {};
+    (rows || []).forEach((v) => { map[v.plate_key] = v; });
+    ez._owners = map; ez._ownersAt = Date.now();
+    return map;
+  } catch { return ez._owners || {}; }
+}
+
+function ezEventToOut(row, owners) {
+  const v = (owners && owners[row.plate_key]) || null;
+  const resident = (v && row.status === 1) ? {
+    id: v.resident_id, full_name: v.resident_name || '', unit: v.unit || '',
+    photo: v.resident_photo || '', phone: v.resident_phone || '',
+    role: v.resident_role || 'resident',
+  } : null;
+  const d = {
+    status: row.status, status_text: row.status_text || '', allowed: row.status === 1,
+    reason: row.reason || '', direction: row.direction || '', key: row.plate_key || '',
+    plate: row.plate_display || row.plate_key || '', duplicate: false,
+    duration_minutes: row.duration_minutes, resident,
+    event_id: row.id, confidence: row.confidence, camera: row.camera,
+  };
+  return {
+    decision: d, plate: d.plate, canonical: d.key, plate_conf: row.confidence,
+    read: { status: 'confirmed', reason: row.reason || '', score: row.confidence },
+    car_photo: row.frame || null,
+    owner_photo: resident ? resident.photo : null,
   };
 }
 
-function ezShowCamImage(on) {
-  if (!ez.camId) return;
-  const box = $('#ezVideoBox');
-  if (!box) return;
-  let img = $('#ezCamImg');
-  if (on) {
-    if (!img) {
-      img = document.createElement('img');
-      img.id = 'ezCamImg'; img.alt = '';
-      box.appendChild(img);
-    }
-    img.classList.remove('hidden');
-    $('#ezVideoPh')?.classList.add('hidden');
-    ezCamImgLive(img, ez.camId, ez);
-    api('/api/cameras').then((cams) => {
-      const c = (cams || []).find((x) => Number(x.id) === Number(ez.camId));
-      if (c) {
-        $('#ezCamTitle').textContent = c.name || 'دوربین';
-        const st = (c.status || {}).state;
-        ezSetLive(st === 'live' ? 'زنده' : st === 'error' ? 'وصل نشد' : 'در حال اتصال…', st === 'live');
-        if (st === 'error') ezProblem('دوربین وصل نشد', 'آدرس دوربین و شبکه را بررسی کنید (تنظیمات ← دوربین‌ها).');
-      }
-    }).catch(() => {});
-  } else {
-    clearInterval(ez._camImg);
-    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); img.dataset.fb = ''; }
-  }
+async function ezPollIpCamera(slot) {
+  const S = ezTiles[slot];
+  if (!S.active || S.kind !== 'cam' || !S.camId) return;
+  const after = Number(S.lastEventId || 0);
+  const rows = await api(after ? `/api/events?limit=20&after_id=${after}` : '/api/events?limit=20');
+  if (!S.active) return;
+  const mine = (rows || []).filter((e) => Number(e.camera_id) === Number(S.camId));
+  if (!mine.length) return;
+  const top = mine[0];                       // تازه‌ترین اول
+  S.lastEventId = Math.max(after, Number(top.id) || 0);
+  const owners = await ezOwners();
+  if (!S.active) return;
+  ezRender(ezEventToOut(top, owners), slot);
+  loadEasyHistory();
 }
 
-async function ezLatestEventId() {
-  try {
-    const rows = await api('/api/events?limit=1');
-    return rows.length ? Number(rows[0].id) : 0;
-  } catch { return 0; }
-}
-
-/* دوربین IP: تصمیم‌ها را ورکر می‌سازد؛ ما فقط آخرین رویداد تازه را نشان می‌دهیم */
-async function ezPollIpCamera() {
-  if (!ez.active || !ez.camId) return;
-  try {
-    const rows = await api('/api/events?limit=8');
-    const top = (rows || []).find((e) => !ez.camId || Number(e.camera_id) === Number(ez.camId));
-    if (top && Number(top.id) !== Number(ez.lastEventId || 0)) {
-      ez.lastEventId = Number(top.id);
-      let owner = null;
-      if (top.status === 1) {
-        try {
-          const vs = await api('/api/vehicles');
-          const v = vs.find((x) => x.plate_key === top.plate_key);
-          if (v && v.resident_name) owner = { full_name: v.resident_name, unit: v.unit || '' };
-        } catch { /* */ }
-      }
-      ezRender({
-        decision: {
-          status: top.status, status_text: top.status_text, allowed: top.status === 1,
-          reason: top.reason || '', direction: top.direction, key: top.plate_key,
-          plate: top.plate_display || top.plate_key, duplicate: false,
-          duration_minutes: top.duration_minutes, resident: owner,
-        },
-        plate: top.plate_display || top.plate_key,
-        canonical: top.plate_key,
-        read: { status: 'confirmed', reason: top.reason || '' },
-      });
-      loadEasyHistory();
-    } else if (!top) {
-      ezVerdict('idle', '◌', 'در انتظار خودرو', 'خودرو را مقابل دوربین نگه دارید');
-    }
-  } catch { /* بی‌صدا */ }
-}
-
-async function ezStop(silent = false) {
-  ez.active = false;
-  clearTimeout(ez.timer); ez.timer = null; ez.busy = false;
-  ezHoldClear(); ez._rsig = ''; ez._soundKey = ''; ez._grabbedOnce = false; ez._nulls = 0;
-  const val = $('#ezCamSel')?.value || 'webcam';
-  if (ez.camId) {
-    try { await api(`/api/cameras/${ez.camId}/stop`, { method: 'POST' }); } catch { /* */ }
-  }
-  if (state.webcamActive) stopCamFeed(true);
-  clearInterval(ez._camImg);
-  ezShowCamImage(false);
-  const eV = $('#ezVideo');
-  if (eV) { if (eV.srcObject) { try { eV.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ } } eV.srcObject = null; eV.classList.add('hidden'); }
-  $('#ezVideoPh')?.classList.remove('hidden');
-  $('#ezVideoPh')?.classList.remove('hidden');
-  ezSetLive('خاموش', false);
-  if ($('#ezStart')) $('#ezStart').disabled = false;
-  if ($('#ezStop')) $('#ezStop').disabled = true;
-  if (!silent) toast('دوربین خاموش شد');
-}
-
-function ezSetLive(txt, on) {
-  const el = $('#ezLiveTxt'); if (el) el.textContent = txt;
-  $('#ezLive')?.classList.toggle('on', !!on);
-}
-
-function ezProblem(title, help) {
-  const box = $('#ezCamProblem');
-  if (!box) return;
-  box.innerHTML = `<b>${esc(title)}</b><br>${esc(help || '')}`;
-  box.classList.remove('hidden');
-}
-function ezHideProblem() { $('#ezCamProblem')?.classList.add('hidden'); }
-
-/* ————————————————————— حلقهٔ گرفتن فریم ————————————————————— */
-function ezGrab() {
-  // اگر دوربین IP زنده در حالت کامل گرفته می‌شود، تصویر همان دوربین است
-  if (ez.camId) return null;
-  if (document.hidden) return null;            // تب پشت‌زمینه است → بی‌خودی CPU نسوزان
-  const video = $('#ezVideo');
-  if (!video || !video.videoWidth) return null;
-  // کوچک‌سازی به حداکثر ۹۶۰ پیکسل عرض: موتور تشخیص روی ۳۲۰ کار می‌کند، پس
-  // تصویر بزرگ‌تر هیچ سودی ندارد و فقط مرورگر را کند می‌کند (v1.9.1).
-  const MAXW = 960;
-  const scale = Math.min(1, MAXW / video.videoWidth);
-  const w = Math.round(video.videoWidth * scale);
-  const h = Math.round(video.videoHeight * scale);
-  if (!ez._canvas) ez._canvas = document.createElement('canvas');
-  const c = ez._canvas;
-  if (c.width !== w) { c.width = w; c.height = h; }
-  c.getContext('2d').drawImage(video, 0, 0, w, h);
-  return c.toDataURL('image/jpeg', 0.85);
-}
-
-function ezSchedule() {
-  clearTimeout(ez.timer);
-  ez.timer = null;
-  if (!ez.active || !state.simple) return;
-  if (document.hidden) { ez.timer = setTimeout(ezSchedule, 1500); return; }
-  ez.timer = setTimeout(async () => { await ezTick(); ezSchedule(); }, ez.backoff.ms);
-}
-
-/* ————————————————————— v1.10.1: بازیابی خودکار حلقه و وب‌کم ————————————————————— */
-/* پاک‌کردن بافر رأی‌گیری سرور برای یک session (شروع تازه هنگام روشن‌شدن دوربین) */
-function ezResetVotes(session) {
-  try {
-    const fd = new FormData(); fd.append('session', session);
-    fetch('/api/stream/reset', { method: 'POST', body: fd }).catch(() => {});
-  } catch { /* بی‌صدا */ }
-}
-
-/* اگر ترک وب‌کم بمیرد (خواب/قطع USB)، گرفتن فریم برای همیشه null می‌شود و
-   تشخیص تا ری‌استارت دستی گیر می‌کرد؛ اینجا استریم را خودمان دوباره باز می‌کنیم. */
-async function ezReopenWebcam(slot) {
-  const isB = slot === 'B';
-  const S = isB ? ez2 : ez;
-  const vid = $(isB ? '#ezVideo2' : '#ezVideo');
-  if (!vid || !S.active) return;
-  try {
-    if (vid.srcObject) { try { vid.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ } vid.srcObject = null; }
-    const stream = await ezOpenUserCamera(S._wantDev || '');
-    vid.srcObject = stream;
-    vid.srcObject.__ezOwned = true;
-    vid.classList.remove('hidden');
-    vid.muted = true;
-    vid.setAttribute('playsinline', '');
-    try { await vid.play(); } catch { /* autoplay may settle */ }
-    if (isB) ez2SetLive('زنده', true); else ezSetLive('زنده', true);
-  } catch (e) {
-    try { logError(isB ? 'دوربین دوم' : 'دوربین', 'باز کردن مجدد وب‌کم ممکن نشد', (e && (e.name || e.message)) || String(e), 'webcam_reopen'); } catch { /* */ }
-  }
-}
-
-async function ezTick() {
-  if (!ez.active || ez.busy || !state.simple) return;
-  ez.busy = true;
-  const t0 = performance.now();
-  try {
-    if (ez.camId) {
-      // دوربین IP: ورکر خودش تشخیص می‌دهد؛ ما فقط نتیجهٔ تازه را نشان می‌دهیم
-      ez.backoff.errs = 0;
-      await ezPollIpCamera();
-      return;
-    }
-    const b64 = ezGrab();
-    if (!b64) {
-      // v1.10.1 — چند فریم خالی پشت سر هم یعنی ترک وب‌کم مرده است؛ خودکار
-      // دوباره بازش کن به‌جای این‌که تشخیص تا ری‌استارت دستی گیر کند
-      if (ez._grabbedOnce && (ez._nulls = (ez._nulls || 0) + 1) >= 4) { ez._nulls = 0; await ezReopenWebcam('A'); }
-      ez.busy = false; return;
-    }
-    ez._grabbedOnce = true; ez._nulls = 0;
-    // در حالت ساده همیشه وب‌کمِ همین دستگاه است؛ نامش را صریح می‌فرستیم تا اگر
-    // منوی حالت کامل روی یک دوربین IP مانده بود، رخداد به نام اشتباه ثبت نشود.
-    const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم این دستگاه', timeoutMs: 12000 });
-    ez.backoff.errs = 0;
-    ezRender(out);
-  } catch (e) {
-    ez.backoff.errs += 1;
-    if (ez.backoff.errs === 4) ezProblem('ارتباط با سامانه قطع است', 'برنامه را باز نگه دارید و صفحه را تازه کنید (F5).');
-  } finally {
-    ez.busy = false;
-  }
-  const took = performance.now() - t0;
-  // v1.2.0 — ددلاین مثل حلقهٔ اصلی: فاصله = دورهٔ هدف منهای زمان پردازش (نه جمع آن‌ها)
-  const period = Math.min(ez.backoff.max, Math.max(ez.backoff.min, took * 1.1));
-  ez.backoff.ms = Math.max(0, period - took);
-}
-
-/* ————————————————————— نمایش نتیجه ————————————————————— */
-/* ————————————————————— دوربین دوم (v1.10.0) —————————————————————
-   حالت ساده حالا با دو دوربین هم‌زمان کار می‌کند: کاشی دوم کنار اولی، هر کدام
-   حلقهٔ خودش را دارد (وب‌کم دوم با session جدا برای رأی‌گیری مستقل، یا دوربین
-   IP با پولِ رویدادهای خودش)؛ نتیجه مثل قبل در کارت نتیجهٔ مشترک نشان داده
-   می‌شود و روی هر کاشی آخرین پلاک خودش هم نوشته می‌شود. */
-const ez2 = {
-  active: false,
-  camId: null,            // دوربین IP انتخاب‌شده برای کاشی دوم (null = وب‌کم)
-  busy: false,
-  timer: null,
-  backoff: { ms: 400, min: 400, max: 1400, errs: 0 },
-  session: 'ez2-' + Math.random().toString(36).slice(2, 9),
-  lastEventId: 0,
-};
-
-function ezSyncDual(on) {
-  const wrap = $('#ezCams'); if (!wrap) return;
-  const sel2 = $('#ezCamSel2');
-  const want = on !== undefined ? !!on
-    : !!((sel2 && sel2.value && sel2.value !== 'none') || ez2.active || ez2.camId);
-  wrap.classList.toggle('dual', want);
-  $('#ezTileB')?.classList.toggle('hidden', !want);
-  $('#ezAddCam2')?.classList.toggle('hidden', want);
-}
-
-function ezTileLast(slot, out) {
-  const el = $(slot === 'B' ? '#ezLastB' : '#ezLastA');
-  if (!el || !out) return;
-  const d = out.decision || null;
-  let txt = '', cls = 'idle';
-  if (d) {
-    txt = d.plate || out.plate || d.key || '';
-    cls = d.status === 1 ? 'ok' : d.status === 0 ? 'bad' : 'warn';
-  } else if (out.plate || out.canonical) {
-    txt = out.plate || out.canonical;
-  }
-  if (!txt) { el.classList.add('hidden'); return; }
-  el.textContent = txt;
-  el.className = 'ez-tile-last ' + cls;
-}
-
-function ez2SetLive(txt, on) {
-  const el = $('#ezLiveTxt2'); if (el) el.textContent = txt;
-  $('#ezLive2')?.classList.toggle('on', !!on);
-}
-
-function ez2Problem(title, help) {
-  const box = $('#ezCamProblem2'); if (!box) return;
-  box.innerHTML = `<b>${esc(title)}</b><br>${esc(help || '')}`;
-  box.classList.remove('hidden');
-}
-function ez2HideProblem() { $('#ezCamProblem2')?.classList.add('hidden'); }
-
-async function ez2LatestEventIdFor(camId) {
-  try {
-    const rows = await api('/api/events?limit=10');
-    const row = (rows || []).find((e) => Number(e.camera_id) === Number(camId));
-    return row ? Number(row.id) : 0;
-  } catch { return 0; }
-}
-
-async function ez2Start() {
-  const val = $('#ezCamSel2')?.value || 'none';
-  ez2HideProblem();
-  ezHoldClear(); ez._rsig = ''; ez._soundKey = '';   // v1.10.1: slate clean on every (re)start
-  if (!val || val === 'none') {
-    ez2Problem('دوربین دوم انتخاب نشده', 'از منوی بالای کاشی دوم یک دوربین انتخاب کنید.');
-    return;
-  }
-  ezSyncDual(true);
-  $('#ezStart2').disabled = true;
-  if (val.startsWith('cam:')) {
-    const id = Number(val.slice(4));
-    ez2.camId = id;
-    try {
-      await api(`/api/cameras/${id}/start`, { method: 'POST' });
-      ez2.active = true;
-      ez2SetLive('در حال اتصال…', true);
-      $('#ezStop2').disabled = false;
-      ez2ShowCamImage(true);
-      ez2.lastEventId = await ez2LatestEventIdFor(id);
-      ezResetVotes('cam-' + id);
-      ez2Schedule();
-    } catch (e) {
-      ez2.active = false;
-      ez2Problem('دوربین دوم وصل نشد', humanErr(e));
-      $('#ezStart2').disabled = false;
-      logError('دوربین دوم', 'روشن کردن دوربین دوم ممکن نشد', (e && e.message) || String(e), 'cam2_connect');
-    }
-    return;
-  }
-  // ---- وب‌کم دوم همین دستگاه ----
-  ez2.camId = null;
-  const req = camRequirement();
-  if (!req.ok || !navigator.mediaDevices?.getUserMedia) {
-    ez2Problem('وب‌کم دوم روی این آدرس کار نمی‌کند',
-      `برنامه را از http://localhost:8000 یا https باز کنید (نه از ${req.host}).`);
-    $('#ezStart2').disabled = false;
-    return;
-  }
-  const wantDev = val.startsWith('dev:') ? val.slice(4) : '';
-  ez2._wantDev = wantDev;
-  ez2SetLive('در حال باز کردن دوربین…', true);
-  try {
-    const stream = await ezOpenUserCamera(wantDev);
-    ez2HideProblem();
-    const video = $('#ezVideo2');
-    video.srcObject = stream;
-    video.srcObject.__ezOwned = true;
-    video.classList.remove('hidden');
-    video.muted = true;
-    video.setAttribute('playsinline', '');
-    $('#ezVideoPh2')?.classList.add('hidden');
-    try { await video.play(); } catch { /* autoplay may settle */ }
-    ez2.active = true;
-    ez2SetLive('زنده', true);
-    $('#ezStop2').disabled = false;
-    ez2.backoff.ms = ez2.backoff.min; ez2.backoff.errs = 0;
-    ezResetVotes(ez2.session);
-    ez2Schedule();
-    toast('دوربین دوم فعال شد', 'ok');
-  } catch (e) {
-    const [title, help] = camErrText(e);
-    ez2Problem(title, help);
-    ez2SetLive('خاموش', false);
-    $('#ezStart2').disabled = false;
-    logError('دوربین دوم', title, (e && (e.name || e.message)) || String(e), 'webcam2', help);
-  }
-}
-
-/* تصویر زندهٔ دوربین IP دوم (کاشی B) — مثل کاشی اول، از فریم ورکر سرور */
-function ez2ShowCamImage(on) {
-  if (!ez2.camId) return;
-  const box = $('#ezVideoBox2'); if (!box) return;
-  let img = $('#ezCamImg2');
-  if (on) {
-    if (!img) {
-      img = document.createElement('img');
-      img.id = 'ezCamImg2'; img.alt = '';
-      box.appendChild(img);
-    }
-    img.classList.remove('hidden');
-    $('#ezVideoPh2')?.classList.add('hidden');
-    ezCamImgLive(img, ez2.camId, ez2);
-    api('/api/cameras').then((cams) => {
-      const c = (cams || []).find((x) => Number(x.id) === Number(ez2.camId));
-      if (c) {
-        $('#ezCamTitle2').textContent = c.name || 'دوربین دوم';
-        const st = (c.status || {}).state;
-        ez2SetLive(st === 'live' ? 'زنده' : st === 'error' ? 'وصل نشد' : 'در حال اتصال…', st === 'live');
-        if (st === 'error') ez2Problem('دوربین دوم وصل نشد', 'آدرس دوربین و شبکه را بررسی کنید (تنظیمات ← دوربین‌ها).');
-      }
-    }).catch(() => {});
-  } else {
-    clearInterval(ez2._camImg);
-    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); img.dataset.fb = ''; }
-  }
-}
-
-/* دوربین IP دوم: فقط رویدادهای همین دوربین به کارت نتیجه می‌رسد */
-async function ez2PollIpCamera() {
-  if (!ez2.active || !ez2.camId) return;
-  try {
-    const rows = await api('/api/events?limit=8');
-    const top = (rows || []).find((e) => Number(e.camera_id) === Number(ez2.camId));
-    if (top && Number(top.id) !== Number(ez2.lastEventId || 0)) {
-      ez2.lastEventId = Number(top.id);
-      let owner = null;
-      if (top.status === 1) {
-        try {
-          const vs = await api('/api/vehicles');
-          const v = vs.find((x) => x.plate_key === top.plate_key);
-          if (v && v.resident_name) owner = { full_name: v.resident_name, unit: v.unit || '' };
-        } catch { /* */ }
-      }
-      ezRender({
-        decision: {
-          status: top.status, status_text: top.status_text, allowed: top.status === 1,
-          reason: top.reason || '', direction: top.direction, key: top.plate_key,
-          plate: top.plate_display || top.plate_key, duplicate: false,
-          duration_minutes: top.duration_minutes, resident: owner,
-        },
-        plate: top.plate_display || top.plate_key,
-        canonical: top.plate_key,
-        read: { status: 'confirmed', reason: top.reason || '' },
-      }, 'B');
-      loadEasyHistory();
-    }
-  } catch { /* بی‌صدا */ }
-}
-
-async function ez2Stop(silent = false) {
-  ez2.active = false;
-  clearTimeout(ez2.timer); ez2.timer = null; ez2.busy = false;
-  ezHoldClear(); ez._rsig = ''; ez._soundKey = ''; ez2._grabbedOnce = false; ez2._nulls = 0;
-  if (ez2.camId) {
-    try { await api(`/api/cameras/${ez2.camId}/stop`, { method: 'POST' }); } catch { /* */ }
-  }
-  clearInterval(ez2._camImg);
-  ez2ShowCamImage(false);
-  const eV = $('#ezVideo2');
-  if (eV) { if (eV.srcObject) { try { eV.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ } } eV.srcObject = null; eV.classList.add('hidden'); }
-  $('#ezVideoPh2')?.classList.remove('hidden');
-  ez2SetLive('خاموش', false);
-  if ($('#ezStart2')) $('#ezStart2').disabled = false;
-  if ($('#ezStop2')) $('#ezStop2').disabled = true;
-  if (!silent) toast('دوربین دوم خاموش شد');
-}
-
-function ez2Grab() {
-  if (ez2.camId) return null;
-  if (document.hidden) return null;
-  const video = $('#ezVideo2');
-  if (!video || !video.videoWidth) return null;
-  const MAXW = 960;
-  const scale = Math.min(1, MAXW / video.videoWidth);
-  const w = Math.round(video.videoWidth * scale);
-  const h = Math.round(video.videoHeight * scale);
-  if (!ez2._canvas) ez2._canvas = document.createElement('canvas');
-  const c = ez2._canvas;
-  if (c.width !== w) { c.width = w; c.height = h; }
-  c.getContext('2d').drawImage(video, 0, 0, w, h);
-  return c.toDataURL('image/jpeg', 0.85);
-}
-
-function ez2Schedule() {
-  clearTimeout(ez2.timer);
-  ez2.timer = null;
-  if (!ez2.active || !state.simple) return;
-  if (document.hidden) { ez2.timer = setTimeout(ez2Schedule, 1500); return; }
-  ez2.timer = setTimeout(async () => { await ez2Tick(); ez2Schedule(); }, ez2.backoff.ms);
-}
-
-async function ez2Tick() {
-  if (!ez2.active || ez2.busy || !state.simple) return;
-  ez2.busy = true;
-  const t0 = performance.now();
-  try {
-    if (ez2.camId) {
-      ez2.backoff.errs = 0;
-      await ez2PollIpCamera();
-      return;
-    }
-    const b64 = ez2Grab();
-    if (!b64) {
-      if (ez2._grabbedOnce && (ez2._nulls = (ez2._nulls || 0) + 1) >= 4) { ez2._nulls = 0; await ezReopenWebcam('B'); }
-      ez2.busy = false; return;
-    }
-    ez2._grabbedOnce = true; ez2._nulls = 0;
-    const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم دوم', session: ez2.session, timeoutMs: 12000 });
-    ez2.backoff.errs = 0;
-    ezRender(out, 'B');
-  } catch (e) {
-    ez2.backoff.errs += 1;
-    if (ez2.backoff.errs === 4) ez2Problem('ارتباط با سامانه قطع است', 'برنامه را باز نگه دارید و صفحه را تازه کنید (F5).');
-  } finally {
-    ez2.busy = false;
-  }
-  const took = performance.now() - t0;
-  const period = Math.min(ez2.backoff.max, Math.max(ez2.backoff.min, took * 1.1));
-  ez2.backoff.ms = Math.max(0, period - took);
-}
-
-/* ————————————————————— تمام‌صفحهٔ حالت ساده (v1.10.0) ————————————————————— */
-function ezToggleFullscreen() {
-  try {
-    if (document.fullscreenElement) { document.exitFullscreen(); return; }
-    const p = document.documentElement.requestFullscreen?.();
-    if (p && p.catch) p.catch(() => toast('تمام‌صفحه در این مرورگر ممکن نشد', 'err'));
-  } catch { /* بی‌صدا */ }
-}
-
-function ezSyncFullBtn() {
-  const b = $('#ezFull'); if (!b) return;
-  b.textContent = document.fullscreenElement ? '⛶ خروج از تمام‌صفحه' : '⛶ تمام‌صفحه';
+/* ───────────────────────────── نمایش نتیجه ───────────────────────────── */
+function ezPanel(state_) {
+  const card = $('#ezVerdictCard');
+  if (card) card.dataset.state = state_ || 'idle';
+  $('#ezGuide')?.classList.toggle('hidden', (state_ || 'idle') !== 'idle');
 }
 
 function ezVerdict(cls, icon, big, sub) {
-  const v = $('#ezVerdict'); if (!v) return;
+  const v = $('#ezVerdict');
+  if (!v) return;
   const sig = `${cls}|${icon}|${big}|${sub || ''}`;
-  if (ez._vsig === sig) return;                 // هیچ تغییری نیست → دست به DOM نزن
+  if (ez._vsig === sig) return;
   ez._vsig = sig;
   v.className = 'ez-verdict ' + cls;
   const ic = $('#ezIcon'); if (ic) ic.textContent = icon;
@@ -3052,63 +3003,44 @@ function ezVerdict(cls, icon, big, sub) {
   const sb = $('#ezSub'); if (sb) sb.innerHTML = sub || '';
 }
 
-/* ————————————————————— v1.9.2: «چند ثانیه صبر» —————————————————————
-   وقتی پلاک تأیید شد، تصمیم روی صفحه می‌ماند تا کاربر فرصت کند نام مالک، عکس،
-   دقت تشخیص و وضعیت را ببیند. در این مدت دوربین خاموش نمی‌شود و فریم‌ها رأی‌گیری
-   می‌شوند، ولی تصمیم تازه‌ای نمایش داده نمی‌شود؛ اگر پلاکِ *متفاوت* بیاید،
-   انتظار کوتاه می‌شود (hold_skip_on_new_plate).                          */
-function ezHoldActive() {
-  return !!(ez.hold && ez.hold.until > Date.now());
+function ezShowPlate(plateText) {
+  const wrap = $('#ezPlateWrap');
+  if (!wrap) return;
+  if (!plateText) { wrap.classList.add('hidden'); ez._psig = ''; return; }
+  if (ez._psig === plateText) { wrap.classList.remove('hidden'); return; }
+  ez._psig = plateText;
+  wrap.classList.remove('hidden');
+  $('#ezPlate').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(plateText, { size: '' })}
+    <div class="plate-caption">پلاک خوانده‌شده</div></div>`;
 }
 
-function ezHoldClear() {
-  if (ez.hold) {
-    clearTimeout(ez.hold.timer);
-    clearInterval(ez.hold.raf);
-    ez.hold = null;
+function ezTileLast(slot, out) {
+  const el = $(EZ_T[slot].last);
+  if (!el || !out) return;
+  const d = out.decision || null;
+  let txt = '';
+  let cls = '';
+  if (d) {
+    txt = d.plate || out.plate || d.key || '';
+    cls = d.status === 1 ? 'ok' : d.status === 0 ? 'bad' : 'warn';
+  } else if (out.plate || out.canonical) {
+    txt = out.plate || out.canonical;
   }
-  $('#ezHold')?.classList.add('hidden');
+  if (!txt) { el.className = 'ez-last hidden'; el.textContent = ''; return; }
+  el.textContent = txt;
+  el.className = 'ez-last' + (cls ? ' ' + cls : '');
 }
 
-function ezHoldStart(key) {
-  const secs = Number(ez.holdCfg.seconds) || 0;
-  if (secs <= 0) { ezHoldClear(); return; }
-  ezHoldClear();
-  const until = Date.now() + secs * 1000;
-  ez.hold = { until, key: key || '', timer: null, raf: null };
-  const box = $('#ezHold');
-  if (box) box.classList.remove('hidden');
-  const fill = $('#ezHoldFill');
-  const txt = $('#ezHoldTxt');
-  const paint = () => {
-    if (!ez.hold) return;
-    const left = Math.max(0, ez.hold.until - Date.now());
-    const ratio = secs > 0 ? left / (secs * 1000) : 0;
-    if (fill) fill.style.transform = `scaleX(${ratio})`;
-    if (txt) txt.textContent = left > 0
-      ? `نتیجه ${fa(Math.ceil(left / 1000))} ثانیه روی صفحه می‌ماند`
-      : 'آمادهٔ خودروی بعدی';
-  };
-  paint();
-  ez.hold.raf = setInterval(paint, 150);
-  ez.hold.timer = setTimeout(() => { ezHoldClear(); ezReadyForNext(); }, secs * 1000);
+function ezPlayFor(status_, key) {
+  const ev = (ez.lastOut && ez.lastOut.decision && ez.lastOut.decision.event_id) || 0;
+  const k = `${status_}|${ev}|${key || ''}`;
+  if (ez._soundKey === k) return;
+  ez._soundKey = k;
+  try { playSoundForState(status_); } catch { /* بی‌صدا */ }
 }
 
-/* بعد از پایان صبر: اگر خودرو رفته، صفحه به حالت انتظار برمی‌گردد ولی اگر همان
-   خودرو هنوز جلوی دوربین است، نتیجه پاک نمی‌شود (نوار زمان تمام می‌شود). */
-function ezReadyForNext() {
-  const txt = $('#ezHoldTxt');
-  if (txt) txt.textContent = 'آمادهٔ خودروی بعدی';
-  // بعد از پایان صبر، اگر تصمیمی روی صفحه نمانده، به حالت انتظار برگرد
-  if (!ez.lastOut) {
-    ezVerdict('idle', '◌', 'در انتظار خودرو', 'خودرو را مقابل دوربین نگه دارید');
-    $('#ezWho')?.classList.add('hidden');
-  }
-}
-
-/* پر کردن کارت «چه کسی است»: عکس صاحب خودرو + عکس خودرو + دقت تشخیص */
 function ezRenderWho(out) {
-  const d = out && out.decision ? out.decision : null;
+  const d = (out && out.decision) || null;
   const who = $('#ezWho');
   if (!who) return;
   const cfg = ez.holdCfg;
@@ -3120,16 +3052,17 @@ function ezRenderWho(out) {
   const showCar = cfg.showCarPhoto !== false;
   const showConf = cfg.showConfidence !== false;
 
-  // اگر هیچ چیزی برای نشان دادن نیست، کارت را پنهان کن
-  if (!d || (!showOwner && !showCar && !showConf)) { who.classList.add('hidden'); return; }
+  if (!d || (!showOwner && !showCar && !showConf)) {
+    who.classList.add('hidden');
+    return;
+  }
   who.classList.remove('hidden');
 
-  // ---- عکس صاحب خودرو ----
-  const box = document.querySelector('.ez-who-photo');
+  const box = document.querySelector('.ez-who-ph');
   const img = $('#ezOwnerPhoto');
   const ph = $('#ezOwnerPh');
   const addBtn = $('#ezPhotoBtn');
-  if (box) { box.style.display = showOwner ? '' : 'none'; }
+  if (box) box.style.display = showOwner ? '' : 'none';
   if (showOwner) {
     if (ownerPhoto) {
       const url = /^\/photos\//.test(ownerPhoto) ? ownerPhoto : photoUrl(ownerPhoto) + '?role=staff';
@@ -3140,38 +3073,39 @@ function ezRenderWho(out) {
       img?.classList.add('hidden');
       ph?.classList.remove('hidden');
     }
-    // دکمهٔ «＋ عکس» فقط وقتی پلاک در سامانه ثبت‌شده باشد معنی دارد
     const canUpload = !!key && d && d.status !== 0;
     if (addBtn) addBtn.style.display = canUpload ? '' : 'none';
     ez.lastPhotoKey = key;
   }
 
-  // ---- نام و واحد ----
   const nameEl = $('#ezWhoName');
   const unitEl = $('#ezWhoUnit');
   if (nameEl) {
-    nameEl.textContent = r && r.full_name ? r.full_name
+    nameEl.textContent = (r && r.full_name) ? r.full_name
       : (d.status === 1 ? 'مالک ثبت نشده' : d.status === 0 ? 'خودرو غیرمجاز' : 'پلاک ثبت‌نشده');
   }
-  // واحد ممکن است خودش با کلمهٔ «واحد» شروع شود («واحد ۳ - طبقه اول») → دوبار تکرار نشود
   if (unitEl) {
     const u = (r && r.unit) ? String(r.unit).trim() : '';
     unitEl.textContent = !u ? '' : (/^واحد/.test(u) ? u : `واحد ${u}`);
   }
 
-  // ---- دقت تشخیص ----
   const confEl = $('#ezWhoConf');
   if (confEl) {
     if (showConf) {
       const sc = typeof (out.read && out.read.score) === 'number' ? out.read.score : d.confidence;
-      if (sc != null && isFinite(sc)) {
-        const pct = Math.round(Number(sc) * 100);
-        confEl.innerHTML = `دقت تشخیص: <b>${fa(pct)}٪</b>`;
-      } else confEl.textContent = '';
-    } else confEl.textContent = '';
+      if (sc != null && isFinite(Number(sc))) {
+        confEl.innerHTML = `دقت تشخیص: <b>${fa(Math.round(Number(sc) * 100))}٪</b>`;
+        confEl.classList.remove('hidden');
+      } else {
+        confEl.innerHTML = '';
+        confEl.classList.add('hidden');
+      }
+    } else {
+      confEl.innerHTML = '';
+      confEl.classList.add('hidden');
+    }
   }
 
-  // ---- عکس خودرو ----
   const carWrap = document.querySelector('.ez-who-car');
   const carImg = $('#ezCarPhoto');
   if (carWrap) carWrap.style.display = showCar ? '' : 'none';
@@ -3193,114 +3127,146 @@ function ezRenderWho(out) {
 function ezRender(out, slot = 'A') {
   if (!out) return;
   ez.lastOut = out;
-  ezTileLast(slot, out);   // v1.10.0: آخرین پلاک روی خودِ کاشی دوربین هم نوشته شود
+  ez._lastSlot = slot;
+  ezTileLast(slot, out);
   const d = out.decision;
   const read = out.read || {};
 
   if (!d) {
-    // v1.9.2 — تا وقتی صبر تمام نشده، نتیجهٔ فعلی روی صفحه می‌ماند (پرش نمی‌کند)
     if (ezHoldActive()) return;
-    // هنوز تصمیمی صادر نشده: یا در حال رأی‌گیری است یا پلاکی دیده نشده
+    // تا وقتی نتیجه‌ای روی صفحه است، با فریم‌های خالی آن را پاک نمی‌کنیم
+    if (ez._shown) return;
     if (out.canonical || out.plate) {
       ezVerdict('idle', '◌', 'در حال تأیید…',
         `پلاک: ${esc(out.plate || out.canonical)} — چند فریم دیگر لازم است`);
       ezShowPlate(out.plate || out.canonical);
-    } else {
-      // کدهای داخلی سرور (مثل plate_not_found) هرگز به کاربر نشان داده نمی‌شوند
-      const code = (read && (read.error || read.reason)) || '';
-      const faMsg = FRAME_ERR_TEXT[code] || 'خودرو را مقابل دوربین نگه دارید';
-      ezVerdict('idle', '◌', 'در انتظار خودرو', esc(faMsg));
+      ezPanel('idle');
+      return;
     }
-    $('#ezForm')?.classList.add('hidden');
+    const code = read.error || read.reason || '';
+    ezVerdict('idle', '◌', 'آماده', esc(FRAME_ERR_TEXT[code] || 'خودرو را مقابل دوربین نگه دارید'));
+    ezPanel('idle');
+    ezShowPlate('');
+    $('#ezWho')?.classList.add('hidden');
     $('#ezOkBox')?.classList.add('hidden');
     return;
   }
 
   const key = d.key || out.canonical || '';
-  // v1.9.2 — «چند ثانیه صبر»: اگر نتیجهٔ تازه‌ای برای پلاکی *متفاوت* آمده و صبر
-  // تمام نشده، فقط وقتی اجازه داریم آن را نشان دهیم که hold_skip_on_new_plate روشن باشد
-  // (یعنی خودروی بعدی آمده). در غیر این‌صورت نتیجهٔ فعلی روی صفحه می‌ماند.
   const newPlate = !!ez.holdCfg.skipNewPlate && ez.hold && ez.hold.key && key && key !== ez.hold.key;
-  if (ezHoldActive() && !newPlate) {
-    // همان خودرو هنوز جلوی دوربین است → دست به صفحه نزن (بدون پرش/تکرار صدا)
-    return;
-  }
+  if (ezHoldActive() && !newPlate) return;      // همان خودرو جلوی دوربین است → صفحه نلرزد
   if (newPlate) ezHoldClear();
 
-  // همان نتیجهٔ قبلی (خودرو هنوز جلوی دوربین است) → نه صدا، نه بازنویسی، نه صبر تازه
   const sig = `${key}|${d.status}|${d.event_id || 0}|${d.duplicate ? 1 : 0}`;
   if (sig === ez._rsig && ezHoldActive()) return;
   ez._rsig = sig;
+  ez._shown = true;
+  ez.lastKey = key;
 
-  const plate = d.plate || out.plate || key;
-  if (ez.holdCfg.showPlateCard === false) {
-    $('#ezPlateWrap')?.classList.add('hidden');
-  } else {
-    ezShowPlate(plate);
-  }
+  if (ez.holdCfg.showPlateCard === false) $('#ezPlateWrap')?.classList.add('hidden');
+  else ezShowPlate(d.plate || out.plate || key);
+
   ezRenderWho(out);
   ezHoldStart(key);
-  // کلید صدا: هر رویداد تازه یک بار؛ اگر سرور شناسه نداد، پلاک+وضعیت+جهت
-  ez.lastEventId = d.event_id || ez.lastEventId || 0;
-  ez._soundKey = '';
 
   if (d.status === 1) {
     ezVerdict('allowed', '✓', 'مجاز', d.duplicate
-      ? 'همین الان ثبت شده بود — خودرو همان‌جا است'
+      ? 'همین حالا ثبت شده بود — خودرو همان‌جا است'
       : 'اجازهٔ ورود بدهید' + (d.direction ? ` — ${dirLabel(d.direction)} ثبت شد` : ''));
-    $('#ezForm')?.classList.add('hidden');
-    autoFillAfterRegister();
+    ezPanel('allowed');
+    ezCloseForm(true);
     const who = d.resident && d.resident.full_name ? d.resident.full_name : '';
-    if (who) $('#ezOkBox').innerHTML = `این خودرو مال <b>${esc(who)}</b> است.`;
-    $('#ezOkBox')?.classList.remove('hidden');
-    ezPlayFor(d.status);
+    const ok = $('#ezOkBox');
+    if (ok) ok.innerHTML = who ? `این خودرو مال <b>${esc(who)}</b> است.` : '';
+    ok?.classList.toggle('hidden', !who);
+    autoFillAfterRegister();
+    ezPlayFor(d.status, key);
   } else if (d.status === 0) {
     ezVerdict('denied', '✕', 'غیرمجاز', esc(d.reason || 'این خودرو مجوز ندارد'));
-    $('#ezForm')?.classList.add('hidden');      // برای پلاک مسدود/غیرمجاز فرم ثبت نیست
+    ezPanel('denied');
+    ezCloseForm(true);
     $('#ezOkBox')?.classList.add('hidden');
-    ezPlayFor(d.status);
+    ezPlayFor(d.status, key);
   } else {
-    // ثبت‌نشده → همان لحظه فرم ثبت خودکار
-    ezVerdict('unreg', '!', 'ثبت‌نشده', 'این پلاک در سامانه نیست. همین حالا ثبتش کنید — فقط نام و واحد لازم است.');
-    ezPlayFor(d.status);
-    ezOpenForm(key, plate);
+    ezVerdict('unreg', '!', 'ثبت‌نشده',
+      'این پلاک در سامانه نیست. همین حالا ثبتش کنید — فقط نام و واحد لازم است.');
+    ezPanel('unreg');
+    $('#ezOkBox')?.classList.add('hidden');
+    ezPlayFor(d.status, key);
+    if (ez._formDismissed !== key) ezOpenForm(key, d.plate || out.plate || key);
   }
 }
 
-function ezShowPlate(plateText) {
-  const wrap = $('#ezPlateWrap'); if (!wrap) return;
-  if (!plateText) { wrap.classList.add('hidden'); ez._psig = ''; return; }
-  if (ez._psig === plateText) { wrap.classList.remove('hidden'); return; }   // همان پلاک است
-  ez._psig = plateText;
-  wrap.classList.remove('hidden');
-  $('#ezPlate').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(plateText, { size: '' })}
-    <div class="plate-caption">پلاک خوانده‌شده</div></div>`;
+/* ─────────────────────── «چند ثانیه صبر» ─────────────────────── */
+function ezHoldActive() {
+  return !!(ez.hold && ez.hold.until > Date.now());
 }
 
-function ezPlayFor(status_) {
-  // هر تصمیم تازه فقط یک بار صدا می‌دهد (قبلاً هر فریمِ تکراری هم صدا می‌داد)
-  const k = `${status_}|${ez.lastEventId || 0}`;
-  if (ez._soundKey === k) return;
-  ez._soundKey = k;
-  try { playSoundForState(status_); } catch { /* بی‌صدا */ }
+function ezHoldClear() {
+  if (ez.hold) {
+    clearTimeout(ez.hold.timer);
+    clearInterval(ez.hold.raf);
+    ez.hold = null;
+  }
+  $('#ezHold')?.classList.add('hidden');
 }
 
-/* ————————————————————— فرم ثبت خودکار ————————————————————— */
+function ezHoldStart(key) {
+  const secs = Number(ez.holdCfg.seconds) || 0;
+  if (secs <= 0) { ezHoldClear(); return; }
+  ezHoldClear();
+  const until = Date.now() + secs * 1000;
+  ez.hold = { until, key: key || '', timer: null, raf: null };
+  const boxEl = $('#ezHold');
+  if (boxEl) boxEl.classList.remove('hidden');
+  const fill = $('#ezHoldFill');
+  const txt = $('#ezHoldTxt');
+  const paint = () => {
+    if (!ez.hold) return;
+    const left = Math.max(0, ez.hold.until - Date.now());
+    const ratio = secs > 0 ? left / (secs * 1000) : 0;
+    if (fill) fill.style.transform = `scaleX(${ratio})`;
+    if (txt) txt.textContent = left > 0
+      ? `نتیجه ${fa(Math.ceil(left / 1000))} ثانیه روی صفحه می‌ماند`
+      : 'آمادهٔ خودروی بعدی';
+  };
+  paint();
+  ez.hold.raf = setInterval(paint, 150);
+  ez.hold.timer = setTimeout(() => {
+    if (ez.hold) { clearInterval(ez.hold.raf); ez.hold.raf = null; ez.hold.until = 0; }
+    const t = $('#ezHoldTxt');
+    if (t) t.textContent = 'آمادهٔ خودروی بعدی';
+  }, secs * 1000);
+}
+
+/* ─────────────────────── فرم ثبت پلاک ─────────────────────── */
 function ezOpenForm(key, plateText) {
   if (!key) return;
-  const form = $('#ezForm'); if (!form) return;
-  // پلاکِ نمایشیِ همین تصمیم را قفل می‌کنیم تا اگر دوربین دوم هم‌زمان تصمیمی
-  // تازه داد، ثبت با پلاکِ اشتباه انجام نشود (v1.10.0 — دو دوربین هم‌زمان)
+  const form = $('#ezForm');
+  if (!form) return;
+  const same = ez.lastKey === key && !form.classList.contains('hidden');
   ez._formPlate = plateText || key;
-  // اگر همین پلاک الان باز است، فرم را دوباره نساز (ورودی‌های کاربر پاک نشوند)
-  if (ez.lastKey === key && !form.classList.contains('hidden')) return;
   ez.lastKey = key;
+  if (same) return;
   form.classList.remove('hidden');
-  $('#ezSave').disabled = false;
-  $('#ezSave').textContent = '✓ تأیید و ثبت پلاک';
-  $('#ezFormMsg').textContent = '';
-  // پلاک از قبل پر است؛ فقط نام و واحد
-  if (!$('#ezName').value) $('#ezName').focus();
+  $('#ezScrim')?.classList.remove('hidden');
+  const btn = $('#ezSave');
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = '<span aria-hidden="true">✓</span><span class="ez-btn-tx">ثبت پلاک</span>';
+  }
+  const msg = $('#ezFormMsg');
+  if (msg) msg.textContent = '';
+  if (!$('#ezName')?.value) setTimeout(() => $('#ezName')?.focus(), 80);
+}
+
+function ezCloseForm(resetDismiss) {
+  const form = $('#ezForm');
+  if (form) form.classList.add('hidden');
+  $('#ezScrim')?.classList.add('hidden');
+  const msg = $('#ezFormMsg');
+  if (msg) msg.textContent = '';
+  if (resetDismiss) ez._formDismissed = '';
 }
 
 async function ezSave() {
@@ -3315,38 +3281,46 @@ async function ezSave() {
   if (!plate) { if (msg) msg.textContent = 'پلاک خوانده نشده — چند لحظه صبر کنید'; return; }
 
   const btn = $('#ezSave');
-  btn.disabled = true; btn.textContent = 'در حال ثبت…';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span aria-hidden="true">⏳</span><span class="ez-btn-tx">در حال ثبت…</span>'; }
   try {
     const r = await api('/api/easy/register', {
       method: 'POST',
-      body: { plate, name, unit, make,
-              camera: out.decision && out.decision.camera ? out.decision.camera : 'ثبت سریع',
-              confidence: out.plate_conf ?? null },
+      body: {
+        plate, name, unit, make,
+        camera: (out.decision && out.decision.camera) ? out.decision.camera : 'ثبت سریع',
+        confidence: out.plate_conf ?? null,
+      },
     });
     if (msg) msg.textContent = '';
-    btn.disabled = false; btn.textContent = '✓ تأیید و ثبت پلاک';
+    if (btn) { btn.disabled = false; btn.innerHTML = '<span aria-hidden="true">✓</span><span class="ez-btn-tx">ثبت پلاک</span>'; }
     toast(r.message || 'پلاک ثبت شد', 'ok');
-    // پاک کردن فرم و نمایش پیام موفقیت در همان کادر
     $('#ezName').value = ''; $('#ezUnit').value = ''; $('#ezMake').value = '';
     autoFillAfterRegister({ name, unit, make, key: r.plate_key });
-    $('#ezForm').classList.add('hidden');
-    $('#ezOkBox').innerHTML = `<b>✓ ثبت شد.</b> ${esc(r.message || '')}`;
-    $('#ezOkBox').classList.remove('hidden');
-    ez.lastKey = '';
-    ez._formPlate = '';
+    ezCloseForm(true);
+    ez._formDismissed = '';
+    ez._owners = null;                       // فهرست مالکان تازه شد
     loadEasyHistory();
-    if (r.decision) ezRender({ ...out, decision: r.decision, canonical: r.plate_key, plate: r.plate_display });
+    if (r.decision) {
+      ezRender({ ...out, decision: r.decision, canonical: r.plate_key, plate: r.plate_display },
+               ez._lastSlot || 'A');
+    }
+    // پیام موفقیت ثبت بعد از نمایش نتیجه نوشته می‌شود (وگرنه کارت «مجاز» آن را بازنویسی می‌کرد)
+    const ok = $('#ezOkBox');
+    if (ok) ok.innerHTML = `<b>✓ ثبت شد.</b> ${esc(r.message || '')}`;
+    ok?.classList.remove('hidden');
   } catch (e) {
     if (msg) msg.textContent = e.message || 'ثبت ممکن نشد — دوباره تلاش کنید';
-    btn.disabled = false; btn.textContent = '✓ تأیید و ثبت پلاک';
+    if (btn) { btn.disabled = false; btn.innerHTML = '<span aria-hidden="true">✓</span><span class="ez-btn-tx">ثبت پلاک</span>'; }
     logError('ثبت', 'ثبت سریع پلاک ممکن نشد', (e && e.message) || String(e), 'easy_register');
   }
 }
 
-/* پر کردن خودکار نام/واحد از ثبت قبلی همان ساکن (تا تایپ دوباره لازم نباشد) */
+/* پر کردن خودکار نام/واحد از ثبت قبلی (تا تایپ دوباره لازم نباشد) */
 let _ezLastOwner = { name: '', unit: '', make: '' };
 function autoFillAfterRegister(info) {
-  if (info && info.name) _ezLastOwner = { name: info.name, unit: info.unit || _ezLastOwner.unit, make: info.make || '' };
+  if (info && info.name) {
+    _ezLastOwner = { name: info.name, unit: info.unit || _ezLastOwner.unit, make: info.make || '' };
+  }
   if ($('#ezName') && !$('#ezName').value && _ezLastOwner.name) {
     $('#ezName').value = _ezLastOwner.name;
     $('#ezUnit').value = _ezLastOwner.unit || '';
@@ -3354,32 +3328,39 @@ function autoFillAfterRegister(info) {
   }
 }
 
-/* ————————————————————— سابقهٔ پلاک‌ها ————————————————————— */
+/* ─────────────────────── سابقهٔ پلاک‌ها ─────────────────────── */
 async function loadEasyHistory() {
-  const box = $('#ezHist'); if (!box) return;
-  try {
-    const rows = await api('/api/events?limit=8');
-    if (!rows.length) { box.innerHTML = '<div class="ez-empty">فعلاً ترددی ثبت نشده است</div>'; return; }
-    box.innerHTML = rows.map((e) => {
-      const st = STATUS[e.status] || { cls: 's1', label: e.status_text || '—' };
-      const tagCls = e.status === 1 ? 'ok' : e.status === 0 ? 'bad' : 'warn';
-      const img = e.frame
-        ? `<img class="ez-thumb" src="${frameUrl(e.frame)}" loading="lazy" alt=""
-                onerror="this.onerror=null;this.classList.add('ez-thumb-empty');this.removeAttribute('src')">`
-        : '<div class="ez-thumb ez-thumb-empty">—</div>';
-      const dur = e.duration_minutes != null && e.direction === 'exit'
-        ? ` · ${fa(Number(e.duration_minutes).toFixed(0))} دقیقه` : '';
-      const seen = (e.seen_count || 1) > 1 ? ` · ${fa(e.seen_count)} بار دیده شد` : '';
-      return `<div class="ez-hrow" data-ezframe="${esc(e.frame || '')}">
-        ${img}
-        <div class="ez-meta">
+  const box = $('#ezHist');
+  if (!box) return;
+  let rows = [];
+  try { rows = await api('/api/events?limit=10'); } catch { return; }
+  const cnt = $('#ezHistCount');
+  if (cnt) cnt.textContent = fa(rows.length);
+  if (!rows.length) {
+    box.innerHTML = '<div class="ez-empty">فعلاً ترددی ثبت نشده است</div>';
+    return;
+  }
+  box.innerHTML = rows.map((e) => {
+    const st = STATUS[e.status] || { label: e.status_text || '—' };
+    const tagCls = e.status === 1 ? 'ok' : e.status === 0 ? 'bad' : 'warn';
+    const img = e.frame
+      ? `<img class="ez-thumb" src="${frameUrl(e.frame)}" loading="lazy" alt=""
+              onerror="this.onerror=null;this.classList.add('ez-thumb-empty');this.removeAttribute('src')">`
+      : '<div class="ez-thumb ez-thumb-empty">—</div>';
+    const dur = (e.duration_minutes != null && e.direction === 'exit')
+      ? ` · ${fa(Number(e.duration_minutes).toFixed(0))} دقیقه` : '';
+    const seen = (e.seen_count || 1) > 1 ? ` · ${fa(e.seen_count)} بار دیده شد` : '';
+    return `<div class="ez-hrow ${tagCls}" data-ezframe="${esc(e.frame || '')}">
+      ${img}
+      <div class="ez-meta">
+        <div class="ez-meta-top">
           ${plateInlineHtml(e.plate_display || e.plate_key || '—', { size: 'xs' })}
-          <small>${fmtTime(e.ts)} · ${dirLabel(e.direction)}${dur}${seen}</small>
+          <span class="ez-tag ${tagCls}">${esc(st.label)}</span>
         </div>
-        <span class="ez-tag ${tagCls}">${esc(st.label)}</span>
-      </div>`;
-    }).join('');
-  } catch { /* بی‌صدا */ }
+        <small>${fmtTime(e.ts)} · ${dirLabel(e.direction)}${dur}${seen}</small>
+      </div>
+    </div>`;
+  }).join('');
 }
 
 async function ezArchive() {
@@ -3389,34 +3370,123 @@ async function ezArchive() {
   if (msg) msg.textContent = 'در حال ساخت بایگانی…';
   try {
     const r = await api('/api/archive/rebuild', { method: 'POST' });
-    const s = r.summary || {};
-    if (msg) msg.textContent = r.ok
-      ? `بایگانی ساخته شد: ${fa(r.events)} تردد · ${fa(r.plates)} پلاک · ${fa(r.days)} روز · فایل Excel و پوشه‌های عکس آماده است`
-      : `ساخت بایگانی مشکل داشت: ${r.error || ''}`;
+    if (msg) {
+      msg.textContent = r.ok
+        ? `بایگانی ساخته شد: ${fa(r.events)} تردد · ${fa(r.plates)} پلاک · ${fa(r.days)} روز — فایل Excel و پوشه‌های عکس آماده است`
+        : `ساخت بایگانی مشکل داشت: ${r.error || ''}`;
+    }
     toast(r.ok ? 'بایگانی ساخته شد' : 'ساخت بایگانی مشکل داشت', r.ok ? 'ok' : 'err');
   } catch (e) {
     if (msg) msg.textContent = e.message || 'ساخت بایگانی ممکن نشد';
-  } finally { if (btn) btn.disabled = false; }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
-/* ————————————————————— چرخهٔ صفحهٔ ساده ————————————————————— */
+/* ─────────────────────── تمام‌صفحه و پیمایش ─────────────────────── */
+function ezToggleFullscreen() {
+  try {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    const p = document.documentElement.requestFullscreen?.();
+    if (p && p.catch) p.catch(() => toast('تمام‌صفحه در این مرورگر ممکن نشد', 'err'));
+  } catch { /* بی‌صدا */ }
+}
+
+function ezSyncFullBtn() {
+  const b = $('#ezFull');
+  if (!b) return;
+  const lbl = b.querySelector('.ez-ico-lbl');
+  if (lbl) lbl.textContent = document.fullscreenElement ? 'خروج' : 'تمام‌صفحه';
+  b.title = document.fullscreenElement ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه (کلید F)';
+}
+
+function ezGotoAddCamera() {
+  toast('دوربین تازه را در همین صفحه اضافه کنید', 'ok');
+  try {
+    setSimple(false);
+    switchView('cameras');
+    openCamModal();
+  } catch { /* بی‌صدا */ }
+}
+
+/* ─────────────────────── چرخهٔ صفحهٔ ساده ─────────────────────── */
+function ezResetDisplay() {
+  ez.lastOut = null; ez.lastKey = ''; ez._formPlate = ''; ez._formDismissed = '';
+  ez._shown = false; ez._rsig = ''; ez._soundKey = ''; ez._vsig = ''; ez._psig = '';
+  ezHoldClear();
+  ezVerdict('idle', '◌', 'آماده', 'خودرو را مقابل دوربین نگه دارید');
+  ezPanel('idle');
+  $('#ezPlateWrap')?.classList.add('hidden');
+  $('#ezWho')?.classList.add('hidden');
+  $('#ezOkBox')?.classList.add('hidden');
+  ezCloseForm(true);
+  ['#ezLastA', '#ezLastB'].forEach((s) => {
+    const el = $(s);
+    if (el) { el.className = 'ez-last hidden'; el.textContent = ''; }
+  });
+}
+
+function ezTickClock() {
+  const t = $('#ezClockT');
+  const d = $('#ezClockD');
+  if (!t) return;
+  const now = new Date();
+  try {
+    t.textContent = new Intl.DateTimeFormat('fa-IR', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).format(now);
+    if (d) d.textContent = new Intl.DateTimeFormat('fa-IR', {
+      day: '2-digit', month: '2-digit',
+    }).format(now);
+  } catch {
+    t.textContent = now.toLocaleTimeString('fa-IR');
+    if (d) d.textContent = '';
+  }
+}
+
+async function ezSyncSys() {
+  const boxEl = $('#ezSys');
+  const txt = $('#ezSysTxt');
+  if (!boxEl || !txt) return;
+  try {
+    const h = await api('/api/health');
+    boxEl.classList.toggle('on', !!h.ok);
+    boxEl.classList.toggle('down', !h.ok);
+    txt.textContent = h.ok ? 'سامانه فعال' : 'خطای موتور';
+    boxEl.title = h.ok ? 'سامانه سالم است' : 'موتور تشخیص خطا دارد — صفحهٔ خطاها را ببینید';
+  } catch {
+    boxEl.classList.remove('on');
+    boxEl.classList.add('down');
+    txt.textContent = 'قطع ارتباط';
+    boxEl.title = 'ارتباط با سامانه برقرار نیست — پنجرهٔ برنامه (run.bat) را بررسی کنید';
+  }
+}
+
+function ezAutoStart() {
+  if (!state.simple || ez.running || ez.starting) return;
+  const a = $('#ezCamSel')?.value || '';
+  const bOn = !$('#ezTileB')?.classList.contains('hidden');
+  const b = bOn ? ($('#ezCamSel2')?.value || '') : '';
+  // خودکار فقط دوربین IP (بدون نیاز به اجازهٔ مرورگر)؛ وب‌کم با کلیک کاربر
+  if (a.startsWith('cam:') || b.startsWith('cam:')) ezStart();
+}
+
 function refreshEasy() {
   if (!state.simple) return;
   if (!ez._cfgLoaded) { ez._cfgLoaded = true; ezLoadHoldCfg(); }
-  ezLoadCams();
+  ezLoadCams().then(() => {
+    if (!ez._autoTried) { ez._autoTried = true; ezAutoStart(); }
+  });
   loadEasyHistory();
-  // زمان به‌صورت شمسی/ساعت
-  const tickEzClock = () => {
-    const el = $('#ezClock');
-    if (el) el.textContent = new Intl.DateTimeFormat('fa-IR', {
-      hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit',
-    }).format(new Date());
-  };
-  tickEzClock();
-  clearInterval(ez._clock);
-  ez._clock = setInterval(tickEzClock, 1000);
-  clearInterval(ez._hist);
-  ez._hist = setInterval(() => { if (state.simple) loadEasyHistory(); }, 5000);
+  ezTickClock();
+  clearInterval(ez._clockTimer);
+  ez._clockTimer = setInterval(ezTickClock, 1000);
+  clearInterval(ez._histTimer);
+  ez._histTimer = setInterval(() => { if (state.simple) loadEasyHistory(); }, 6000);
+  ezSyncSys();
+  clearInterval(ez._sysTimer);
+  ez._sysTimer = setInterval(ezSyncSys, 15000);
+  ezSyncFullBtn();
   if (ez.lastOut) ezRender(ez.lastOut);
 }
 
@@ -3426,66 +3496,100 @@ function exitSimple() {
 }
 
 function bindEasy() {
-  $('#ezStart')?.addEventListener('click', ezStart);
+  $('#ezStart')?.addEventListener('click', () => ezStart());
   $('#ezStop')?.addEventListener('click', () => ezStop());
-  $('#ezSave')?.addEventListener('click', ezSave);
-  $('#ezArchive')?.addEventListener('click', ezArchive);
+  $('#ezSave')?.addEventListener('click', () => ezSave());
+  $('#ezFormClose')?.addEventListener('click', () => {
+    ez._formDismissed = ez._formPlate || ez.lastKey || '';
+    ezCloseForm(false);
+  });
+  $('#ezScrim')?.addEventListener('click', () => {
+    ez._formDismissed = ez._formPlate || ez.lastKey || '';
+    ezCloseForm(false);
+  });
+  $('#ezArchive')?.addEventListener('click', () => ezArchive());
   $('#ezExit')?.addEventListener('click', exitSimple);
+  $('#ezFull')?.addEventListener('click', ezToggleFullscreen);
+
   $('#ezCamSel')?.addEventListener('change', async () => {
-    try { localStorage.setItem(LS_EZCAM_A, $('#ezCamSel').value || ''); } catch { /* ignore */ }
-    if (ez.active) { await ezStop(true); await ezStart(); }
+    const v = $('#ezCamSel').value || '';
+    if (v === '__add') { ezGotoAddCamera(); return; }
+    try { localStorage.setItem(LS_EZCAM_A, v); } catch { /* ignore */ }
+    if (ezTiles.A.active) { await ezTileStop('A'); await ezTileStart('A'); }
+    else if (ez.running) {
+      const ok = await ezTileStart('A');
+      ez.running = ok || ezTiles.B.active;
+      ezSetButtons(ez.running ? 'running' : 'idle');
+    }
   });
-  // v1.10.0 — دوربین دوم: انتخاب از منو کافی است؛ کاشی ظاهر و خودش روشن می‌شود
-  $('#ezAddCam2')?.addEventListener('click', () => {
+
+  $('#ezAddCam2')?.addEventListener('click', async () => {
     ezSyncDual(true);
-    $('#ezCamSel2')?.focus();
+    const sel = $('#ezCamSel2');
+    if (sel) {
+      if (!sel.value || sel.value === 'none') {
+        // اولین دوربین IP را پیشنهاد بده (ولی خودکار روشن نکن)
+        const first = [...sel.options].find((o) => o.value.startsWith('cam:'));
+        if (first) sel.value = first.value;
+      }
+      sel.focus();
+    }
+    if (ez.running && sel && sel.value && sel.value !== 'none') {
+      const ok = await ezTileStart('B');
+      ez.running = ez.running || ok;
+    }
   });
-  $('#ezStart2')?.addEventListener('click', ez2Start);
-  $('#ezStop2')?.addEventListener('click', () => ez2Stop());
+
+  $('#ezRemoveB')?.addEventListener('click', async () => {
+    const sel = $('#ezCamSel2');
+    if (sel) sel.value = 'none';
+    try { localStorage.setItem(LS_EZCAM_B, 'none'); } catch { /* ignore */ }
+    await ezTileStop('B');
+    ezSyncDual(false);
+    ez.running = ezTiles.A.active;
+    ezSetButtons(ez.running ? 'running' : 'idle');
+  });
+
   $('#ezCamSel2')?.addEventListener('change', async () => {
     const v = $('#ezCamSel2').value || 'none';
+    if (v === '__add') { ezGotoAddCamera(); return; }
     try { localStorage.setItem(LS_EZCAM_B, v); } catch { /* ignore */ }
     if (v === 'none') {
-      if (ez2.active) await ez2Stop(true);
-      ez2.camId = null;
+      await ezTileStop('B');
       ezSyncDual(false);
+      ez.running = ezTiles.A.active;
+      ezSetButtons(ez.running ? 'running' : 'idle');
       return;
     }
     ezSyncDual(true);
-    if (ez2.active) { await ez2Stop(true); await ez2Start(); }
-    else await ez2Start();
+    if (ezTiles.B.active) { await ezTileStop('B'); await ezTileStart('B'); }
+    else if (ez.running) {
+      const ok = await ezTileStart('B');
+      ez.running = ez.running || ok;
+    }
   });
-  // v1.10.0 — تمام‌صفحه با دکمه یا کلید F (وقتی در حال تایپ نیستیم)
-  $('#ezFull')?.addEventListener('click', ezToggleFullscreen);
-  const ezHistHeadEl = $('#ezHistHead');
-  if (ezHistHeadEl && !ezHistHeadEl.dataset.bound) {
-    ezHistHeadEl.dataset.bound = '1';
-    ezHistHeadEl.style.cursor = 'pointer';
-    ezHistHeadEl.addEventListener('click', (e) => {
-      if (e.target.closest('#ezArchive')) return;
-      document.querySelector('.ez-hist')?.classList.toggle('open');
-    });
-    ezHistHeadEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        document.querySelector('.ez-hist')?.classList.toggle('open');
-      }
-    });
-  }
+
+  // «تلاش دوباره» داخل پیام خطای کاشی
+  $('#easy')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-ez-retry]')) ezRetry();
+  });
+
   document.addEventListener('fullscreenchange', ezSyncFullBtn);
   document.addEventListener('keydown', (e) => {
     if (!state.simple || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
     if (t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
     if (e.key === 'f' || e.key === 'F') ezToggleFullscreen();
+    if (e.key === 'Escape') ezCloseForm(false);
   });
+
   $('#ezHist')?.addEventListener('click', (e) => {
     const row = e.target.closest('[data-ezframe]');
     if (!row) return;
     const f = row.dataset.ezframe;
     if (f) showFrame(frameUrl(f));
   });
-  // v1.9.2 — افزودن/تغییر عکس صاحب خودرو از همان کارت نتیجه
+
   $('#ezPhotoBtn')?.addEventListener('click', () => $('#ezPhotoFile')?.click());
   $('#ezPhotoFile')?.addEventListener('change', async (e) => {
     const f = e.target.files && e.target.files[0];
@@ -3503,6 +3607,7 @@ function bindEasy() {
     try {
       const r = await api('/api/owner-photo', { method: 'POST', body: fd });
       toast('عکس ذخیره شد', 'ok');
+      ez._owners = null;
       if (ez.lastOut) {
         ez.lastOut.owner_photo = r.photo;
         if (ez.lastOut.decision && ez.lastOut.decision.resident) {
@@ -3511,13 +3616,14 @@ function bindEasy() {
         ez._rsig = '';
       }
       ezHoldClear();
-      if (ez.lastOut) ezRender(ez.lastOut); else ezRenderWho(ez.lastOut || {});
+      if (ez.lastOut) ezRender(ez.lastOut);
     } catch (err) {
       toast(err.message || 'ذخیرهٔ عکس ممکن نشد', 'err');
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = '＋ عکس'; }
     }
   });
+
   $('#ezName')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#ezUnit')?.focus(); });
   $('#ezUnit')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#ezMake')?.focus(); });
   $('#ezMake')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') ezSave(); });
