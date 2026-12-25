@@ -1,6 +1,6 @@
 {
-  "version": "1.15.0",
-  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/iran-lpr-update-v1.15.0.zip",
-  "sha256": "4406ca3c5a9b07555722fde5b800b9ae377539349fa2f976a975453110ee6d90",
-  "notes": "بازطراحی کامل حالت ساده برای همهٔ رزولوشن‌ها + دوربین‌های حرفه‌ای"
+  "version": "1.15.1",
+  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/iran-lpr-update-v1.15.1.zip",
+  "sha256": "e1b96128070fff901aa7aea8a5b2328123de7ffce879059a673d7f1e565f9039",
+  "notes": "رفع ثبت تکراری پلاک با دوربین دوم"
 }

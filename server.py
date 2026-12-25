@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.15.0"
+APP_VERSION = "1.15.1"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -1664,13 +1664,15 @@ def settings_put(body: SettingsIn):
 # --------------------------------------------------------------------------- #
 @app.get("/api/events")
 def events_list(limit: int = 100, status: Optional[int] = None, plate: Optional[str] = None,
-                direction: Optional[str] = None, days: Optional[int] = None):
+                direction: Optional[str] = None, days: Optional[int] = None,
+                after_id: Optional[int] = None):
     since = None
     if days:
         from datetime import timedelta
         since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     return [_public_event(e) for e in db.events(limit=min(limit, 1000), status=status,
-                                                plate=plate, since=since, direction=direction)]
+                                                plate=plate, since=since, direction=direction,
+                                                after_id=after_id)]
 
 
 @app.get("/api/stats")

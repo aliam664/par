@@ -2600,7 +2600,7 @@ async function ezTileStart(slot) {
     S.active = true;
     S.backoff.ms = S.backoff.min = 600;
     ezShowCamImage(slot, true);
-    S.lastEventId = await ezLatestEventIdFor(S.camId);
+    await ezPrimeTile(slot);
     ezResetVotes('cam-' + S.camId);
     ezStartHealth(slot);
     setTimeout(() => ezCheckHealth(slot), 700);   // نشان «زنده» را سریع نشان بده
@@ -2760,14 +2760,23 @@ function ezCamImgLive(img, camId, S, slot) {
   toStream();
 }
 
-async function ezLatestEventIdFor(camId) {
+async function ezPrimeTile(slot) {
+  // با هر «شروع دوربین» دو کار انجام می‌شود:
+  //   ۱) پولینگ از id تازه‌ترین رخداد کل سامانه شروع می‌شود، پس رخدادهای قدیمی
+  //      (که شاید مربوط به دوربینی باشد که همین حالا اضافه شده) دوباره روی
+  //      کارت نتیجه نمی‌آیند و «ثبت تکراری» دیده نمی‌شود.
+  //   ۲) چیپ «آخرین پلاک» همین دوربین از سابقه پر می‌شود (بدون هیچ کارتی).
+  const S = ezTiles[slot];
   try {
-    const rows = await api('/api/events?limit=1');
-    if (!rows || !rows.length) return 0;
-    if (!camId) return Number(rows[0].id) || 0;
-    const mine = rows.find((e) => Number(e.camera_id) === Number(camId));
-    return mine ? Number(mine.id) || 0 : 0;
-  } catch { return 0; }
+    const rows = await api('/api/events?limit=20');
+    const all = (rows || []).slice().sort((a, b) => Number(b.id) - Number(a.id));
+    S.lastEventId = all.length ? Number(all[0].id) || 0 : 0;
+    const mine = all.find((e) => Number(e.camera_id) === Number(S.camId));
+    if (mine) {
+      const plate = mine.plate_display || mine.plate_key || '';
+      ezTileLast(slot, { decision: { plate, key: mine.plate_key, status: mine.status }, plate });
+    }
+  } catch { /* شبکه لرزید؛ پولینگ از صفر شروع می‌کند و فقط رخدادهای بعدی را می‌آورد */ }
 }
 
 function ezStartHealth(slot) {
@@ -2974,7 +2983,10 @@ async function ezPollIpCamera(slot) {
   const after = Number(S.lastEventId || 0);
   const rows = await api(after ? `/api/events?limit=20&after_id=${after}` : '/api/events?limit=20');
   if (!S.active) return;
-  const mine = (rows || []).filter((e) => Number(e.camera_id) === Number(S.camId));
+  // `after_id` را سرور هم فیلتر می‌کند؛ این شرط برای سرورهای قدیمی‌تر و
+  // اطمینان کامل است: رخدادی که قبلاً دیده شده دوباره روی صفحه نمی‌آید.
+  const mine = (rows || []).filter((e) => Number(e.camera_id) === Number(S.camId)
+                                        && Number(e.id) > after);
   if (!mine.length) return;
   const top = mine[0];                       // تازه‌ترین اول
   S.lastEventId = Math.max(after, Number(top.id) || 0);
@@ -3154,13 +3166,21 @@ function ezRender(out, slot = 'A') {
 
   const key = d.key || out.canonical || '';
   const newPlate = !!ez.holdCfg.skipNewPlate && ez.hold && ez.hold.key && key && key !== ez.hold.key;
+
+  // «همان حضور قبلی» (decision.duplicate): همان خودرو هنوز جلوی دوربین است.
+  // فقط چیپ «آخرین پلاک» تازه می‌شود؛ کارت نتیجه، نوار انتظار، صدا و فرم دست
+  // نمی‌خورند. قبلاً هر پولینگ/هر فریم دوباره این‌ها را از صفر می‌کرد و روی
+  // صفحه «پشت سر هم همان پلاک» ثبت می‌شد.
+  if (d.duplicate && key && ez._shownKey === key) { ezTileLast(slot, out); return; }
+
   if (ezHoldActive() && !newPlate) return;      // همان خودرو جلوی دوربین است → صفحه نلرزد
   if (newPlate) ezHoldClear();
 
   const sig = `${key}|${d.status}|${d.event_id || 0}|${d.duplicate ? 1 : 0}`;
-  if (sig === ez._rsig && ezHoldActive()) return;
+  if (sig === ez._rsig) return;                 // همین نتیجه همین حالا روی صفحه است
   ez._rsig = sig;
   ez._shown = true;
+  ez._shownKey = key || '';
   ez.lastKey = key;
 
   if (ez.holdCfg.showPlateCard === false) $('#ezPlateWrap')?.classList.add('hidden');
@@ -3412,7 +3432,7 @@ function ezGotoAddCamera() {
 /* ─────────────────────── چرخهٔ صفحهٔ ساده ─────────────────────── */
 function ezResetDisplay() {
   ez.lastOut = null; ez.lastKey = ''; ez._formPlate = ''; ez._formDismissed = '';
-  ez._shown = false; ez._rsig = ''; ez._soundKey = ''; ez._vsig = ''; ez._psig = '';
+  ez._shown = false; ez._shownKey = ''; ez._rsig = ''; ez._soundKey = ''; ez._vsig = ''; ez._psig = '';
   ezHoldClear();
   ezVerdict('idle', '◌', 'آماده', 'خودرو را مقابل دوربین نگه دارید');
   ezPanel('idle');
