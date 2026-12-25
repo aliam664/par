@@ -33,7 +33,9 @@ from db import DB
 class CameraStatus:
     camera_id: int
     state: str = "stopped"        # stopped | connecting | live | error
-    fps: float = 0.0
+    fps: float = 0.0            # سازگار با قبل: برابر stream_fps (سرعت واقعی استریم دوربین)
+    stream_fps: float = 0.0     # فریم‌های گرفته‌شده از دوربین در ثانیه (ترد گیرنده)
+    analysis_fps: float = 0.0   # تلاش‌های تشخیص در ثانیه (ترد تحلیل)
     frames: int = 0
     skipped: int = 0
     last_error: str = ""
@@ -48,7 +50,9 @@ class CameraStatus:
     def to_dict(self) -> dict[str, Any]:
         return {
             "camera_id": self.camera_id, "state": self.state,
-            "fps": round(self.fps, 2), "frames": self.frames, "skipped": self.skipped,
+            "fps": round(self.fps, 2), "stream_fps": round(self.stream_fps, 2),
+            "analysis_fps": round(self.analysis_fps, 2),
+            "frames": self.frames, "skipped": self.skipped,
             "last_error": self.last_error,
             "last_error_age": round(time.time() - self.last_error_ts) if self.last_error_ts else None,
             "last_ok_age": round(time.time() - self.last_ok_ts) if self.last_ok_ts else None,
@@ -64,6 +68,14 @@ OPEN_TIMEOUT_MS = 5000      # a dead IP camera must not block the worker for min
 READ_TIMEOUT_MS = 7000
 
 
+def _tune_cap(cap) -> None:
+    """کم‌تأخیرترین فریم تازه: بافر داخلی را روی ۱ نگه دار تا تحلیل روی فریم کهنه نماند."""
+    try:
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except Exception:
+        pass
+
+
 def open_capture(url: str, open_timeout_ms: int = OPEN_TIMEOUT_MS,
                  read_timeout_ms: int = READ_TIMEOUT_MS) -> cv2.VideoCapture:
     """Open a stream with sane defaults for RTSP/HTTP; forces TCP for RTSP.
@@ -77,19 +89,25 @@ def open_capture(url: str, open_timeout_ms: int = OPEN_TIMEOUT_MS,
         cap = cv2.VideoCapture(int(url))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        _tune_cap(cap)
         return cap
-    # OpenCV: prefer FFMPEG backend, RTSP over TCP (more reliable behind NAT)
+    # OpenCV: prefer FFMPEG backend, RTSP over TCP (more reliable behind NAT).
+    # nobuffer/low_delay: تازه‌ترین فریم، بدون صف‌کردن فریم‌های قدیمی داخل FFmpeg
+    # (قبلاً هنگام مکث بین تحلیل‌ها، فریم تحلیل‌شده چند ثانیه از زنده عقب بود).
     import os
-    os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+    os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS",
+                          "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay")
     params = []
     if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
         params += [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(open_timeout_ms)]
     if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
         params += [cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(read_timeout_ms)]
     try:
-        return cv2.VideoCapture(url, cv2.CAP_FFMPEG, params) if params else cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+        cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, params) if params else cv2.VideoCapture(url, cv2.CAP_FFMPEG)
     except Exception:
-        return cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+        cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+    _tune_cap(cap)
+    return cap
 
 
 def frame_quality(img: np.ndarray) -> tuple[bool, str]:
@@ -129,6 +147,13 @@ class CameraWorker:
         self._cooldown_until = 0.0
         self._fps_t0 = time.time()
         self._fps_n = 0
+        self._cap = None
+        self._grab_thread: threading.Thread | None = None
+        self._latest_frame = None
+        self._latest_ts = 0.0
+        self._ana_t0 = time.time()
+        self._ana_n = 0
+        self._last_seen_ts = 0.0
 
     # ---------------------------- lifecycle ---------------------------- #
     def start(self):
@@ -151,38 +176,111 @@ class CameraWorker:
 
     def stop(self):
         self._stop.set()
+        cap = self._cap
+        if cap is not None:      # آزادکردن cap خواندنِ گیرنده را هم بیدار می‌کند تا سریع بمیرد
+            try:
+                cap.release()
+            except Exception:
+                pass
         if self._thread:
             self._thread.join(timeout=6)
         self.status.state = "stopped"
         self.status.fps = 0.0
+        self.status.stream_fps = 0.0
+        self.status.analysis_fps = 0.0
 
     @property
     def alive(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
+
+    # ------------------------------ grabber ------------------------------ #
+    def _latest_snapshot(self):
+        with self._lock:
+            return self._latest_frame, self._latest_ts
+
+    def _grab_loop(self, cap):
+        """ترد گیرنده: همیشه تازه‌ترین فریم را نگه می‌دارد و FPS واقعی استریم را می‌شمارد.
+
+        قبلاً یک ترد هم می‌گرفت هم تحلیل می‌کرد و بین تحلیل‌ها می‌خوابید؛ نتیجه:
+        فریم تحلیل‌شده از بافر FFmpeg کهنه بود و FPS نمایش‌داده‌شده در واقع سرعت
+        تحلیل بود نه سرعت دوربین. حالا گرفتن و تحلیل از هم جداست.
+        """
+        try:
+            while not self._stop.is_set():
+                try:
+                    ok, frame = cap.read()
+                except Exception:      # a backend hiccup must not kill the grabber silently
+                    ok, frame = False, None
+                if not ok or frame is None:
+                    if not self._stop.is_set():
+                        self.status.state = "reconnecting"
+                        self.status.last_error = "جریان تصویر قطع شد — تلاش برای اتصال مجدد"
+                        self.status.last_error_ts = time.time()
+                    break
+                ts = time.time()
+                with self._lock:
+                    self._latest_frame, self._latest_ts = frame, ts
+                self.status.frames += 1
+                self.status.last_frame_ts = ts
+                self.status.last_ok_ts = ts
+                self._fps_n += 1
+                if ts - self._fps_t0 >= 2.0:
+                    self.status.stream_fps = self._fps_n / max(0.1, ts - self._fps_t0)
+                    self.status.fps = self.status.stream_fps
+                    self._fps_t0, self._fps_n = ts, 0
+        finally:
+            try:
+                cap.release()
+            except Exception:
+                pass
+
+    def _encode_preview(self, frame):
+        """JPEG پیش‌نمایش حداکثر ۵ بار در ثانیه.
+
+        قبلاً روی تک‌تک فریم‌های استریم (۲۵ بار در ثانیه) resize+encode انجام می‌شد
+        و با تردهای تشخیص برای CPU رقابت می‌کرد و هر دو را کند می‌کرد."""
+        now = time.time()
+        if now - self._last_jpeg_ts < 0.2:
+            return
+        try:
+            h, w = frame.shape[:2]
+            small = cv2.resize(frame, (640, max(1, int(640 * h / max(1, w)))))
+            okj, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            if okj:
+                with self._lock:
+                    self._last_jpeg, self._last_jpeg_ts = buf.tobytes(), now
+        except Exception:      # dashboard preview must never stall recognition
+            pass
 
     # ------------------------------ loop ------------------------------- #
     def _run(self):
         cam = self.db.camera(int(self.cam["id"])) or self.cam
         interval = float(cam.get("interval_s") or 1.0)
         min_conf = float(self.db.settings().get("camera_min_conf", "0.55"))
-        cap = None
         fails = 0
         _conf_ts = 0.0
+        next_due = 0.0
         try:
             while not self._stop.is_set():
                 if cam.get("type") == "webcam":
                     # browser-side camera: the page streams frames here, nothing to open
                     self._stop.wait(1.0)
                     continue
-                if cap is None or not cap.isOpened():
-                    if cap is not None:
+                # ---- (re)connect and hand the capture to the grabber thread ----
+                if self._grab_thread is None or not self._grab_thread.is_alive():
+                    if self._grab_thread is not None and self._cap is not None:
+                        fails += 1
+                        self._stop.wait(min(1.0 + fails, 5.0))
+                        if self._stop.is_set():
+                            break
+                    cap = open_capture(cam["url"] or "")
+                    self._cap = cap
+                    if not cap.isOpened():
                         try:
                             cap.release()
                         except Exception:
                             pass
-                        cap = None
-                    cap = open_capture(cam["url"] or "")
-                    if not cap.isOpened():
+                        self._cap = None
                         fails += 1
                         self.status.state = "error"
                         self.status.last_error = ("اتصال به دوربین برقرار نشد — آدرس، "
@@ -196,7 +294,7 @@ class CameraWorker:
                             cap.release()
                         except Exception:
                             pass
-                        cap = None
+                        self._cap = None
                         fails += 1
                         self.status.state = "error"
                         self.status.last_error = "دوربین وصل شد ولی تصویر نمی‌فرستد (فریم خالی)"
@@ -210,45 +308,42 @@ class CameraWorker:
                     fails = 0
                     self._fps_t0 = time.time()
                     self._fps_n = 0
+                    self._ana_t0 = time.time()
+                    self._ana_n = 0
+                    with self._lock:
+                        self._latest_frame, self._latest_ts = probe, time.time()
+                    self._last_seen_ts = 0.0
+                    self._grab_thread = threading.Thread(
+                        target=self._grab_loop, args=(cap,),
+                        name=f"camgrab-{self.cam['id']}", daemon=True)
+                    self._grab_thread.start()
+                    next_due = 0.0
 
-                t0 = time.time()
-                try:
-                    ok, frame = cap.read()
-                except Exception:      # a backend hiccup must not kill the worker
-                    ok, frame = False, None
-                if not ok or frame is None:
-                    self.status.last_error = "جریان تصویر قطع شد — تلاش برای اتصال مجدد"
-                    self.status.last_error_ts = time.time()
-                    self.status.state = "reconnecting"
-                    self._stop.wait(1.0)
-                    if cap is not None:
-                        try:
-                            cap.release()
-                        except Exception:
-                            pass
-                    cap = None
-                    continue
-                self.status.frames += 1
-                self.status.last_frame_ts = time.time()
-                self.status.last_ok_ts = time.time()
-                self._fps_n += 1
-                if time.time() - self._fps_t0 >= 2.0:
-                    self.status.fps = self._fps_n / (time.time() - self._fps_t0)
-                    self._fps_t0, self._fps_n = time.time(), 0
+                # ---- wait for a fresh frame at/after its analysis due time ----
+                frame = None
+                frame_ts = 0.0
+                while not self._stop.is_set():
+                    if self._grab_thread is None or not self._grab_thread.is_alive():
+                        break
+                    f, fts = self._latest_snapshot()
+                    if f is not None and fts > self._last_seen_ts and time.time() >= next_due:
+                        frame, frame_ts = f, fts
+                        break
+                    self._stop.wait(0.05)
+                if self._stop.is_set():
+                    break
+                if frame is None:
+                    continue  # گیرنده مرده است؛ بالای حلقه دوباره وصل می‌شود
+                self._last_seen_ts = frame_ts
+                t_an0 = time.time()
+                self._encode_preview(frame)
 
-                # cheap JPEG for the dashboard view
-                try:
-                    small = cv2.resize(frame, (640, int(640 * frame.shape[0] / frame.shape[1])))
-                    okj, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                    if okj:
-                        with self._lock:
-                            self._last_jpeg, self._last_jpeg_ts = buf.tobytes(), time.time()
-                except Exception:      # dashboard preview must never stall recognition
-                    pass
-
-                # ---- recognition path (rate-limited) ----
+                # ---- cooldown: preview only, but never busy-spin ----
                 if time.time() < self._cooldown_until:
+                    next_due = t_an0 + 0.2
                     continue
+
+                # ---- cheap quality gate (rate-limited like the analysis itself) ----
                 try:
                     good, why = frame_quality(frame)
                 except Exception:      # a gate failure must never stall the loop
@@ -256,7 +351,10 @@ class CameraWorker:
                 if not good:
                     self.status.skipped += 1
                     self.status.extra["last_skip"] = why
+                    next_due = t_an0 + 0.25
                     continue
+
+                # ---- recognition on the freshest frame ----
                 try:
                     if time.time() - _conf_ts > 5.0:
                         # the «حداقل اطمینان دوربین» setting can change while the
@@ -267,9 +365,15 @@ class CameraWorker:
                     out = self.pipeline(frame, self._session, f"دوربین {cam['name']}",
                                         True, None if d == "both" else d, False, int(self.cam["id"]),
                                         None, min_conf)
-                except Exception as exc:                   # never kill the worker
+                except Exception as exc:                   # never kill the worker, never hammer it
                     self.status.last_error = f"خطای پردازش: {exc}"
+                    self.status.last_error_ts = time.time()
+                    next_due = t_an0 + 0.5
                     continue
+                self._ana_n += 1
+                if t_an0 - self._ana_t0 >= 2.0:
+                    self.status.analysis_fps = self._ana_n / max(0.1, t_an0 - self._ana_t0)
+                    self._ana_t0, self._ana_n = t_an0, 0
                 read = out.get("read") or {}
                 if read.get("status") == "confirmed" and out.get("decision"):
                     # attach a snapshot to this event only (one file per car, not per second)
@@ -290,13 +394,14 @@ class CameraWorker:
                             pass
                     self._cooldown_until = time.time() + float(cam.get("cooldown_s") or 6)
                     self.db.reset_session(self._session)
-                self._stop.wait(max(0.05, interval - (time.time() - t0)))
+                next_due = t_an0 + interval
         finally:
-            if cap is not None:
+            if self._cap is not None:
                 try:
                     cap.release()
                 except Exception:
                     pass
+                self._cap = None
             if self.status.state != "stopped":
                 self.status.state = "error" if self.status.last_error else "stopped"
 

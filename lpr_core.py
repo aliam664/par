@@ -352,9 +352,12 @@ class PlateReader:
             label = normalize_char(self._char.names[int(cl)])
             cb = CharBox(label=label, conf=float(c),
                          box=(x1 - pad_x, y1 - pad_y, x2 - pad_x, y2 - pad_y))
-            if self._classifier is not None and len(chars) < 10:
-                self._classify(crop, cb)
             chars.append(cb)
+
+        # CharCNN second opinion: one batched forward for all characters instead
+        # of up to 10 tiny forwards (same boxes, same first-10 selection as before)
+        if self._classifier is not None and chars:
+            self._classify_batch(crop, chars[:10])
 
         chars.sort(key=lambda c: c.box[0])          # left -> right
         chars = drop_overlapping_chars(chars)       # v1.9.2: یک کاراکتر، یک جعبه
@@ -365,6 +368,33 @@ class PlateReader:
         return out
 
     # --------------------------- second opinion ---------------------------- #
+    def _classify_batch(self, crop: np.ndarray, boxes) -> None:
+        """CharCNN را یک‌بار روی همهٔ کاراکترها اجرا می‌کند (قبلاً برای هر کاراکتر یک forward جدا)."""
+        try:
+            h, w = crop.shape[:2]
+            tensors = []
+            valid = []
+            for cb in boxes:
+                x1, y1, x2, y2 = cb.box
+                x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
+                if x2 - x1 < 3 or y2 - y1 < 6:
+                    continue
+                g = cv2.cvtColor(crop[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+                g = cv2.resize(g, (28, 28), interpolation=cv2.INTER_AREA)
+                tensors.append(torch.from_numpy(g).float().div(255.0).unsqueeze(0))
+                valid.append(cb)
+            if not tensors:
+                return
+            batch = torch.stack(tensors)  # (N, 1, 28, 28) — همان ورودی _classify تکی
+            with torch.no_grad():
+                probs = torch.softmax(self._classifier(batch), 1)
+            for cb, row in zip(valid, probs):
+                conf, idx = row.max(0)
+                cb.classifier_label = self._classifier_names[int(idx)]
+                cb.classifier_conf = float(conf)
+        except Exception:
+            return
+
     def _classify(self, crop: np.ndarray, cb: CharBox):
         """Run the independent CharCNN on the same character box."""
         try:

@@ -121,6 +121,7 @@ const state = {
   cams: [],
   camTimer: null,
   tileTimer: null,
+  tileFast: null,
   refreshTimer: null,
   sound: { enabled: true, volume: 0.8, selected: {}, muted: {}, files: [] },
   lastDecision: null,
@@ -467,7 +468,7 @@ function renderCamGrid() {
     const connecting = stateTxt === 'connecting' || stateTxt === 'reconnecting';
     const failed = stateTxt === 'error';
     const name = c.name || 'دوربین';
-    const badge = live ? `${fa(((st.fps ?? 0)).toFixed(1))} fps`
+    const badge = live ? `${fa(((st.stream_fps ?? st.fps ?? 0)).toFixed(1))} fps`
       : connecting ? 'در حال اتصال…'
       : failed ? 'وصل نشد'
       : 'خاموش';
@@ -543,13 +544,23 @@ const _camErrLogged = new Map();
 
 function startTileLoop() {
   if (state.tileTimer) return;
+  // v1.2.0 — تازه‌سازی تصویر کاشی‌ها از پول وضعیت جداست: تصویر هر ۲۵۰ms (۴fps، برابر
+  // سقف انکود پیش‌نمایش سرور)، وضعیت هر ۱.۸ ثانیه. قبلاً هر دو روی ۱.۸ ثانیه بودند و
+  // پیش‌نمایش عملاً ~۰.۵ فریم‌برثانیه نشان داده می‌شد — یکی از علت‌های «FPS خیلی پایین».
+  state.tileFast = setInterval(() => {
+    if (state.view !== 'scan' && state.view !== 'cameras') return;
+    const now = Date.now();
+    for (const c of state.cams) {
+      if ((c.status || {}).state !== 'live') continue;
+      const img = document.querySelector(`.cam-tile[data-cam="${c.id}"] img`);
+      if (!img) continue;
+      if (!img.complete && now - Number(img.dataset.fpsTs || 0) < 600) continue;  // بارگذاری قبلی هنوز تمام نشده
+      img.dataset.fpsTs = now;
+      img.src = `/api/cameras/${c.id}/frame?t=${now}`;
+    }
+  }, 250);
   state.tileTimer = setInterval(async () => {
     if (state.view !== 'scan' && state.view !== 'cameras') return;
-    const live = state.cams.filter((c) => (c.status || {}).state === 'live');
-    for (const c of live) {
-      const img = document.querySelector(`.cam-tile[data-cam="${c.id}"] img`);
-      if (img) img.src = `/api/cameras/${c.id}/frame?t=${Date.now()}`;
-    }
     try {
       const fresh = await api('/api/cameras');
       const keyOf = (c) => [c.id, c.running, (c.status || {}).state, (c.status || {}).last_error || '',
@@ -596,7 +607,7 @@ async function loadCamerasTable() {
         <td><span class="chip ${live ? 'ok' : failed ? 's0' : connecting ? 's2' : 'muted'}">${live ? 'زنده' : connecting ? 'در حال اتصال' : failed ? 'وصل نشد' : 'خاموش'}</span>
             ${st.last_error ? `<div class="small" style="color:var(--bad);max-width:230px;line-height:1.7" title="${esc(st.last_error)}">${esc(st.last_error)}</div>` : ''}
             ${live && st.resolution ? `<div class="small" style="color:var(--faint)">${esc(st.resolution)}</div>` : ''}</td>
-        <td class="num">${live ? fa((st.fps ?? 0).toFixed(1)) : '—'}</td>
+        <td class="num">${live ? fa((st.stream_fps ?? st.fps ?? 0).toFixed(1)) + (st.analysis_fps != null ? `<div class="small" style="color:var(--faint)">تحلیل ${fa(Number(st.analysis_fps).toFixed(1))}</div>` : '') : '—'}</td>
         <td>${ld && ld.plate ? `<span class="plate-cell" style="font-size:13px">${esc(ld.plate)}</span>
               <span class="chip ${STATUS[ld.status]?.cls || 'muted'}" style="margin-inline-start:6px">${STATUS[ld.status]?.label || ''}</span>` : '—'}</td>
         <td style="white-space:nowrap;text-align:end">
@@ -941,10 +952,12 @@ async function tick() {
     _camBusy = false;
   }
   const took = performance.now() - t0;
-  // aim for a gap of at least one frame-time; slow down if a read takes longer than 700 ms
-  const want = Math.min(_camBackoff.max, Math.max(_camBackoff.min, took * 1.15));
-  if (want !== _camBackoff.ms) {
-    _camBackoff.ms = want;
+  // v1.2.0 — ددلاین: دورهٔ کل = clamp(took×1.15) و فاصله فقط باقی‌ماندهٔ آن است.
+  // قبلاً فاصله روی زمان پردازش اضافه می‌شد (دوره ≈ took×2.15) و سرعت عملاً نصف می‌شد.
+  const period = Math.min(_camBackoff.max, Math.max(_camBackoff.min, took * 1.15));
+  const gap = Math.max(0, period - took);
+  if (gap !== _camBackoff.ms) {
+    _camBackoff.ms = gap;
     scheduleCamTick();
   }
 }
@@ -2731,7 +2744,9 @@ async function ezTick() {
     ez.busy = false;
   }
   const took = performance.now() - t0;
-  ez.backoff.ms = Math.min(ez.backoff.max, Math.max(ez.backoff.min, took * 1.1));
+  // v1.2.0 — ددلاین مثل حلقهٔ اصلی: فاصله = دورهٔ هدف منهای زمان پردازش (نه جمع آن‌ها)
+  const period = Math.min(ez.backoff.max, Math.max(ez.backoff.min, took * 1.1));
+  ez.backoff.ms = Math.max(0, period - took);
 }
 
 /* ————————————————————— نمایش نتیجه ————————————————————— */
@@ -3000,7 +3015,8 @@ async function ez2Tick() {
     ez2.busy = false;
   }
   const took = performance.now() - t0;
-  ez2.backoff.ms = Math.min(ez2.backoff.max, Math.max(ez2.backoff.min, took * 1.1));
+  const period = Math.min(ez2.backoff.max, Math.max(ez2.backoff.min, took * 1.1));
+  ez2.backoff.ms = Math.max(0, period - took);
 }
 
 /* ————————————————————— تمام‌صفحهٔ حالت ساده (v1.10.0) ————————————————————— */
