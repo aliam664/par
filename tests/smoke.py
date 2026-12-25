@@ -317,11 +317,11 @@ print("== phone-camera helpers (v1.5.1)")
 la = h2.get("lan_addresses")
 check("health lists lan_addresses as a list", isinstance(la, list), str(la))
 check("lan_addresses has no loopback", all(not str(a).startswith("127.") for a in (la or [])), str(la))
-js = open("static/app.js", encoding="utf-8").read()
+js = "".join(open(f, encoding="utf-8").read() for f in ("static/js/core.js", "static/js/dashboard.js", "static/js/easy.js"))  # v1.15.0: باندل سه‌فایلی
 check("IP Webcam preset present", "phone_ipwebcam" in js and ":8080/video" in js)
 check("DroidCam preset present", "phone_droidcam" in js and ":4747/video" in js)
 check("phone camera help modal wired", "phoneCamHelp" in js and "btnPhoneHelp" in js)
-css = open("static/style.css", encoding="utf-8").read()
+css = "".join(open(f, encoding="utf-8").read() for f in ("static/css/base.css", "static/css/dashboard.css", "static/css/easy.css"))  # v1.15.0: باندل سه‌فایلی
 check("phone hint markup + styles present", "phone-hint" in js and ".phone-hint" in css and "btnPhoneHelp" in js)
 check("phone camera guide file shipped", __import__("os").path.isfile("راهنمای-وبکم-و-دوربین-گوشی.md"))
 
@@ -410,9 +410,9 @@ check("logged error shows up in the list",
       any(i.get("title") == "پیام آزمایشی" for i in get("/api/errors")["items"]))
 
 # senior UI hooks exist in the shipped files
-js2 = open("static/app.js", encoding="utf-8").read()
+js2 = "".join(open(f, encoding="utf-8").read() for f in ("static/js/core.js", "static/js/dashboard.js", "static/js/easy.js"))
 html2 = open("static/index.html", encoding="utf-8").read()
-css2 = open("static/style.css", encoding="utf-8").read()
+css2 = "".join(open(f, encoding="utf-8").read() for f in ("static/css/base.css", "static/css/dashboard.css", "static/css/easy.css"))
 check("simple/big mode wired", "applySeniorMode" in js2 and "simpleChk" in html2 and "dataset.big" in js2)
 check("giant start/stop buttons exist", "btnBigStart" in html2 and "btnBigStop" in html2)
 check("plain next-step line exists", "verdictNext" in html2 and "setNextStep" in js2)

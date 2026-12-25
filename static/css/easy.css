@@ -1,0 +1,284 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   پارکینگ هوشمند — easy.css (حالت سادهٔ مستقل /easy.html، نسخهٔ ۱.۱۵.۰)
+   «گیت‌بان»: ویدیو ← نوار نتیجهٔ تمام‌عرض ← کنترل دوربین ← سابقه.
+   چیدمان ستونیِ در جریان صفحه است؛ هیچ المانی روی دیگری شناور نیست، پس
+   هم‌پوشانی ساختاراً ناممکن است. پایه در base.css است.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+body.simple { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+body.simple .ez-layout :focus-visible,
+body.simple .ez-top :focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(108, 140, 255, .35); }
+
+/* ——— هدر ——— */
+.ez-top { position: relative; z-index: 40; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; padding: 8px clamp(12px, 2vmin, 20px);
+  background: linear-gradient(180deg, #0d1424, #0a0f1c); border-bottom: 1px solid var(--line); }
+.ez-brand { display: flex; align-items: center; gap: 10px; color: #fff; min-width: 0;
+  font-size: clamp(1rem, 2.4vmin, 1.18rem); font-weight: 800; }
+.ez-logo { width: clamp(30px, 4.6vmin, 38px); height: clamp(30px, 4.6vmin, 38px); border-radius: 11px; flex: none;
+  display: grid; place-items: center; font-weight: 800; font-size: 1.02rem; color: #fff;
+  background: linear-gradient(135deg, var(--brand, #6c8cff), #3b5bdb); box-shadow: 0 6px 18px rgba(108, 140, 255, .32); }
+.ez-top-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
+.ez-conn { display: inline-flex; align-items: center; gap: 7px; font-size: .82rem; color: var(--txt-2);
+  background: var(--surface-2); border: 1px solid var(--line); padding: 6px 12px; border-radius: var(--r-full, 999px); white-space: nowrap; }
+.ez-conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--bad, #fb7185); flex: none; }
+.ez-conn i.on { background: var(--ok, #34d399); box-shadow: 0 0 0 4px rgba(52, 211, 153, .18); }
+.ez-clock { font-size: clamp(.95rem, 2vmin, 1.08rem); color: var(--txt-2, #c3cbe0); font-weight: 600;
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ez-top-btn { min-height: 40px; }
+#ezMute.off { color: #fda4af; border-color: rgba(251, 113, 133, .5); }
+
+.ez-connbar { flex: 0 0 auto; background: rgba(225, 29, 72, .16); border-bottom: 1px solid rgba(251, 113, 133, .5);
+  color: #fecdd3; padding: 8px 14px; font-size: .9rem; text-align: center; }
+
+/* ——— بدنه: ستون ثابت ——— */
+.ez-layout { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
+/* ——— صحنهٔ ویدیو ——— */
+.ez-cams { flex: 1 1 auto; min-height: 0; display: flex; gap: 2px; background: #000; }
+.ez-tile { flex: 1 1 0; min-width: 0; min-height: 0; position: relative; overflow: hidden; background: #000;
+  transition: box-shadow .3s var(--ease, ease); }
+/* قاب رنگی هم‌حالت با تصمیم (از گوشهٔ چشم خوانده می‌شود، بدون پوشاندن تصویر) */
+.ez-layout:has(.ez-verdict.allowed) .ez-tile { box-shadow: inset 0 0 0 3px rgba(52, 211, 153, .55); }
+.ez-layout:has(.ez-verdict.denied) .ez-tile { box-shadow: inset 0 0 0 3px rgba(251, 113, 133, .6); }
+.ez-layout:has(.ez-verdict.unreg) .ez-tile { box-shadow: inset 0 0 0 3px rgba(251, 191, 36, .55); }
+
+.ez-video { position: absolute; inset: 0; overflow: hidden;
+  background: radial-gradient(60% 50% at 50% 45%, rgba(108, 140, 255, .10), transparent 70%), #02040a; }
+/* contain: نگهبان دقیقاً همان فریمی را می‌بیند که موتور خوانده است (B7) */
+.ez-video video, .ez-video img { position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; object-position: center; display: block; }
+.ez-ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px;
+  text-align: center; padding: 16px; color: var(--muted, #8d99b5);
+  font-size: clamp(.95rem, 2.2vmin, 1.05rem);
+  background: radial-gradient(55% 45% at 50% 40%, rgba(108, 140, 255, .13), transparent 70%), #04060c; }
+.ez-ph-ic { width: clamp(60px, 10vmin, 80px); height: clamp(60px, 10vmin, 80px); border-radius: 50%;
+  display: grid; place-items: center; font-size: clamp(26px, 4.5vmin, 34px); color: var(--muted, #8d99b5);
+  background: rgba(255, 255, 255, .04); border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-ph small { color: var(--muted, #8d99b5); opacity: .85; font-size: .85rem; }
+
+.ez-live { position: absolute; top: 12px; inset-inline-end: 12px; z-index: 5;
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  background: rgba(4, 7, 13, .62); color: #eef2fb; padding: 5px 12px;
+  border-radius: var(--r-full, 999px); font-size: .8rem; font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, .15); }
+.ez-live i { width: 8px; height: 8px; border-radius: 50%; background: #8892a6; flex: none; }
+.ez-live.on i { background: var(--ok, #34d399); box-shadow: 0 0 0 4px rgba(52, 211, 153, .18); animation: pulse 2s infinite; }
+.ez-live:not(.on) { opacity: .65; }
+
+.ez-tile-last { position: absolute; bottom: 12px; inset-inline-start: 12px; z-index: 5;
+  max-width: 72%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: rgba(4, 7, 13, .68); color: #fff; padding: 6px 14px; border-radius: var(--r-full, 999px);
+  font-size: clamp(.85rem, 2vmin, .98rem); font-weight: 800; border: 1px solid rgba(255, 255, 255, .18); }
+.ez-tile-last.ok { border-color: rgba(52, 211, 153, .7); color: #a7f3d0; }
+.ez-tile-last.bad { border-color: rgba(251, 113, 133, .8); color: #fecdd3; }
+.ez-tile-last.warn { border-color: rgba(251, 191, 36, .8); color: #fde68a; }
+
+.ez-cam-problem { position: absolute; top: 54px; inset-inline-start: 12px; z-index: 6;
+  max-width: min(560px, calc(100% - 24px)); padding: 12px 16px; border-radius: 16px;
+  font-size: .92rem; line-height: 1.9; color: #ffd9df;
+  background: rgba(58, 8, 18, .9); border: 1px solid rgba(244, 63, 94, .5); box-shadow: 0 14px 34px rgba(0, 0, 0, .4); }
+
+/* ——— نوار نتیجهٔ تمام‌عرض ——— */
+.ez-verdictbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 12px;
+  background: linear-gradient(180deg, #101828, #0b1120); border-top: 2px solid var(--line-2, rgba(255, 255, 255, .14));
+  padding: clamp(12px, 2vmin, 20px) clamp(14px, 2.4vmin, 26px);
+  max-height: min(48dvh, 540px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  transition: border-color .3s var(--ease, ease); }
+.ez-verdictbar:has(.ez-verdict.allowed) { border-top-color: rgba(52, 211, 153, .65); }
+.ez-verdictbar:has(.ez-verdict.denied) { border-top-color: rgba(251, 113, 133, .7); }
+.ez-verdictbar:has(.ez-verdict.unreg) { border-top-color: rgba(251, 191, 36, .65); }
+.ez-verdictbar::-webkit-scrollbar { width: 6px; }
+.ez-verdictbar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: 999px; }
+.ez-verdictbar::-webkit-scrollbar-track { background: transparent; }
+
+.ez-verdict { display: flex; align-items: center; gap: 14px; }
+.ez-verdict .ez-icon { width: clamp(50px, 8vmin, 62px); height: clamp(50px, 8vmin, 62px); flex: none;
+  border-radius: 50%; display: grid; place-items: center; line-height: 1;
+  font-size: clamp(22px, 4vmin, 29px); font-weight: 800; color: var(--muted, #8d99b5);
+  background: var(--surface-2, rgba(255, 255, 255, .06)); border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-verdict-txt { min-width: 0; }
+.ez-verdict .ez-big { font-size: clamp(1.5rem, 3.8vmin, 2.25rem); font-weight: 800; line-height: 1.3; }
+.ez-verdict .ez-sub { font-size: clamp(.9rem, 2vmin, 1rem); color: var(--txt-2, #c3cbe0); line-height: 1.85; margin-top: 2px; }
+.ez-verdict .ez-sub a { color: var(--brand, #6c8cff); }
+.ez-slot-lbl { margin-inline-start: auto; flex: none; font-size: .78rem; color: var(--muted, #8d99b5);
+  background: var(--surface, rgba(255, 255, 255, .035)); border: 1px solid var(--line, rgba(255, 255, 255, .08));
+  padding: 4px 12px; border-radius: var(--r-full, 999px); white-space: nowrap; }
+.ez-slot-lbl:empty { display: none; }
+.ez-verdict.allowed .ez-big, .ez-verdict.allowed .ez-icon { color: var(--ok, #34d399); }
+.ez-verdict.allowed .ez-icon { background: rgba(52, 211, 153, .14); border-color: rgba(52, 211, 153, .5); box-shadow: 0 0 0 6px rgba(52, 211, 153, .10); }
+.ez-verdict.denied .ez-big, .ez-verdict.denied .ez-icon { color: var(--bad, #fb7185); }
+.ez-verdict.denied .ez-icon { background: rgba(244, 63, 94, .14); border-color: rgba(244, 63, 94, .5); box-shadow: 0 0 0 6px rgba(244, 63, 94, .10); }
+.ez-verdict.unreg .ez-big, .ez-verdict.unreg .ez-icon { color: var(--warn, #fbbf24); }
+.ez-verdict.unreg .ez-icon { background: rgba(251, 191, 36, .14); border-color: rgba(251, 191, 36, .5); box-shadow: 0 0 0 6px rgba(251, 191, 36, .10); }
+
+#ezPlateWrap { display: grid; justify-items: center; }
+#ezPlateWrap .plate-wrap { margin-top: 0; }
+#ezPlate .plate-widget { --pw-fs: clamp(30px, 4.6vw, 52px); }
+#ezPlateWrap .plate-caption { font-size: .85rem; }
+
+.ez-hold-bar { height: 5px; border-radius: var(--r-full, 999px); background: rgba(255, 255, 255, .09); overflow: hidden; }
+.ez-hold-bar > i { display: block; height: 100%; width: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, var(--brand, #6c8cff), #8fb0ff); transform-origin: right center; }
+.ez-hold-txt { margin-top: 7px; text-align: center; font-size: .85rem; color: var(--muted, #8d99b5); }
+
+/* ——— کارت مالک (داخل نوار نتیجه) ——— */
+.ez-who { display: grid; grid-template-columns: 96px minmax(0, 1fr) 96px; gap: 12px; align-items: center;
+  padding: 12px; border-radius: 18px;
+  background: var(--surface, rgba(255, 255, 255, .035)); border: 1px solid var(--line, rgba(255, 255, 255, .08)); }
+.ez-who-photo { width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.ez-who-photo img { width: 96px; height: 96px; border-radius: 16px; object-fit: cover; display: block;
+  background: #0a0f1c; border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-who-ph { width: 96px; height: 96px; border-radius: 16px; display: grid; place-items: center;
+  font-size: 32px; color: #54627f; background: rgba(255, 255, 255, .03);
+  border: 1px dashed var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-who-add { width: 96px; background: var(--surface-2, rgba(255, 255, 255, .06)); color: #cdd8ee;
+  border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); border-radius: var(--r-full, 999px);
+  padding: 6px 10px; font: inherit; font-size: .76rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: border-color var(--t-fast, .16s) var(--ease, ease), color var(--t-fast, .16s) var(--ease, ease); }
+.ez-who-add:hover { border-color: var(--brand, #6c8cff); color: #fff; }
+.ez-who-add:disabled { opacity: .55; cursor: default; }
+.ez-who-info { min-width: 0; }
+.ez-who-name { font-size: clamp(1.05rem, 2.4vmin, 1.28rem); font-weight: 800; line-height: 1.5; overflow-wrap: anywhere; }
+.ez-who-unit { font-size: .95rem; color: var(--txt-2, #c3cbe0); margin-top: 2px; }
+.ez-who-conf { display: inline-block; margin-top: 8px; font-size: .82rem; color: var(--muted, #8d99b5);
+  background: var(--surface-2, rgba(255, 255, 255, .06)); border: 1px solid var(--line, rgba(255, 255, 255, .08));
+  padding: 3px 11px; border-radius: var(--r-full, 999px); }
+.ez-who-conf b { color: var(--txt, #eef2fb); font-weight: 700; }
+.ez-who-car { width: 96px; text-align: center; }
+.ez-who-car img { width: 96px; height: 72px; border-radius: 14px; object-fit: cover; display: block;
+  border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); background: #0a0f1c; cursor: zoom-in; }
+.ez-car-ph { width: 96px; height: 72px; border-radius: 14px; display: grid; place-items: center;
+  font-size: 26px; color: #3a4864; background: rgba(255, 255, 255, .03);
+  border: 1px dashed var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-car-cap { display: block; margin-top: 5px; font-size: .74rem; color: var(--muted, #8d99b5); }
+.ez-ok-box { padding: 12px 16px; border-radius: 16px; font-size: .95rem; line-height: 1.9;
+  background: rgba(52, 211, 153, .10); border: 1px solid rgba(52, 211, 153, .4); }
+
+/* ——— ردیف کنترل دوربین‌ها (همیشه در دسترس، زیر نوار نتیجه) ——— */
+.ez-controls { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+  background: #0a0f1c; border-top: 1px solid var(--line, rgba(255, 255, 255, .08)); }
+.ez-ctl-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ez-ctl-title { margin: 0; font-size: .98rem; font-weight: 700; color: #fff; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
+.ez-controls .ez-select { flex: 1 1 170px; min-width: 130px; max-width: 340px; min-height: 48px; }
+.ez-controls .btn.huge { flex: 0 1 260px; min-height: 56px; padding-inline: 26px; border-radius: var(--r-full, 999px);
+  font-size: 1.05rem; font-weight: 800; }
+.ez-controls .btn:disabled { display: none; }
+.ez-select { background: rgba(8, 12, 22, .85); color: var(--txt, #eef2fb);
+  border: 1px solid rgba(255, 255, 255, .18); border-radius: 12px; padding: 9px 12px; font: inherit; font-size: .95rem; }
+
+/* ——— سابقهٔ پلاک‌ها: در جریان صفحه، ویدیو را له نمی‌کند ——— */
+.ez-hist { flex: 0 0 auto; background: #070b14; border-top: 1px solid var(--line, rgba(255, 255, 255, .08));
+  padding: 0 clamp(12px, 2vmin, 20px) 8px; }
+.ez-hist-head { min-height: 46px; display: flex; align-items: center; gap: 10px; cursor: pointer; border-radius: 10px; }
+.ez-hist-head:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(108, 140, 255, .35); }
+.ez-h { margin: 0; font-size: clamp(.92rem, 1.9vmin, 1.02rem); color: var(--txt-2, #c3cbe0); font-weight: 700; }
+.ez-hist-chev { color: var(--muted, #8d99b5); font-size: .8rem; line-height: 1; margin-inline-end: auto;
+  transition: transform .35s var(--ease, ease); }
+.ez-hist.open .ez-hist-chev { transform: rotate(180deg); }
+@media (hover: hover) {
+  .ez-hist:hover .ez-hist-list { display: flex; }
+  .ez-hist:hover .ez-hist-chev { transform: rotate(180deg); }
+}
+.ez-hist-list { display: none; gap: 10px; overflow-x: auto; overflow-y: hidden; padding-block-end: 6px;
+  scrollbar-width: thin; max-height: 34dvh; }
+.ez-hist.open .ez-hist-list { display: flex; }
+.ez-hist-list::-webkit-scrollbar { height: 6px; }
+.ez-hist-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: 999px; }
+.ez-hist-list::-webkit-scrollbar-track { background: transparent; }
+.ez-hist .ez-hrow { flex: 0 0 auto; width: clamp(230px, 24vw, 272px); }
+.ez-empty { color: var(--muted, #8d99b5); text-align: center; padding: 16px 0; font-size: .95rem; width: 100%; }
+.ez-hrow { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  background: var(--surface, rgba(255, 255, 255, .035)); border: 1px solid var(--line, rgba(255, 255, 255, .08));
+  border-radius: 16px; padding: 8px; cursor: pointer;
+  transition: background var(--t-fast, .16s) var(--ease, ease), border-color var(--t-fast, .16s) var(--ease, ease), transform var(--t-fast, .16s) var(--ease, ease); }
+.ez-hrow:hover { background: var(--surface-2, rgba(255, 255, 255, .06));
+  border-color: var(--line-2, rgba(255, 255, 255, .14)); transform: translateY(-1px); }
+.ez-hrow .ez-thumb { width: 60px; height: 46px; border-radius: 11px; object-fit: cover; background: #0a0f1c; display: block; }
+.ez-hrow .ez-thumb-empty { display: grid; place-items: center; color: #3d4b68; font-size: 1.05rem; }
+.ez-hrow .ez-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ez-hrow .ez-meta small { color: var(--muted, #8d99b5); font-size: .8rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ez-hrow .ez-tag { font-size: .8rem; padding: 4px 11px; border-radius: var(--r-full, 999px); font-weight: 700; white-space: nowrap; }
+.ez-tag.ok { background: rgba(52, 211, 153, .15); color: var(--ok, #34d399); }
+.ez-tag.bad { background: rgba(244, 63, 94, .15); color: var(--bad, #fb7185); }
+.ez-tag.warn { background: rgba(251, 191, 36, .15); color: var(--warn, #fbbf24); }
+.ez-hist-msg { font-size: .86rem; color: var(--muted, #8d99b5); }
+.ez-hist-msg:not(:empty) { margin-top: 5px; }
+
+/* ——— شیت ثبت پلاک + پرده ——— */
+.ez-scrim { position: fixed; inset: 0; z-index: 65; background: rgba(2, 4, 9, .62); }
+.ez-form { position: fixed; inset-inline: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 70;
+  width: min(560px, calc(100vw - 24px)); margin-inline: auto;
+  max-height: calc(100dvh - 24px); overflow-y: auto; scrollbar-width: thin;
+  padding: 18px; border-radius: 24px;
+  background: linear-gradient(180deg, #16203a, #0d1324);
+  border: 1px solid rgba(251, 191, 36, .35); box-shadow: 0 30px 70px rgba(0, 0, 0, .6);
+  animation: ezSheetIn .38s var(--ease, ease) both; }
+@keyframes ezSheetIn { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: translateY(0); } }
+.ez-form-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.ez-form-title { font-weight: 800; font-size: 1rem; }
+.ez-form-close { flex: none; width: 44px; height: 44px; border-radius: 50%; font: inherit; font-size: 1rem;
+  background: rgba(255, 255, 255, .06); color: #e6edfa; border: 1px solid var(--line-2, rgba(255, 255, 255, .14));
+  cursor: pointer; display: grid; place-items: center; }
+.ez-form-close:hover { background: rgba(255, 255, 255, .12); }
+.ez-row { margin-bottom: 11px; }
+.ez-row label { display: block; font-size: .86rem; color: var(--txt-2, #c3cbe0); margin-bottom: 6px; font-weight: 600; }
+.ez-row input { width: 100%; box-sizing: border-box; background: rgba(7, 10, 18, .5);
+  color: var(--txt, #eef2fb); border: 1px solid var(--line-2, rgba(255, 255, 255, .14));
+  border-radius: 12px; padding: 13px 14px; font: inherit; font-size: 1rem; min-height: 52px;
+  transition: border-color var(--t-fast, .16s) var(--ease, ease), box-shadow var(--t-fast, .16s) var(--ease, ease); }
+.ez-row input::placeholder { color: var(--faint, #5d6884); }
+.ez-row input:focus { outline: none; border-color: var(--brand, #6c8cff); box-shadow: 0 0 0 3px rgba(108, 140, 255, .22); }
+.ez-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ez-opt { font-size: .78rem; color: var(--muted, #8d99b5); font-weight: 400; }
+.ez-form .btn.huge { width: 100%; min-height: clamp(52px, 8dvh, 62px); font-size: 1.05rem; border-radius: 16px; margin-top: 4px; }
+.ez-form-msg { margin-top: 9px; font-size: .9rem; color: #fda4af; min-height: 1.2em; line-height: 1.8; }
+
+/* ═══ گوشی/پرترهٔ کوچک: تک‌ستونِ اسکرول‌شونده با نسبت تصویر واقعی ═══ */
+@media (max-width: 760px) {
+  body.simple { height: auto; min-height: 100dvh; overflow: visible; }
+  .ez-layout { flex: none; }
+  .ez-cams { flex-direction: column; flex: none; }
+  .ez-tile { flex: none; aspect-ratio: 16 / 9; }
+  .ez-cams.dual .ez-tile { aspect-ratio: 16 / 10; }
+  .ez-verdictbar { max-height: none; overflow: visible; }
+  #ezPlate .plate-widget { --pw-fs: clamp(28px, 9vw, 46px); }
+  .ez-hist.open .ez-hist-list { flex-direction: column; overflow: visible; max-height: none; }
+  .ez-hist .ez-hrow { width: auto; }
+  .ez-row-2 { grid-template-columns: 1fr; }
+  .ez-who { grid-template-columns: 78px minmax(0, 1fr) 78px; gap: 9px; padding: 10px; }
+  .ez-who-photo, .ez-who-photo img, .ez-who-ph, .ez-who-add { width: 78px; }
+  .ez-who-photo img, .ez-who-ph { height: 78px; }
+  .ez-who-car { width: 78px; }
+  .ez-who-car img, .ez-car-ph { width: 78px; height: 60px; }
+  .ez-controls .btn.huge { flex: 1 1 200px; }
+  .ez-ctl-title { max-width: 130px; }
+}
+
+@media (max-width: 560px) {
+  .ez-brand b { display: none; }
+  .ez-clock { font-size: .92rem; }
+}
+
+/* ═══ افقیِ کم‌ارتفاع: فشرده ولی بدون به‌هم‌ریختن ستون‌ها ═══ */
+@media (max-height: 520px) and (orientation: landscape) {
+  .ez-verdictbar { padding: 10px 16px; max-height: 58dvh; gap: 8px; }
+  .ez-verdict .ez-icon { width: 44px; height: 44px; font-size: 20px; }
+  .ez-verdict .ez-big { font-size: 1.35rem; }
+  #ezPlate .plate-widget { --pw-fs: clamp(24px, 4vw, 36px); }
+  .ez-controls { padding-block: 8px; }
+  .ez-controls .btn.huge { min-height: 48px; }
+  .ez-controls .ez-select { min-height: 44px; }
+  .ez-hist-head { min-height: 40px; }
+  .ez-hist-list { max-height: 40dvh; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.simple *, body.simple *::before, body.simple *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
