@@ -313,7 +313,7 @@ function showFrame(src) {
   const box = document.createElement('div');
   box.id = 'frameLightbox';
   box.className = 'frame-lightbox';
-  box.innerHTML = `<img src="${src}" alt="">`;
+  box.innerHTML = `<img src="${esc(src)}" alt="">`;
   box.addEventListener('click', closeFrameLightbox);
   document.addEventListener('keydown', _frameLightboxKey);
   document.body.appendChild(box);

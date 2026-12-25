@@ -12,13 +12,13 @@
 
 <!-- ═══ هدر باریک: برند، وضعیت سامانه، ساعت، صدا، تمام‌صفحه، خروج ═══ -->
 <header class="ez-top">
-  <div class="ez-brand"><span class="ez-logo">پ</span><b>پارکینگ هوشمند</b></div>
+  <div class="ez-brand"><span class="ez-logo">پ</span><span class="ez-brand-tx"><b>پارکینگ هوشمند</b><small id="ezSiteName">حالت ساده</small></span></div>
   <div class="ez-top-tools">
     <span class="ez-conn"><i id="ezConnDot"></i><span id="ezConnTxt">سامانه</span></span>
-    <span class="ez-clock num" id="ezClock">—</span>
+    <span class="ez-clock num" id="ezClock"><b id="ezClockT">—</b><i id="ezClockD"></i></span>
     <button class="btn ghost sm ez-top-btn" id="ezMute" type="button">صدا: روشن</button>
-    <button class="btn ghost sm ez-top-btn" id="ezFull" type="button" title="تمام‌صفحه (کلید F)">⛶ تمام‌صفحه</button>
-    <a class="btn ghost sm ez-top-btn" id="ezExit" href="/?full=1" title="نمایش همهٔ بخش‌ها و تنظیمات">حالت کامل</a>
+    <button class="btn ghost sm ez-top-btn" id="ezFull" type="button" title="تمام‌صفحه (کلید F)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4.5A.5.5 0 0 1 4.5 4H9M20 15v4.5a.5.5 0 0 1-.5.5H15M15 4h4.5a.5.5 0 0 1 .5.5V9M9 20H4.5a.5.5 0 0 1-.5-.5V15"/></svg><span class="ez-btn-lbl">تمام‌صفحه</span></button>
+    <a class="btn ghost sm ez-top-btn" id="ezExit" href="/?full=1" title="نمایش همهٔ بخش‌ها و تنظیمات"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9.5" cy="7" r="2.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="8" cy="17" r="2.2" fill="currentColor" stroke="none"/></svg><span class="ez-btn-lbl">حالت کامل</span></a>
   </div>
 </header>
 <div class="ez-connbar hidden" id="ezConnBar">ارتباط با سامانه قطع شد — برنامه (پنجرهٔ run.bat) را بررسی کنید؛ تصویر ممکن است ثابت مانده باشد.</div>
@@ -37,6 +37,7 @@
         <img id="ezCamImg" class="hidden" alt="">
         <span class="ez-live" id="ezLive"><i></i><span id="ezLiveTxt">خاموش</span></span>
         <span class="ez-tile-last hidden" id="ezLastA"></span>
+        <span class="ez-res hidden" id="ezResA"></span>
         <div class="ez-cam-problem hidden" id="ezCamProblem"></div>
       </div>
     </div>
@@ -52,6 +53,7 @@
         <img id="ezCamImg2" class="hidden" alt="">
         <span class="ez-live" id="ezLive2"><i></i><span id="ezLiveTxt2">خاموش</span></span>
         <span class="ez-tile-last hidden" id="ezLastB"></span>
+        <span class="ez-res hidden" id="ezResB"></span>
         <div class="ez-cam-problem hidden" id="ezCamProblem2"></div>
       </div>
     </div>
@@ -94,6 +96,15 @@
     </div>
 
     <div class="ez-ok-box hidden" id="ezOkBox"></div>
+
+    <div class="ez-guide" id="ezGuide">
+      <b>راهنمای سریع</b>
+      <ol>
+        <li>دکمهٔ «شروع دوربین» را بزنید</li>
+        <li>خودرو را مقابل دوربین نگه دارید</li>
+        <li>نتیجه و پلاک همین‌جا می‌آید</li>
+      </ol>
+    </div>
   </section>
 
   <!-- ═══ ردیف کنترل دوربین‌ها ═══ -->
@@ -110,6 +121,7 @@
       <select id="ezCamSel2" class="ez-select" aria-label="انتخاب دوربین دوم"></select>
       <button class="btn huge primary" id="ezStart2" type="button">▶ شروع دوربین دوم</button>
       <button class="btn huge" id="ezStop2" type="button" disabled>■ توقف</button>
+      <button class="ez-ctl-x" id="ezRemoveB" type="button" title="حذف دوربین دوم" aria-label="حذف دوربین دوم">✕</button>
     </div>
   </div>
 
@@ -117,6 +129,7 @@
   <div class="ez-hist">
     <div class="ez-hist-head" id="ezHistHead" tabindex="0" role="button" aria-label="باز و بسته کردن سابقهٔ پلاک‌ها">
       <h2 class="ez-h">سابقهٔ پلاک‌ها</h2>
+      <span class="ez-count" id="ezHistCount">۰</span>
       <span class="ez-hist-chev" aria-hidden="true">▾</span>
       <button class="btn ghost sm" id="ezArchive" type="button" title="ساخت فایل اکسل و پوشه‌های عکس">بایگانی ↧</button>
     </div>

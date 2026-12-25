@@ -41,6 +41,11 @@ class ErrorLog:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self._lock = threading.Lock()
+        # شمارندهٔ تکراریِ در حافظه (v1.15.2): ادغام ردیف تکراری هر بار فایل را از نو نمی‌نویسد
+        self._pend_sig: tuple | None = None
+        self._pend_count = 0
+        self._pend_flushed = 0
+        self._pend_flush_ts = 0.0
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         except Exception:
@@ -77,18 +82,47 @@ class ErrorLog:
                 if (last.get("title") == rec["title"] and last.get("code") == rec["code"]
                         and last.get("source") == rec["source"]
                         and 0 <= rec["epoch"] - float(last.get("epoch", 0)) < 300):
-                    rec["count"] = int(last.get("count", 1)) + 1
+                    sig = (rec["source"], rec["title"], rec["code"])
+                    if self._pend_sig == sig:
+                        self._pend_count += 1
+                    else:
+                        self._pend_sig = sig
+                        self._pend_count = int(last.get("count", 1)) + 1
+                        self._pend_flushed = int(last.get("count", 1))
+                    rec["count"] = self._pend_count
                     rec["first_ts"] = last.get("first_ts", last.get("ts"))
                     rec["ts"] = last.get("ts")       # keep the original time, show «×N» for repeats
-                    lines[-1] = json.dumps(rec, ensure_ascii=False)
-                    self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    # در طوفان خطا (مثلاً دوربینِ در حال قطع‌ووصل) هر تکرار فایل را از نو نمی‌نویسد؛
+                    # شمارنده در حافظه نگه داشته می‌شود و حداکثر هر ۱۵ ثانیه (یا هر ۱۰ تکرار) می‌نشیند.
+                    # list() همیشه شمارندهٔ تازهٔ حافظه را نشان می‌دهد.
+                    now = time.time()
+                    if (self._pend_count - self._pend_flushed >= 10
+                            or now - self._pend_flush_ts >= 15):
+                        lines[-1] = json.dumps(rec, ensure_ascii=False)
+                        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                        self._pend_flushed = self._pend_count
+                        self._pend_flush_ts = now
                     return
+            except Exception:
+                pass
+        if self._pend_sig and lines:
+            # شمارندهٔ معلق قبلی را در همین نوشتن روی دیسک بنشان (وگرنه با ردیف تازه گم می‌شد)
+            try:
+                last = json.loads(lines[-1])
+                if (last.get("source"), last.get("title"), last.get("code")) == self._pend_sig \
+                        and int(last.get("count", 1)) < self._pend_count:
+                    last["count"] = self._pend_count
+                    lines[-1] = json.dumps(last, ensure_ascii=False)
             except Exception:
                 pass
         lines.append(line)
         if len(lines) > MAX_LINES:
             lines = lines[-KEEP_AFTER_TRIM:]
         self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self._pend_sig = None
+        self._pend_count = 0
+        self._pend_flushed = 0
+        self._pend_flush_ts = time.time()
 
     def _read_lines(self) -> list[str]:
         try:
@@ -113,6 +147,12 @@ class ErrorLog:
             out.append(rec)
             if len(out) >= max(1, min(int(limit or 100), MAX_LINES)):
                 break
+        if self._pend_sig and self._pend_count:
+            for rec in out:                 # شمارندهٔ حافظه همیشه تازه‌تر از فایل است
+                if (rec.get("source"), rec.get("title"), rec.get("code")) == self._pend_sig:
+                    if int(rec.get("count", 1)) < self._pend_count:
+                        rec["count"] = self._pend_count
+                    break
         return out
 
     def count(self) -> int:
@@ -122,6 +162,9 @@ class ErrorLog:
         n = self.count()
         try:
             with self._lock:
+                self._pend_sig = None
+                self._pend_count = 0
+                self._pend_flushed = 0
                 self.path.write_text("", encoding="utf-8")
         except Exception:
             pass

@@ -222,7 +222,7 @@ class Supervisor:
             if self.proc is not None and self.proc.poll() is not None:
                 return False
             h = self.health()
-            if h and h.get("ok"):
+            if h and h.get("ok") and h.get("engine_ok", True):
                 return True
             time.sleep(2)
         return False
