@@ -842,8 +842,11 @@ body:not(.simple) .howto { display: none; }
 .big-src b { color: var(--txt); }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   حالت ساده (v1.9.0) — یک صفحهٔ مستقل: دوربین · نتیجه و ثبت · سابقهٔ پلاک‌ها
-   وقتی body.simple باشد، همهٔ بخش‌های قدیمی پنهان می‌شوند و فقط #easy می‌ماند.
+   حالت ساده — بازطراحی v1.13.0: چیدمان گرید سیال برای هر رزولوشن.
+   صفحهٔ عریض: ویدیو + پنل نتیجهٔ کنار + نوار سابقهٔ پایین.
+   باریک/پرتره: تک‌ستونِ اسکرول‌شونده. همهٔ اندازه‌ها با clamp/vmin/dvh
+   نسبت به صفحه مقیاس می‌شوند؛ هیچ آفست پیکسلی ثابتی در چیدمان نیست.
+   وقتی body.simple باشد، همهٔ بخش‌های قدیمی پنهان و فقط #easy دیده می‌شود.
    ═══════════════════════════════════════════════════════════════════════════ */
 .easy { display: none; }
 body.simple .easy { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
@@ -855,256 +858,283 @@ body.simple .topbar,
 body.simple .main { display: none !important; }
 body.simple { background: var(--bg, #070a12); }
 
-/* ——— قالب کلی: تمام‌صفحه و پرکنندهٔ فضا در هر رزولوشن (v1.10.0) ——— */
-.easy { padding: 0; box-sizing: border-box; position: relative; overflow: hidden;
-  --ez-hist-h: 126px;      /* ارتفاع تقریبی نوار سابقهٔ شناور پایین صفحه */
-  --ez-btns-h: 58px; }     /* ارتفاع دکمه‌های شروع/توقف دوربین */
-/* سربرگ شناور روی تصویر: هیچ ارتفاعی از صفحه نمی‌گیرد */
-.easy-head { position: absolute; top: 0; inset-inline: 0; z-index: 50;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0;
-  padding: 10px 14px 18px; pointer-events: none;
-  background: linear-gradient(to bottom, rgba(2, 5, 10, .85), rgba(2, 5, 10, .45) 55%, transparent); }
-.easy-head button, .easy-head select { pointer-events: auto; }
-.ez-head-tools { display: flex; align-items: center; gap: 8px; }
+.easy { position: relative; overflow: hidden; padding: 0; box-sizing: border-box;
+  --ez-pad: clamp(8px, 1.6vmin, 18px);
+  --ez-gap: clamp(8px, 1.6vmin, 16px);
+  --ez-btns-h: clamp(50px, 8.5dvh, 64px);
+  --ez-radius: clamp(14px, 2.2vmin, 22px);
+  background:
+    radial-gradient(120% 90% at 85% -10%, rgba(108, 140, 255, .10), transparent 60%),
+    radial-gradient(100% 80% at 0% 110%, rgba(139, 92, 246, .07), transparent 55%),
+    var(--bg, #070a12);
+}
 .easy:fullscreen { height: 100%; }
 :-webkit-full-screen .easy { height: 100%; }
-.easy-brand { display: flex; align-items: center; gap: 10px; font-size: 1.1rem; color: #fff; text-shadow: 0 1px 8px rgba(0, 0, 0, .75); }
-.easy-brand .logo {
-  width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--accent, #6c8cff), #3b5bdb); color: #fff;
-  font-weight: 800; font-size: 1.05rem;
-}
-.easy-clock { font-size: 1.05rem; color: #e8edf7; letter-spacing: .5px; text-shadow: 0 1px 8px rgba(0, 0, 0, .75); }
 
-.easy-wrap { position: absolute; inset: 0; min-height: 0; }
-.ez-card {
-  background: var(--card, #0e1424); border: 1px solid var(--line, #1e2940);
-  border-radius: 20px; padding: 14px; scroll-margin: 20px;
-}
-.ez-cams { position: absolute; inset: 0; display: flex; gap: 0; min-height: 0; min-width: 0; }
-/* کاشی دوربین چسبیده به لبه‌ها: نه پدینگ، نه بوردر کارت، نه گوشهٔ گرد.
-   یک دوربین = کل صفحه؛ دو دوربین = هر کدام نصف صفحه (کلاس dual از قبل در JS هست). */
+/* ——— سربرگ باریک در جریان صفحه: ارتفاعش از گرید کم می‌شود، هم‌پوشانی با ویدیو ندارد ——— */
+.easy-head { flex: 0 0 auto; z-index: 50; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: clamp(8px, 1.6dvh, 14px) clamp(14px, 2.2vmin, 24px);
+  background: linear-gradient(180deg, rgba(17, 24, 43, .75), rgba(10, 14, 26, .45));
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, .08));
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.easy-brand { display: flex; align-items: center; gap: 10px; color: #fff;
+  font-size: clamp(1rem, 2.4vmin, 1.2rem); font-weight: 800; }
+.easy-brand .logo { width: clamp(32px, 5vmin, 40px); height: clamp(32px, 5vmin, 40px);
+  border-radius: 12px; display: grid; place-items: center; flex: none;
+  background: linear-gradient(135deg, var(--brand, #6c8cff), #3b5bdb); color: #fff;
+  font-weight: 800; font-size: 1.05rem; box-shadow: 0 6px 18px rgba(108, 140, 255, .35); }
+.ez-head-tools { display: flex; align-items: center; gap: clamp(8px, 1.6vmin, 14px); }
+.easy-clock { font-size: clamp(.95rem, 2vmin, 1.1rem); color: var(--txt-2, #c3cbe0);
+  font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.easy-head .btn { min-height: 38px; }
+.easy :focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(108, 140, 255, .35); }
+.easy .ez-row input:focus-visible { box-shadow: 0 0 0 3px rgba(108, 140, 255, .22); }
+
+/* ——— گرید اصلی: دوربین‌ها | نتیجه / سابقه در کل عرض پایین ——— */
+.easy-wrap { flex: 1 1 auto; min-height: 0; display: grid; gap: var(--ez-gap);
+  padding: var(--ez-gap) var(--ez-pad) var(--ez-pad);
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 27vw, 402px);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "cams res" "hist hist"; }
+.ez-card { background: linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .015)), var(--bg-2, #0b1020);
+  border: 1px solid var(--line, rgba(255, 255, 255, .08)); border-radius: var(--ez-radius);
+  box-shadow: var(--shadow-1, 0 10px 30px rgba(0, 0, 0, .35));
+  padding: clamp(12px, 2vmin, 20px); }
+.ez-cams { grid-area: cams; display: flex; gap: var(--ez-gap); min-height: 0; min-width: 0; }
+.ez-res { grid-area: res; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ez-hist { grid-area: hist; min-width: 0;
+  padding-block: clamp(8px, 1.4dvh, 12px);
+  padding-inline: clamp(12px, 2vmin, 20px) clamp(148px, 17vw, 190px); }
+.ez-res::-webkit-scrollbar, .ez-hist-list::-webkit-scrollbar { width: 6px; height: 6px; }
+.ez-res::-webkit-scrollbar-thumb, .ez-hist-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: 999px; }
+.ez-res::-webkit-scrollbar-track, .ez-hist-list::-webkit-scrollbar-track { background: transparent; }
+
+/* ——— کاشی دوربین: قاب گردِ مانیتورمانند؛ تصویر لبه‌به‌لبه داخل قاب ——— */
 .ez-tile { flex: 1 1 0; min-width: 0; min-height: 0; position: relative; overflow: hidden;
-  display: block; padding: 0; border: 0; border-radius: 0; background: #000; }
-.ez-tile + .ez-tile { border-inline-start: 3px solid #000; }
-/* نتیجه: کارت شناور روی تصویر (پایینِ سربرگ و بالای دکمه‌های دوربین دوم می‌ماند) */
-.ez-res { position: absolute; top: 122px; inset-inline-end: 12px; z-index: 35;
-  width: min(372px, calc(100vw - 24px));
-  max-height: calc(100dvh - 122px - var(--ez-hist-h) - var(--ez-btns-h) - 36px);
-  overflow-y: auto; margin: 0; padding: 14px; border-radius: 18px;
-  background: rgba(9, 14, 24, .88); border: 1px solid rgba(255, 255, 255, .16);
-  backdrop-filter: blur(10px); box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
+  padding: 0; border: 0; border-radius: var(--ez-radius); background: #000;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .06); }
 .ez-cam { min-height: 0; }
-/* سابقه: نوار شناور پایینِ صفحه، چسبیده به لبهٔ پایین */
-.ez-hist { position: absolute; bottom: 0; inset-inline: 0; z-index: 30;
-  margin: 0; padding: 8px 14px 10px; padding-inline-end: 176px;
-  border: 0; border-radius: 0;
-  background: linear-gradient(to top, rgba(2, 5, 10, .94) 60%, rgba(2, 5, 10, .5));
-  backdrop-filter: blur(6px); }
-.ez-tile-last {
-  position: absolute; bottom: calc(var(--ez-hist-h) + var(--ez-btns-h) + 24px); inset-inline-start: 12px; z-index: 26; max-width: 56%;
-  background: rgba(0, 0, 0, .62); color: #fff; padding: 5px 12px; border-radius: 999px;
-  font-size: .92rem; font-weight: 700; backdrop-filter: blur(4px);
-  border: 1px solid rgba(255, 255, 255, .18); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ez-tile-last.ok { border-color: rgba(52, 211, 153, .75); }
-.ez-tile-last.bad { border-color: rgba(251, 113, 133, .85); }
-.ez-tile-last.warn { border-color: rgba(251, 191, 36, .85); }
-.ez-h { margin: 0 0 10px; font-size: 1rem; color: var(--txt-2, #b9c2d0); font-weight: 700; }
-
-/* ——— دوربین ——— */
-.ez-cam-head { position: absolute; top: 64px; inset-inline: 12px; z-index: 25;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0;
-  padding: 8px 10px; border-radius: 14px; flex-wrap: wrap;
-  background: rgba(4, 8, 15, .58); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(8px); }
-.ez-cam-head h2 { margin: 0; font-size: 1.05rem; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
-.ez-select {
-  background: rgba(10, 16, 28, .88); color: var(--txt, #e8edf7); border: 1px solid var(--line-2, #2a3652);
-  border-radius: 12px; padding: 8px 12px; font: inherit; font-size: .92rem; min-width: 150px;
-}
-.ez-video {
-  position: absolute; inset: 0; overflow: hidden; background: #000;
-}
-/* تصویر دوربین کل کاشی را پر می‌کند (لبه‌به‌لبه، بدون نوار سیاه)؛
-   تشخیص روی فریم کاملِ منبع انجام می‌شود و از برش نمایش اثری نمی‌گیرد. */
+.ez-video { position: absolute; inset: 0; overflow: hidden; background: #000; }
+/* تصویر دوربین کل قاب را پر می‌کند (بدون نوار سیاه)؛ تشخیص روی فریم کاملِ منبع
+   انجام می‌شود و از برش نمایش اثری نمی‌گیرد. */
 .ez-video video, .ez-video img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
 .ez-video .hidden { display: none !important; }
-.ez-ph {
-  position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px;
-  color: var(--muted, #7b879c); text-align: center; font-size: .98rem;
-}
-.ez-ph-ic { font-size: 44px; opacity: .5; }
-.ez-ph small { color: var(--muted, #7b879c); opacity: .8; font-size: .85rem; }
-.ez-live {
-  position: absolute; top: 118px; inset-inline-start: 12px; z-index: 26; display: inline-flex; align-items: center; gap: 6px;
-  background: rgba(0, 0, 0, .55); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: .78rem;
-  backdrop-filter: blur(4px);
-}
-.ez-live i { width: 8px; height: 8px; border-radius: 50%; background: #8892a6; display: inline-block; }
-.ez-live.on i { background: var(--ok, #34d399); box-shadow: 0 0 0 4px rgba(52, 211, 153, .18); }
-.ez-cam-problem {
-  position: absolute; top: 152px; inset-inline-start: 12px; z-index: 28;
-  max-width: min(540px, calc(100% - 24px));
-  padding: 12px 14px; border-radius: 14px; font-size: .92rem; line-height: 1.9;
-  background: rgba(58, 8, 18, .9); border: 1px dashed rgba(244, 63, 94, .55); color: #ffd9df;
-  backdrop-filter: blur(6px);
-}
-.ez-cam-btns { position: absolute; bottom: calc(var(--ez-hist-h) + 12px); inset-inline: 12px; z-index: 25;
-  display: flex; gap: 10px; margin: 0; }
-.ez-cam-btns .btn { flex: 1 1 0; min-height: var(--ez-btns-h); font-size: 1.02rem; border-radius: 16px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.ez-ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px;
+  text-align: center; padding: 16px; color: var(--muted, #8d99b5);
+  font-size: clamp(.95rem, 2.2vmin, 1.05rem);
+  background: radial-gradient(55% 45% at 50% 40%, rgba(108, 140, 255, .14), transparent 70%), #04060c; }
+.ez-ph-ic { width: clamp(60px, 10vmin, 80px); height: clamp(60px, 10vmin, 80px); border-radius: 50%;
+  display: grid; place-items: center; font-size: clamp(26px, 4.5vmin, 34px); color: var(--muted, #8d99b5);
+  background: rgba(255, 255, 255, .04); border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-ph small { color: var(--muted, #8d99b5); opacity: .85; font-size: .85rem; }
 
-/* ——— نتیجه ——— */
-.ez-verdict {
-  border-radius: 18px; padding: 18px 14px; text-align: center; border: 1px solid var(--line, #1e2940);
-  background: rgba(255, 255, 255, .03); transition: background .2s, border-color .2s;
-  min-height: 150px; display: flex; flex-direction: column; justify-content: center; align-items: center;
-}
-.ez-verdict .ez-icon { font-size: 34px; line-height: 1; margin-bottom: 6px; }
-.ez-verdict .ez-big { font-size: 1.45rem; font-weight: 800; }
-.ez-verdict .ez-sub { margin-top: 6px; font-size: .95rem; color: var(--txt-2, #b9c2d0); line-height: 1.9; }
-.ez-verdict.allowed { background: rgba(52, 211, 153, .12); border-color: rgba(52, 211, 153, .5); }
+/* نوار کنترل بالای تصویر: نام دوربین، انتخاب‌گر، افزودن دوربین دوم */
+.ez-cam-head { position: absolute; top: 10px; inset-inline: 10px; z-index: 25;
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 14px;
+  background: rgba(5, 8, 15, .55); border: 1px solid rgba(255, 255, 255, .14);
+  backdrop-filter: blur(10px) saturate(1.25); -webkit-backdrop-filter: blur(10px) saturate(1.25); }
+.ez-cam-head h2 { margin: 0; font-size: clamp(.95rem, 2vmin, 1.08rem); font-weight: 700; color: #fff; white-space: nowrap; }
+.ez-cam-head .ez-select { margin-inline-start: auto; min-width: 128px; max-width: 48%; }
+.ez-cam-head .btn { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .18);
+  color: #eef2fb; backdrop-filter: blur(6px); }
+.ez-select { background: rgba(8, 12, 22, .78); color: var(--txt, #eef2fb);
+  border: 1px solid rgba(255, 255, 255, .18); border-radius: 11px;
+  padding: 8px 12px; font: inherit; font-size: .92rem; }
+
+/* چیپ‌های شناور پایین تصویر: آخرین پلاک (شروع) · وضعیت زنده (پایان) */
+.ez-live { position: absolute; bottom: calc(var(--ez-btns-h) + 22px); inset-inline-end: 12px; z-index: 26;
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  background: rgba(4, 7, 13, .62); color: #eef2fb; padding: 5px 12px;
+  border-radius: var(--r-full, 999px); font-size: .8rem; font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, .16); backdrop-filter: blur(6px); }
+.ez-live i { width: 8px; height: 8px; border-radius: 50%; background: #8892a6; flex: none; }
+.ez-live.on i { background: var(--ok, #34d399); box-shadow: 0 0 0 4px rgba(52, 211, 153, .18); animation: pulse 2s infinite; }
+.ez-tile-last { position: absolute; bottom: calc(var(--ez-btns-h) + 22px); inset-inline-start: 12px; z-index: 26;
+  max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: rgba(4, 7, 13, .68); color: #fff; padding: 6px 14px; border-radius: var(--r-full, 999px);
+  font-size: clamp(.85rem, 2vmin, .98rem); font-weight: 800;
+  border: 1px solid rgba(255, 255, 255, .18); backdrop-filter: blur(6px); }
+.ez-tile-last.ok { border-color: rgba(52, 211, 153, .7); color: #a7f3d0; }
+.ez-tile-last.bad { border-color: rgba(251, 113, 133, .8); color: #fecdd3; }
+.ez-tile-last.warn { border-color: rgba(251, 191, 36, .8); color: #fde68a; }
+
+.ez-cam-problem { position: absolute; top: 70px; inset-inline-start: 12px; z-index: 28;
+  max-width: min(540px, calc(100% - 24px));
+  padding: 12px 16px; border-radius: 16px; font-size: .92rem; line-height: 1.9;
+  background: rgba(58, 8, 18, .88); border: 1px solid rgba(244, 63, 94, .5); color: #ffd9df;
+  backdrop-filter: blur(8px); box-shadow: 0 14px 34px rgba(0, 0, 0, .4); }
+
+/* دکمه‌های شروع/توقف: نوار پایینی روی تصویر؛ شروع بزرگ‌تر از توقف */
+.ez-cam-btns { position: absolute; bottom: 10px; inset-inline: 10px; z-index: 25; display: flex; gap: 10px; }
+.ez-cam-btns .btn { flex: 1 1 0; min-height: var(--ez-btns-h);
+  font-size: clamp(1rem, 2.4vmin, 1.22rem); font-weight: 800; border-radius: 16px; }
+.ez-cam-btns #ezStart, .ez-cam-btns #ezStart2 { flex-grow: 1.7; }
+.ez-cam-btns .btn:not(.primary) { background: rgba(9, 13, 24, .74); border-color: rgba(255, 255, 255, .2);
+  color: #fff; backdrop-filter: blur(8px); }
+
+/* ——— پنل نتیجه ——— */
+.ez-h { margin: 0 0 12px; font-size: clamp(.95rem, 2vmin, 1.05rem); color: var(--txt-2, #c3cbe0); font-weight: 700; }
+.ez-verdict { border-radius: 20px; padding: clamp(16px, 2.6vmin, 26px) 14px; text-align: center;
+  border: 1px solid var(--line, rgba(255, 255, 255, .08)); background: var(--surface, rgba(255, 255, 255, .035));
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  transition: background var(--t, .28s) var(--ease, ease), border-color var(--t, .28s) var(--ease, ease); }
+.ez-verdict .ez-icon { width: clamp(50px, 8vmin, 64px); height: clamp(50px, 8vmin, 64px); margin-bottom: 6px;
+  border-radius: 50%; display: grid; place-items: center; line-height: 1;
+  font-size: clamp(22px, 4vmin, 30px); font-weight: 800; color: var(--muted, #8d99b5);
+  background: var(--surface-2, rgba(255, 255, 255, .06)); border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-verdict .ez-big { font-size: clamp(1.45rem, 4vmin, 2.3rem); font-weight: 800; line-height: 1.3; }
+.ez-verdict .ez-sub { font-size: clamp(.9rem, 2vmin, 1.02rem); color: var(--txt-2, #c3cbe0); line-height: 1.9; }
+.ez-verdict .ez-sub a { color: var(--brand, #6c8cff); }
+.ez-verdict.allowed { background: rgba(52, 211, 153, .10); border-color: rgba(52, 211, 153, .45); }
 .ez-verdict.allowed .ez-big, .ez-verdict.allowed .ez-icon { color: var(--ok, #34d399); }
-.ez-verdict.denied { background: rgba(244, 63, 94, .1); border-color: rgba(244, 63, 94, .5); }
+.ez-verdict.allowed .ez-icon { background: rgba(52, 211, 153, .14); border-color: rgba(52, 211, 153, .5); }
+.ez-verdict.denied { background: rgba(244, 63, 94, .10); border-color: rgba(244, 63, 94, .45); }
 .ez-verdict.denied .ez-big, .ez-verdict.denied .ez-icon { color: var(--bad, #fb7185); }
-.ez-verdict.unreg { background: rgba(251, 191, 36, .1); border-color: rgba(251, 191, 36, .5); }
+.ez-verdict.denied .ez-icon { background: rgba(244, 63, 94, .14); border-color: rgba(244, 63, 94, .5); }
+.ez-verdict.unreg { background: rgba(251, 191, 36, .10); border-color: rgba(251, 191, 36, .45); }
 .ez-verdict.unreg .ez-big, .ez-verdict.unreg .ez-icon { color: var(--warn, #fbbf24); }
-#ezPlateWrap { margin-top: 12px; display: grid; justify-items: center; min-height: 96px; align-content: start; }
-.ez-verdict .ez-sub a { color: var(--accent, #6c8cff); }
+.ez-verdict.unreg .ez-icon { background: rgba(251, 191, 36, .14); border-color: rgba(251, 191, 36, .5); }
+
+/* پلاک خوانده‌شده: اندازه با عرض صفحه/پنل مقیاس می‌شود (مکانیزم em ویجت پلاک) */
+#ezPlateWrap { margin-top: 14px; display: grid; justify-items: center; }
+#ezPlateWrap .plate-wrap { margin-top: 0; }
+#ezPlate .plate-widget { --pw-fs: clamp(28px, 3.4vw, 44px); }
+#ezPlateWrap .plate-caption { font-size: .85rem; }
+
+/* نوار زمانِ «چند ثانیه فرصت هست» — کاربر می‌بیند نتیجه چقدر می‌ماند */
+.ez-hold { margin-top: 14px; }
+.ez-hold-bar { height: 6px; border-radius: var(--r-full, 999px); background: rgba(255, 255, 255, .08); overflow: hidden; }
+.ez-hold-bar > i { display: block; height: 100%; width: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, var(--brand, #6c8cff), #8fb0ff);
+  transform-origin: right center; transition: transform .18s linear; }
+.ez-hold-txt { margin-top: 8px; text-align: center; font-size: .86rem; color: var(--muted, #8d99b5); }
+
+/* ——— کارت «چه کسی است / چند وقت فرصت هست» ——— */
+.ez-who { margin-top: 14px; display: grid; grid-template-columns: 96px minmax(0, 1fr) 96px; gap: 12px; align-items: center;
+  padding: 12px; border-radius: 18px;
+  background: var(--surface, rgba(255, 255, 255, .035)); border: 1px solid var(--line, rgba(255, 255, 255, .08)); }
+.ez-who-photo { width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.ez-who-photo img { width: 96px; height: 96px; border-radius: 16px; object-fit: cover; display: block;
+  background: #0a0f1c; border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-who-ph { width: 96px; height: 96px; border-radius: 16px; display: grid; place-items: center;
+  font-size: 32px; color: #54627f; background: rgba(255, 255, 255, .03);
+  border: 1px dashed var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-who-add { width: 96px; background: var(--surface-2, rgba(255, 255, 255, .06)); color: #cdd8ee;
+  border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); border-radius: var(--r-full, 999px);
+  padding: 5px 10px; font: inherit; font-size: .76rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: border-color var(--t-fast, .16s) var(--ease, ease), color var(--t-fast, .16s) var(--ease, ease); }
+.ez-who-add:hover { border-color: var(--brand, #6c8cff); color: #fff; }
+.ez-who-add:disabled { opacity: .55; cursor: default; }
+.ez-who-info { min-width: 0; }
+.ez-who-name { font-size: clamp(1.05rem, 2.4vmin, 1.28rem); font-weight: 800; line-height: 1.5; overflow-wrap: anywhere; }
+.ez-who-unit { font-size: .95rem; color: var(--txt-2, #c3cbe0); margin-top: 2px; }
+.ez-who-conf { display: inline-block; margin-top: 8px; font-size: .82rem; color: var(--muted, #8d99b5);
+  background: var(--surface-2, rgba(255, 255, 255, .06)); border: 1px solid var(--line, rgba(255, 255, 255, .08));
+  padding: 3px 11px; border-radius: var(--r-full, 999px); }
+.ez-who-conf b { color: var(--txt, #eef2fb); font-weight: 700; }
+.ez-who-car { width: 96px; text-align: center; }
+.ez-who-car img { width: 96px; height: 72px; border-radius: 14px; object-fit: cover; display: block;
+  border: 1px solid var(--line-2, rgba(255, 255, 255, .14)); background: #0a0f1c; cursor: zoom-in; }
+.ez-car-ph { width: 96px; height: 72px; border-radius: 14px; display: grid; place-items: center;
+  font-size: 26px; color: #3a4864; background: rgba(255, 255, 255, .03);
+  border: 1px dashed var(--line-2, rgba(255, 255, 255, .14)); }
+.ez-car-cap { display: block; margin-top: 5px; font-size: .74rem; color: var(--muted, #8d99b5); }
 
 /* ——— فرم ثبت خودکار ——— */
-.ez-form {
-  margin-top: 12px; padding: 14px; border-radius: 16px;
-  background: rgba(251, 191, 36, .08); border: 1px solid rgba(251, 191, 36, .35);
-}
-.ez-form-title { font-weight: 700; margin-bottom: 10px; font-size: .98rem; }
-.ez-row { margin-bottom: 10px; }
-.ez-row label { display: block; font-size: .84rem; color: var(--txt-2, #b9c2d0); margin-bottom: 5px; }
-.ez-row input {
-  width: 100%; box-sizing: border-box; background: #151d31; color: var(--txt, #e8edf7);
-  border: 1px solid var(--line-2, #2a3652); border-radius: 12px; padding: 12px 14px;
-  font: inherit; font-size: 1.02rem;
-}
-.ez-row input:focus { outline: none; border-color: var(--accent, #6c8cff); box-shadow: 0 0 0 3px rgba(108, 140, 255, .18); }
+.ez-form { margin-top: 14px; padding: 16px; border-radius: 18px;
+  background: rgba(251, 191, 36, .07); border: 1px solid rgba(251, 191, 36, .32); }
+.ez-form-title { font-weight: 800; margin-bottom: 12px; font-size: 1rem; }
+.ez-row { margin-bottom: 11px; }
+.ez-row label { display: block; font-size: .86rem; color: var(--txt-2, #c3cbe0); margin-bottom: 6px; font-weight: 600; }
+.ez-row input { width: 100%; box-sizing: border-box; background: rgba(7, 10, 18, .5);
+  color: var(--txt, #eef2fb); border: 1px solid var(--line-2, rgba(255, 255, 255, .14));
+  border-radius: 12px; padding: 12px 14px; font: inherit; font-size: 1rem;
+  transition: border-color var(--t-fast, .16s) var(--ease, ease), box-shadow var(--t-fast, .16s) var(--ease, ease); }
+.ez-row input::placeholder { color: var(--faint, #5d6884); }
+.ez-row input:focus { outline: none; border-color: var(--brand, #6c8cff); box-shadow: 0 0 0 3px rgba(108, 140, 255, .22); }
 .ez-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.ez-opt { font-size: .78rem; color: var(--muted, #7b879c); }
-.ez-form .btn.huge { width: 100%; min-height: 58px; font-size: 1.05rem; border-radius: 16px; margin-top: 4px; }
-.ez-form-msg { margin-top: 8px; font-size: .9rem; color: #ffd9df; min-height: 1.2em; }
-.ez-ok-box {
-  margin-top: 12px; padding: 12px 14px; border-radius: 14px; font-size: .95rem; line-height: 1.9;
-  background: rgba(52, 211, 153, .1); border: 1px solid rgba(52, 211, 153, .4);
-}
+.ez-opt { font-size: .78rem; color: var(--muted, #8d99b5); font-weight: 400; }
+.ez-form .btn.huge { width: 100%; min-height: clamp(52px, 8dvh, 62px); font-size: 1.05rem; border-radius: 16px; margin-top: 4px; }
+.ez-form-msg { margin-top: 9px; font-size: .9rem; color: #fda4af; min-height: 1.2em; line-height: 1.8; }
+.ez-ok-box { margin-top: 14px; padding: 12px 16px; border-radius: 16px; font-size: .95rem; line-height: 1.9;
+  background: rgba(52, 211, 153, .10); border: 1px solid rgba(52, 211, 153, .4); }
 
-/* ——— سابقهٔ پلاک‌ها ——— */
-.ez-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; margin-bottom: 4px; }
-.ez-hist-list { display: flex; flex-direction: row; gap: 8px; overflow-x: auto; padding-bottom: 0; }
-.ez-hist .ez-hrow { min-width: 248px; max-width: 248px; }
-.ez-empty { color: var(--muted, #7b879c); text-align: center; padding: 18px 0; font-size: .95rem; }
-.ez-hrow {
-  display: grid; grid-template-columns: 64px 1fr auto; gap: 10px; align-items: center;
-  background: rgba(255, 255, 255, .03); border: 1px solid var(--line, #1e2940);
-  border-radius: 14px; padding: 8px; cursor: pointer;
-}
-.ez-hrow:hover { background: rgba(255, 255, 255, .06); }
-.ez-hrow .ez-thumb {
-  width: 64px; height: 48px; border-radius: 10px; object-fit: cover; background: #0a0f1c; display: block;
-}
-.ez-hrow .ez-thumb-empty { display: grid; place-items: center; color: #33405a; font-size: 1.1rem; }
+/* ——— سابقهٔ پلاک‌ها: نوار پایینی پنل‌دار با اسکرول افقی ——— */
+.ez-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.ez-hist-head .ez-h { margin: 0; }
+.ez-hist-list { display: flex; flex-direction: row; gap: 10px; overflow-x: auto; overflow-y: hidden;
+  padding-block-end: 4px; scrollbar-width: thin; min-height: 0; }
+.ez-hist .ez-hrow { flex: 0 0 auto; width: clamp(230px, 24vw, 272px); }
+.ez-empty { color: var(--muted, #8d99b5); text-align: center; padding: 16px 0; font-size: .95rem; width: 100%; }
+.ez-hrow { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  background: var(--surface, rgba(255, 255, 255, .035)); border: 1px solid var(--line, rgba(255, 255, 255, .08));
+  border-radius: 16px; padding: 8px; cursor: pointer;
+  transition: background var(--t-fast, .16s) var(--ease, ease), border-color var(--t-fast, .16s) var(--ease, ease), transform var(--t-fast, .16s) var(--ease, ease); }
+.ez-hrow:hover { background: var(--surface-2, rgba(255, 255, 255, .06));
+  border-color: var(--line-2, rgba(255, 255, 255, .14)); transform: translateY(-1px); }
+.ez-hrow .ez-thumb { width: 60px; height: 46px; border-radius: 11px; object-fit: cover; background: #0a0f1c; display: block; }
+.ez-hrow .ez-thumb-empty { display: grid; place-items: center; color: #3d4b68; font-size: 1.05rem; }
 .ez-hrow .ez-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ez-hrow .ez-meta small { color: var(--muted, #7b879c); font-size: .82rem; }
-.ez-hrow .ez-tag {
-  font-size: .82rem; padding: 4px 10px; border-radius: 999px; font-weight: 700; white-space: nowrap;
-}
-.ez-tag.ok { background: rgba(52, 211, 153, .16); color: var(--ok, #34d399); }
-.ez-tag.bad { background: rgba(244, 63, 94, .16); color: var(--bad, #fb7185); }
-.ez-tag.warn { background: rgba(251, 191, 36, .16); color: var(--warn, #fbbf24); }
-.ez-hist-msg { margin-top: 4px; font-size: .88rem; color: var(--txt-2, #b9c2d0); }
+.ez-hrow .ez-meta small { color: var(--muted, #8d99b5); font-size: .8rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ez-hrow .ez-tag { font-size: .8rem; padding: 4px 11px; border-radius: var(--r-full, 999px); font-weight: 700; white-space: nowrap; }
+.ez-tag.ok { background: rgba(52, 211, 153, .15); color: var(--ok, #34d399); }
+.ez-tag.bad { background: rgba(244, 63, 94, .15); color: var(--bad, #fb7185); }
+.ez-tag.warn { background: rgba(251, 191, 36, .15); color: var(--warn, #fbbf24); }
+.ez-hist-msg { margin-top: 5px; font-size: .86rem; color: var(--muted, #8d99b5); }
 
-/* ——— دکمهٔ ظریف خروج از حالت ساده ——— */
-.ez-exit {
-  position: fixed; inset-inline-end: 12px; bottom: 12px; z-index: 60;
-  background: rgba(20, 28, 46, .72); color: #9aa6bd; border: 1px solid var(--line-2, #2a3652);
-  border-radius: 999px; padding: 7px 13px; font: inherit; font-size: .82rem; cursor: pointer;
-  backdrop-filter: blur(8px); opacity: .78; transition: opacity .15s, color .15s, border-color .15s;
-}
-.ez-exit:hover { opacity: 1; color: #dbe4f5; border-color: #3d4d73; }
+/* ——— دکمهٔ ظریف خروج از حالت ساده (شناور روی نوار سابقه) ——— */
+.ez-exit { position: fixed; inset-inline-end: var(--ez-pad, 12px); bottom: var(--ez-pad, 12px); z-index: 60;
+  background: rgba(13, 18, 32, .72); color: #9aa6bd; border: 1px solid var(--line-2, rgba(255, 255, 255, .14));
+  border-radius: var(--r-full, 999px); padding: 8px 15px; font: inherit; font-size: .82rem; font-weight: 600;
+  cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: .75;
+  transition: opacity var(--t-fast, .16s) var(--ease, ease), color var(--t-fast, .16s) var(--ease, ease), border-color var(--t-fast, .16s) var(--ease, ease); }
+.ez-exit:hover { opacity: 1; color: #e6edfa; border-color: #3d4d73; }
 
-/* ——— باریک یا پرتره: یک ستون + اسکرول صفحه (موبایل/تبلت/مانیتور عمودی) ——— */
-@media (max-width: 980px), (min-width: 981px) and (max-aspect-ratio: 1/1) {
-  body.simple .easy { display: block; height: auto; min-height: 100dvh; overflow: visible; }
-  .easy { padding: 0 0 78px; }
-  .easy-wrap { position: static; }
-  .ez-cams { position: static; flex-direction: column; }
-  .ez-tile { flex: none; height: 52dvh; min-height: 300px; }
-  .ez-cams.dual .ez-tile { height: 38dvh; min-height: 260px; }
-  .ez-tile + .ez-tile { border-inline-start: 0; border-top: 3px solid #000; }
-  .ez-cam-btns { bottom: 12px; }
-  .ez-tile-last { bottom: calc(var(--ez-btns-h) + 24px); }
-  .ez-res { position: static; width: auto; max-height: none; overflow-y: visible;
-    border: 0; border-top: 3px solid #000; border-radius: 0;
-    background: var(--card, #0e1424); backdrop-filter: none; box-shadow: none; }
-  .ez-hist { position: static; padding: 12px 14px; padding-inline-end: 14px;
-    border-top: 3px solid #000; background: var(--card, #0e1424); backdrop-filter: none; }
-  .ez-hist-list { flex-direction: column; overflow-x: visible; }
-  .ez-hist .ez-hrow { min-width: 0; max-width: none; }
-  .ez-verdict .ez-big { font-size: 1.3rem; }
+/* ═══ باریک یا پرتره (موبایل/تبلت/مانیتور عمودی): تک‌ستونِ اسکرول‌شونده ═══ */
+@media (max-width: 1023px), (orientation: portrait) {
+  body.simple .easy { height: auto; min-height: 100dvh; overflow: visible; }
+  .easy { overflow: visible; padding-bottom: 76px; }   /* جا برای دکمهٔ شناور «حالت کامل» */
+  .easy-wrap { flex: none; display: flex; flex-direction: column; padding: 10px; gap: 10px; }
+  .ez-cams { flex-direction: column; flex: none; gap: 10px; }
+  .ez-tile { flex: none; height: clamp(290px, 52dvh, 560px); border-radius: 18px; }
+  .ez-cams.dual .ez-tile { height: clamp(230px, 38dvh, 460px); }
+  .ez-res { overflow: visible; }
+  .ez-hist { padding-inline-end: clamp(12px, 2vmin, 20px); }
+  .ez-hist-list { flex-direction: column; overflow: visible; }
+  .ez-hist .ez-hrow { width: auto; }
+  #ezPlate .plate-widget { --pw-fs: clamp(34px, 9.5vw, 58px); }
   .ez-row-2 { grid-template-columns: 1fr; }
 }
 
-/* ══════════════════ v1.9.2 — کارت «عکس + دقت + فرصت» در حالت ساده ══════════════════ */
-/* نوار زمانِ «چند ثانیه فرصت هست» — کاربر می‌بیند که نتیجه چقدر می‌ماند */
-.ez-hold { margin-top: 10px; }
-.ez-hold-bar {
-  height: 7px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden;
+/* ═══ گوشی افقی با ارتفاع کم: فشرده‌سازی بدون به‌هم‌ریختن چیدمان ═══ */
+@media (max-height: 520px) and (orientation: landscape) {
+  .easy-head { padding-block: 6px; }
+  .ez-verdict { padding: 12px 10px; }
+  .ez-verdict .ez-icon { width: 42px; height: 42px; font-size: 20px; margin-bottom: 2px; }
+  .ez-verdict .ez-big { font-size: 1.35rem; }
+  .ez-hist .ez-hrow { width: 214px; }
+  .ez-cam-btns .btn { min-height: 48px; }
+  .ez-live, .ez-tile-last { bottom: 68px; }
+  .ez-cam-problem { top: 60px; }
 }
-.ez-hold-bar > i {
-  display: block; height: 100%; width: 100%; border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent, #6c8cff), #8fb0ff);
-  transform-origin: right center; transition: transform .18s linear;
-}
-.ez-hold-txt { margin-top: 6px; text-align: center; font-size: .86rem; color: var(--muted, #7b879c); }
 
-.ez-who {
-  margin-top: 12px; display: grid; grid-template-columns: 96px 1fr 96px; gap: 12px;
-  align-items: center; padding: 10px; border-radius: 16px;
-  background: rgba(255, 255, 255, .03); border: 1px solid var(--line, #1e2940);
+/* ═══ کارت مالک روی صفحه‌های کوچک ═══ */
+@media (max-width: 640px) {
+  .ez-who { grid-template-columns: 78px minmax(0, 1fr) 78px; gap: 9px; padding: 10px; }
+  .ez-who-photo, .ez-who-photo img, .ez-who-ph, .ez-who-add { width: 78px; }
+  .ez-who-photo img, .ez-who-ph { height: 78px; }
+  .ez-who-car { width: 78px; }
+  .ez-who-car img, .ez-car-ph { width: 78px; height: 60px; }
+  .ez-cam-head .ez-select { min-width: 104px; }
+  .ez-cam-head h2 { font-size: .92rem; }
 }
-.ez-who-photo { width: 96px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
-.ez-who-photo img {
-  width: 96px; height: 96px; border-radius: 14px; object-fit: cover; display: block;
-  border: 1px solid var(--line-2, #2a3652); background: #0a0f1c;
-}
-.ez-who-ph {
-  width: 96px; height: 96px; border-radius: 14px; display: grid; place-items: center;
-  font-size: 34px; color: #3a4864; background: #0d1424; border: 1px dashed var(--line-2, #2a3652);
-}
-.ez-who-add {
-  background: #1b2540; color: #cdd8ee; border: 1px solid var(--line-2, #2a3652);
-  border-radius: 999px; padding: 4px 12px; font: inherit; font-size: .76rem; cursor: pointer;
-  white-space: nowrap; width: 100%;
-}
-.ez-who-add:hover { border-color: var(--accent, #6c8cff); color: #fff; }
-.ez-who-add:disabled { opacity: .6; cursor: default; }
-.ez-who-info { min-width: 0; }
-.ez-who-name { font-size: 1.12rem; font-weight: 800; margin-bottom: 2px; }
-.ez-who-unit { font-size: .92rem; color: var(--txt-2, #b9c2d0); }
-.ez-who-conf { margin-top: 6px; font-size: .84rem; color: var(--muted, #7b879c); }
-.ez-who-conf b { color: var(--txt, #e8edf7); }
-.ez-who-car { text-align: center; }
-.ez-who-car img {
-  width: 96px; height: 72px; border-radius: 12px; object-fit: cover; display: block;
-  border: 1px solid var(--line-2, #2a3652); background: #0a0f1c; cursor: zoom-in;
-}
-.ez-car-ph {
-  width: 96px; height: 72px; border-radius: 12px; display: grid; place-items: center;
-  font-size: 26px; color: #3a4864; background: #0d1424; border: 1px dashed var(--line-2, #2a3652);
-}
-.ez-car-cap { display: block; margin-top: 4px; font-size: .74rem; color: var(--muted, #7b879c); }
 
-@media (max-width: 860px) {
-  .ez-who { grid-template-columns: 82px 1fr 82px; gap: 8px; }
-  .ez-who-photo, .ez-who-photo img, .ez-who-ph { width: 82px; height: 82px; }
-  .ez-who-car img, .ez-car-ph { width: 82px; height: 62px; }
+@media (prefers-reduced-motion: reduce) {
+  .easy *, .easy *::before, .easy *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
 }
 
 /* ══════════════════ v1.9.2 — جدول واحدِ مالک و خودرو ══════════════════ */
