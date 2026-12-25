@@ -3465,6 +3465,12 @@ function bindEasy() {
       if (e.target.closest('#ezArchive')) return;
       document.querySelector('.ez-hist')?.classList.toggle('open');
     });
+    ezHistHeadEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        document.querySelector('.ez-hist')?.classList.toggle('open');
+      }
+    });
   }
   document.addEventListener('fullscreenchange', ezSyncFullBtn);
   document.addEventListener('keydown', (e) => {

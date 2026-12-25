@@ -600,7 +600,7 @@
 
     <!-- کارت نتیجه: شناور پایینِ مرکز صحنه؛ در حالت بیکار کاملاً محو می‌شود -->
     <div class="ez-verdict-card" id="ezVerdictCard">
-      <div class="ez-verdict idle" id="ezVerdict">
+      <div class="ez-verdict idle" id="ezVerdict" aria-live="polite">
         <div class="ez-icon" id="ezIcon">◌</div>
         <div class="ez-verdict-txt">
           <div class="ez-big" id="ezBig">در انتظار خودرو</div>
@@ -659,8 +659,9 @@
 
     <!-- سابقهٔ پلاک‌ها: در حالت عادی فقط سربرگش معلوم است؛ با کلیک/هاور باز می‌شود -->
     <div class="ez-hist">
-      <div class="ez-hist-head" id="ezHistHead">
+      <div class="ez-hist-head" id="ezHistHead" tabindex="0" role="button" aria-label="باز و بسته کردن سابقهٔ پلاک‌ها">
         <h2 class="ez-h">سابقهٔ پلاک‌ها</h2>
+        <span class="ez-hist-chev" aria-hidden="true">▾</span>
         <button class="btn ghost sm" id="ezArchive" type="button" title="ساخت فایل اکسل و پوشه‌های عکس">بایگانی ↧</button>
       </div>
       <div id="ezHist" class="ez-hist-list"><div class="ez-empty">فعلاً ترددی ثبت نشده است</div></div>
