@@ -194,8 +194,8 @@ def live_tests() -> None:
         return
     check("سرور فعال است", bool(h.get("ok")))
     _ver = str(h.get("version") or "")
-    check("نسخهٔ سرور 1.15.x است (خانوادهٔ همین انتشار)",
-          _ver.startswith("1.15."), f"version={_ver}")
+    check("نسخهٔ سرور 1.16.x است (خانوادهٔ همین انتشار)",
+          _ver.startswith("1.16."), f"version={_ver}")
 
     st = _get("/api/settings")
     check("تنظیم presence_seconds پیش‌فرض 300 ثانیه", str(st.get("presence_seconds")) == "300",

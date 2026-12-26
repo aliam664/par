@@ -633,3 +633,8 @@ body:not(.simple) .howto { display: none; }
 .cam-rtsp-help > summary:hover { color: var(--txt, #e8edf7); }
 .cam-rtsp-help table { font-size: .8rem; }
 .cam-rtsp-help td { padding: 5px 6px; word-break: break-all; }
+
+/* v1.16.0 — ردیف‌های راهبند در کارت تنظیمات */
+.barrier-row { border: 1px solid var(--line, #1e2940); border-radius: 14px; padding: 14px; margin-top: 12px; background: var(--surface-2, rgba(255,255,255,.03)); }
+.barrier-ctl { margin-top: 10px; align-items: center; }
+.barrier-ctl .b-status { color: var(--txt-2, #b9c2d0); font-weight: 700; }

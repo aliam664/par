@@ -251,6 +251,12 @@ if up.get("photo"):
           bool(row and row.get("resident_photo") == up["photo"]), str(row and row.get("resident_photo")))
     check("تلفن مالک هم در همان ردیف می‌آید", bool(row and row.get("resident_phone") == "09120000000"))
 
+    # عکس مالک به شماره پلاک خودرو گره می‌خورد؛ خودروی مرجع car_a پلاکش 28-ی-689-23 است،
+    # پس همان پلاک را هم به این ساکن وصل و عکس را برایش هم آپلود می‌کنیم (رفع باگ خودِ تست:
+    # قبلاً عکس فقط برای 77-ب-125-44 بود و از فریم car_a انتظار عکس مالک می‌رفت).
+    _req("POST", "/api/vehicles", {"plate": "28-ی-689-23", "resident_id": rid})
+    multipart("/api/owner-photo", {"plate": "28-ی-689-23"}, {"file": ("p2.jpg", pbytes)})
+
     # یک فریم از خودروی مرجع باید عکس مالک را همراه تصمیم بدهد (car_a = 28-ی-689-23)
     im0 = cv2.imread(str(ROOT / "models" / "car_a.jpg"))
     ok2, buf2 = cv2.imencode(".jpg", im0, [cv2.IMWRITE_JPEG_QUALITY, 85])

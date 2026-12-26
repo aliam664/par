@@ -1239,6 +1239,41 @@ async function ezAutostart() {
   if (b && b !== 'none' && b.startsWith('cam:')) { ezSyncDual(true); await ez2Start(); }
 }
 
+/* ───────────────────────────── راهبند (v1.16.0) ───────────────────────────── */
+const EZ_BARRIER_LABEL = { open: 'باز', closed: 'بسته', opening: 'در حال بازشدن',
+  closing: 'در حال بسته‌شدن', unknown: 'نامشخص', fault: 'خطا' };
+
+async function ezBarrierTick() {
+  const box = $('#ezBarrier'); if (!box) return;
+  try {
+    const r = await api('/api/barrier/status');
+    const list = (r && r.barriers) || [];
+    if (!r || !r.enabled || !list.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    box.classList.remove('hidden');
+    box.innerHTML = list.map((b) => `<div class="ez-brow" data-state="${esc(b.state)}">
+      <span class="ez-bdot"></span>
+      <b>${esc(b.name)}</b>
+      <span class="ez-bstate">${EZ_BARRIER_LABEL[b.state] || '—'}</span>
+      ${b.state === 'fault' && b.fault ? `<span class="ez-bfault">${esc(b.fault)}</span>` : ''}
+      ${!b.connected ? '<span class="ez-bfault">بدون ارتباط با رابط راهبند</span>' : ''}
+      <span class="ez-bbtns">
+        <button type="button" class="ez-bbtn" data-bid="${esc(b.id)}" data-act="open">باز کردن</button>
+        <button type="button" class="ez-bbtn" data-bid="${esc(b.id)}" data-act="close">بستن</button>
+        <button type="button" class="ez-bbtn ez-bbtn-stop" data-bid="${esc(b.id)}" data-act="stop">توقف</button>
+      </span>
+    </div>`).join('');
+  } catch { /* بی‌صدا — نوار راهبند نباید تجربهٔ نگهبان را خراب کند */ }
+}
+
+async function ezBarrierCommand(bid, act) {
+  try {
+    await api(`/api/barrier/${encodeURIComponent(bid)}/${act}`, { method: 'POST' });
+    toast(act === 'open' ? 'فرمان بازشدن راهبند ارسال شد'
+          : act === 'close' ? 'فرمان بستن راهبند ارسال شد' : 'فرمان توقف راهبند ارسال شد', 'ok');
+  } catch (e) { toast(e.message || 'فرمان راهبند ارسال نشد', 'err'); }
+  setTimeout(ezBarrierTick, 500);
+}
+
 async function ezBoot() {
   state.simple = true;
   document.body.classList.add('simple');
@@ -1259,6 +1294,13 @@ async function ezBoot() {
   refreshEasy();
   ezHealthTick();
   setInterval(ezHealthTick, 10000);
+  ezBarrierTick();
+  clearInterval(ez._barrierTimer);
+  ez._barrierTimer = setInterval(ezBarrierTick, 2500);
+  $('#ezBarrier')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-bid]');
+    if (btn) ezBarrierCommand(btn.dataset.bid, btn.dataset.act);
+  });
   await ezAutostart();
 }
 

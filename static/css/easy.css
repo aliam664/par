@@ -180,6 +180,28 @@ body.simple .ez-top :focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(1
 .ez-controls .btn.huge { flex: 0 1 260px; min-height: 56px; padding-inline: 26px; border-radius: var(--r-full, 999px);
   font-size: 1.05rem; font-weight: 800; }
 .ez-controls .btn:disabled { display: none; }
+
+/* ─── راهبند (v1.16.0) ─── */
+.ez-barrier { display: flex; flex-direction: column; gap: 8px; }
+.ez-brow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  background: var(--surface, #0d1424); border: 1px solid var(--line, rgba(255, 255, 255, .08));
+  border-radius: 16px; padding: 10px 14px; font-size: .92rem; }
+.ez-brow b { color: #fff; }
+.ez-brow[data-state="fault"] { border-color: rgba(251, 113, 133, .4); }
+.ez-bdot { width: 11px; height: 11px; border-radius: 50%; background: var(--muted, #8d99b5); flex: none; }
+.ez-brow[data-state="open"] .ez-bdot { background: #2ee59d; box-shadow: 0 0 10px rgba(46, 229, 157, .55); }
+.ez-brow[data-state="closed"] .ez-bdot { background: #5b6b8c; }
+.ez-brow[data-state="opening"] .ez-bdot,
+.ez-brow[data-state="closing"] .ez-bdot { background: #fbbf24; animation: pulse 1s ease-in-out infinite; }
+.ez-brow[data-state="fault"] .ez-bdot { background: #fb7185; box-shadow: 0 0 10px rgba(251, 113, 133, .5); }
+.ez-bstate { color: var(--txt-2, #c3cbe0); font-weight: 700; }
+.ez-bfault { color: #fda4af; font-size: .82rem; }
+.ez-bbtns { margin-inline-start: auto; display: flex; gap: 8px; }
+.ez-bbtn { font: inherit; font-size: .85rem; font-weight: 700; cursor: pointer;
+  background: rgba(255, 255, 255, .06); color: #e6edfa; border: 1px solid var(--line-2, rgba(255, 255, 255, .14));
+  border-radius: var(--r-full, 999px); padding: 8px 16px; }
+.ez-bbtn:hover { background: rgba(46, 229, 157, .16); border-color: rgba(46, 229, 157, .45); }
+.ez-bbtn-stop:hover { background: rgba(244, 63, 94, .18); border-color: rgba(251, 113, 133, .5); }
 .ez-ctl-x { flex: none; width: 48px; height: 48px; border-radius: 50%; font: inherit; font-size: .95rem;
   background: rgba(255, 255, 255, .06); color: #e6edfa; border: 1px solid var(--line-2, rgba(255, 255, 255, .14));
   cursor: pointer; display: grid; place-items: center; }

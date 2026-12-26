@@ -1349,6 +1349,15 @@ async function loadSettings() {
     _chk('#setShowCarPhoto', 'show_car_photo', '1');
     _chk('#setShowConfidence', 'show_confidence', '1');
     _chk('#setShowPlateCard', 'show_plate_card', '1');
+    // v1.16.0 — راهبند
+    const _bchk = $('#setBarrierEnabled'); if (_bchk) _bchk.checked = String(s.barrier_enabled ?? '0') === '1';
+    if ($('#setBarrierPulse')) $('#setBarrierPulse').value = en(s.barrier_pulse_ms ?? '700');
+    if ($('#setBarrierCloseDelay')) $('#setBarrierCloseDelay').value = en(s.barrier_close_delay_s ?? '10');
+    if ($('#setBarrierTravelTimeout')) $('#setBarrierTravelTimeout').value = en(s.barrier_travel_timeout_s ?? '25');
+    let _barr = [];
+    try { _barr = JSON.parse(s.barriers_json || '[]'); } catch { _barr = []; }
+    await renderBarrierRows(Array.isArray(_barr) ? _barr : []);
+    barrierPollStart();
     updateEngineHint();
     updateSpeedHint();
     const h = await api('/api/health');
@@ -1356,12 +1365,13 @@ async function loadSettings() {
     try { ver = await api('/api/version'); } catch (e) { /* optional */ }
     const hist = (ver.history || []).slice().reverse();
     $('#sysInfo').innerHTML = `
-      <div>وضعیت موتور: <b class="chip ${h.ok ? 'ok' : 'bad'}">${h.ok ? 'فعال' : 'خطا'}</b></div>
+      <div>وضعیت موتور: <b class="chip ${h.engine_ok === false ? 'bad' : 'ok'}">${h.engine_ok === false ? 'خطای موتور' : 'فعال'}</b></div>
       <div>نسخه سامانه: <b>${esc(ver.version || h.version || '—')}</b></div>
       <div>موتور تشخیص: <b>${esc(h.engine === 'yolo26' ? 'YOLO26 (موتور دوم)' : 'YOLO11 (موتور اصلی)')}</b></div>
       <div>پروفایل سرعت: <b>${esc(h.speed_profile || '—')}</b></div>
       <div>هسته‌های پردازشی موتور: <b>${fa(h.threads ?? '—')}</b></div>
       <div>مدل‌های بارگذاری‌شده: <b>${fa((h.models || []).length)}</b></div>
+      ${h.barriers && h.barriers.total ? `<div>راهبندها: <b>${fa(h.barriers.total)}</b> عدد — متصل: <b>${fa(h.barriers.connected || 0)}</b> — خطا: <b>${fa(h.barriers.faults || 0)}</b></div>` : ''}
       ${hist.length ? `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><b style="color:var(--txt-2)">تاریخچه نسخه‌ها</b>
         ${hist.map((x) => `<div style="font-size:11.5px;color:var(--muted);margin-top:4px"><b style="color:var(--txt-2)">v${esc(x.version)}</b> — ${esc(x.title || '')}</div>`).join('')}
       </div>` : ''}`;
@@ -1404,6 +1414,11 @@ async function saveSettings() {
     show_car_photo: $('#setShowCarPhoto')?.checked ? '1' : '0',
     show_confidence: $('#setShowConfidence')?.checked ? '1' : '0',
     show_plate_card: $('#setShowPlateCard')?.checked ? '1' : '0',
+    barrier_enabled: $('#setBarrierEnabled')?.checked ? '1' : '0',
+    barriers_json: JSON.stringify(collectBarrierRows()),
+    barrier_pulse_ms: en($('#setBarrierPulse')?.value ?? '700'),
+    barrier_close_delay_s: en($('#setBarrierCloseDelay')?.value ?? '10'),
+    barrier_travel_timeout_s: en($('#setBarrierTravelTimeout')?.value ?? '25'),
   };
   try {
     await api('/api/settings', { method: 'PUT', body });
@@ -1412,6 +1427,113 @@ async function saveSettings() {
     toast('تنظیمات ذخیره شد', 'ok');
     loadSettings();
   } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ───────────────────────────── راهبند (v1.16.0) ───────────────────────────── */
+const BSTATE_FA = { open: 'باز', closed: 'بسته', opening: 'در حال بازشدن',
+  closing: 'در حال بسته‌شدن', unknown: 'نامشخص', fault: 'خطا' };
+let _barrierCams = null;
+let _barrierTimer = null;
+
+async function loadBarrierCams() {
+  if (_barrierCams) return _barrierCams;
+  try { _barrierCams = await api('/api/cameras'); } catch { _barrierCams = []; }
+  return _barrierCams;
+}
+
+function barrierRowHtml(b) {
+  const baudOpts = [9600, 19200, 38400, 57600, 115200].map((v) =>
+    `<option value="${v}"${Number(b.baud || 115200) === v ? ' selected' : ''}>${fa(v)}</option>`).join('');
+  const camChks = (_barrierCams || []).map((c) =>
+    `<label class="chk"><input type="checkbox" class="b-cam" value="${c.id}"${(b.cameras || []).includes(c.id) ? ' checked' : ''}> ${esc(c.name || '')}</label>`).join('')
+    || '<span class="hint">دوربینی ثبت نشده است</span>';
+  return `<div class="barrier-row" data-bid="${esc(b.id || '')}">
+    <div class="form-grid">
+      <div><label>نام راهبند</label><input class="b-name" type="text" value="${esc(b.name || '')}"></div>
+      <div><label>پورت سریال (COM5 یا SIM)</label><input class="b-port" type="text" dir="ltr" value="${esc(b.port || '')}" placeholder="COM5"></div>
+      <div><label>سرعت ارتباط</label><select class="b-baud">${baudOpts}</select></div>
+      <div><label class="chk"><input type="checkbox" class="b-feedback"${b.feedback === false ? '' : ' checked'}> بازخورد فلاشر وصل است</label>
+        <div class="hint">اگر سیم بازخورد (چراغ‌های فلاشر) وصل نیست، تیک را بردارید؛ بوم با زمان‌سنج کنترل می‌شود.</div></div>
+      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند</label><div class="chk-row">${camChks}</div></div>
+    </div>
+    <div class="toolbar barrier-ctl">
+      <button class="btn sm" type="button" data-bact="open">باز کردن</button>
+      <button class="btn sm" type="button" data-bact="close">بستن</button>
+      <button class="btn sm danger" type="button" data-bact="stop">توقف</button>
+      <span class="b-status hint"></span>
+      <button class="btn sm ghost" type="button" data-bdel>حذف</button>
+    </div>
+  </div>`;
+}
+
+async function renderBarrierRows(list) {
+  const box = $('#barrierRows'); if (!box) return;
+  await loadBarrierCams();
+  box.innerHTML = (list || []).map(barrierRowHtml).join('');
+  if (!box.dataset.bound) {
+    box.dataset.bound = '1';
+    box.addEventListener('click', (e) => {
+      const row = e.target.closest('.barrier-row'); if (!row) return;
+      if (e.target.closest('[data-bdel]')) { row.remove(); return; }
+      const btn = e.target.closest('[data-bact]');
+      if (btn) barrierTest(row.dataset.bid, btn.dataset.bact);
+    });
+  }
+  const add = $('#btnAddBarrier');
+  if (add && !add.dataset.bound) {
+    add.dataset.bound = '1';
+    add.addEventListener('click', async () => {
+      const cur = collectBarrierRows();
+      cur.push({ id: 'b' + Date.now().toString(36).slice(-5), name: 'راهبند ' + (cur.length + 1),
+                 port: 'COM5', baud: 115200, cameras: [], feedback: true });
+      await renderBarrierRows(cur);
+    });
+  }
+}
+
+function collectBarrierRows() {
+  const box = $('#barrierRows'); if (!box) return [];
+  return [...box.querySelectorAll('.barrier-row')].map((row) => ({
+    id: row.dataset.bid || '',
+    name: row.querySelector('.b-name')?.value.trim() || '',
+    port: row.querySelector('.b-port')?.value.trim() || '',
+    baud: Number(row.querySelector('.b-baud')?.value || 115200),
+    cameras: [...row.querySelectorAll('.b-cam:checked')].map((x) => Number(x.value)),
+    feedback: !!row.querySelector('.b-feedback')?.checked,
+  })).filter((b) => b.port);
+}
+
+function barrierPollStart() {
+  clearInterval(_barrierTimer);
+  _barrierTimer = setInterval(barrierPollTick, 3000);
+  barrierPollTick();
+}
+
+async function barrierPollTick() {
+  const hint = $('#barrierStatus');
+  if (!$('#setBarrierEnabled')?.checked) { if (hint) hint.textContent = ''; return; }
+  try {
+    const r = await api('/api/barrier/status');
+    const map = {};
+    (r.barriers || []).forEach((b) => { map[b.id] = b; });
+    document.querySelectorAll('.barrier-row').forEach((row) => {
+      const sp = row.querySelector('.b-status'); if (!sp) return;
+      const b = map[row.dataset.bid];
+      sp.textContent = b
+        ? `${BSTATE_FA[b.state] || b.state}${b.connected ? '' : ' — بدون ارتباط'}${b.fault ? ' — ' + b.fault : ''}`
+        : 'ذخیره نشده';
+      sp.style.color = b && b.state === 'fault' ? 'var(--danger, #fb7185)' : '';
+    });
+    if (hint) hint.textContent = (r.barriers || []).length ? '' : 'هنوز راهبندی تعریف و ذخیره نشده است.';
+  } catch { /* بی‌صدا */ }
+}
+
+async function barrierTest(bid, act) {
+  try {
+    const r = await api(`/api/barrier/${encodeURIComponent(bid)}/${act}`, { method: 'POST' });
+    toast('فرمان ارسال شد — وضعیت: ' + (BSTATE_FA[r.barrier?.state] || r.barrier?.state || ''), 'ok');
+  } catch (e) { toast(e.message || 'ارسال فرمان ممکن نشد (تنظیمات را ذخیره کرده‌اید؟)', 'err'); }
+  setTimeout(barrierPollTick, 600);
 }
 
 /* ───────────────────────────── modal ───────────────────────────── */

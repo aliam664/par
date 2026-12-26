@@ -1,6 +1,6 @@
 {
-  "version": "1.15.2",
-  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.15.2.zip",
-  "sha256": "9d07c1cc9be28d310a98782300ce4708d80dbb11c330ffe938e566580194ab3b",
-  "notes": "ادغام ۱.۱۵.۱ موازی + سخت‌سازی صنعتی: خنک‌سازی بارگذاری موتور، سقف نشست و بدنه، آپدیت اتمیک، نسل‌های توقف دوربین"
+  "version": "1.16.0",
+  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.16.0.zip",
+  "sha256": "629de140674d776e45e66c39a313df7e07e2d6fa2a8168a1586d1a20c3af86f0",
+  "notes": "اتصال راهبند B101F: باز و بسته‌شدن خودکار بوم با پلاک مجاز (آردوینو + راهنمای سیم‌کشی داخل بسته)، تنظیمات راهبند در داشبورد، تست barrier_sim، بهینه‌سازی پاکسازی فریم‌های یتیم"
 }
