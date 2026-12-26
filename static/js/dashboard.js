@@ -2066,6 +2066,11 @@ function openPermitModal(veh) {
         </select></div>
       <div><label>تاریخ انقضا (اختیاری)</label><input id="pmValidTo" type="date" value=""></div>
       <div><label>سقف تعداد تردد (اختیاری)</label><input id="pmMax" type="number" min="1" placeholder="بی‌نهایت"></div>
+      <div><label>وضعیت پلاک</label>
+        <select id="pmAllowed">
+          <option value="1">مجاز</option>
+          <option value="0">غیرمجاز</option>
+        </select></div>
       <div><label>توضیح</label><input id="pmNote" type="text" placeholder="مثلاً مهمان واحد ۳"></div>
     </div>
     <div class="hint">اگر تاریخ انقضا خالی بماند، مجوز دائمی است. مجوز «مهمان» را می‌توانید با تاریخ یا سقف تردد محدود کنید.</div>`;
@@ -2074,6 +2079,7 @@ function openPermitModal(veh) {
     const max = $('#pmMax').value ? Number($('#pmMax').value) : null;
     await api('/api/permits', { method: 'POST', body: {
       vehicle_id: veh.id, kind: $('#pmKind').value, valid_to: validTo, max_entries: max, note: $('#pmNote').value.trim(),
+      allowed: Number($('#pmAllowed').value),
     } });
     toast('مجوز صادر شد', 'ok');
     loadVehicles();
@@ -2086,17 +2092,22 @@ async function openPermitsListModal(veh) {
   const rows = await api('/api/permits?vehicle_id=' + veh.id);
   const list = rows.length ? rows.map((p) => {
     const expired = p.valid_to && p.valid_to < new Date().toISOString().slice(0, 10);
+    const on = !!p.allowed;
     return `<tr>
-      <td><span class="chip ${p.allowed ? (expired ? 's2' : 'ok') : 'muted'}">${esc(p.kind || '')}</span></td>
+      <td><span class="chip ${on ? (expired ? 's2' : 'ok') : 'muted'}">${esc(p.kind || '')}</span></td>
       <td class="small">${p.valid_to ? fmtTime(p.valid_to) : 'دائمی'}</td>
       <td class="num">${p.max_entries ?? '—'}</td>
       <td class="num">${fa(p.entries_used ?? 0)}</td>
+      <td><span class="chip ${on ? 'ok' : 'bad'}">${on ? 'مجاز' : 'غیرمجاز'}</span></td>
       <td class="small wrap">${esc(p.note || '')}</td>
-      <td class="acts"><button class="btn sm ghost" data-permit-del="${p.id}" title="حذف">🗑</button></td>
+      <td class="acts">
+        <button class="btn sm ${on ? 'ghost' : 'primary'}" data-permit-toggle="${p.id}" data-allowed="${on ? 1 : 0}" data-veh-id="${veh.id}">${on ? 'غیرمجاز کردن' : 'مجاز کردن'}</button>
+        <button class="btn sm ghost" data-permit-del="${p.id}" title="حذف">🗑</button>
+      </td>
     </tr>`;
-  }).join('') : '<tr><td colspan="6" class="empty">مجوزی ثبت نشده است</td></tr>';
+  }).join('') : '<tr><td colspan="7" class="empty">مجوزی ثبت نشده است</td></tr>';
   const html = `<div class="table-wrap"><table class="tight">
-      <thead><tr><th>نوع</th><th>انقضا</th><th>سقف</th><th>استفاده</th><th>توضیح</th><th></th></tr></thead>
+      <thead><tr><th>نوع</th><th>انقضا</th><th>سقف</th><th>استفاده</th><th>وضعیت</th><th>توضیح</th><th></th></tr></thead>
       <tbody>${list}</tbody></table></div>
     <div class="toolbar"><button class="btn primary sm" id="pmAdd">+ مجوز جدید</button></div>`;
   openModal(`مجوزهای ${veh.plate_display || ''}`, html, null);
@@ -2105,7 +2116,7 @@ async function openPermitsListModal(veh) {
 
 /* ───────────────────────────── delegated clicks ───────────────────────────── */
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-act],[data-res-edit],[data-res-del],[data-veh-edit],[data-veh-del],[data-veh-toggle],[data-veh-permits],[data-permit-del],[data-unreg-resolve],[data-unreg-add],[data-snd-state],[data-snd-play],[data-play-file],[data-del-file],[data-snd-mute]');
+  const t = e.target.closest('[data-act],[data-res-edit],[data-res-del],[data-veh-edit],[data-veh-del],[data-veh-toggle],[data-veh-permits],[data-permit-toggle],[data-permit-del],[data-unreg-resolve],[data-unreg-add],[data-snd-state],[data-snd-play],[data-play-file],[data-del-file],[data-snd-mute]');
   if (!t) return;
   const d = t.dataset;
 
@@ -2140,6 +2151,19 @@ document.addEventListener('click', async (e) => {
     const rows = await api('/api/vehicles');
     const v = rows.find((x) => x.id === Number(d.vehPermits));
     if (v) return openPermitsListModal(v);
+  }
+  if (d.permitToggle) {
+    const on = Number(d.allowed) === 1 ? 0 : 1;
+    try {
+      await api(`/api/permits/${d.permitToggle}`, { method: 'PUT', body: { allowed: on } });
+      toast(on ? 'پلاک مجاز شد' : 'پلاک غیرمجاز شد', 'ok');
+      const rows = await api('/api/vehicles');
+      const v = rows.find((x) => x.id === Number(d.vehId));
+      $('#modalRoot').innerHTML = '';
+      loadVehicles();
+      if (v) await openPermitsListModal(v);
+    } catch (err) { toast(err.message, 'err'); }
+    return;
   }
   if (d.permitDel) {
     if (!confirm('این مجوز حذف شود؟')) return;

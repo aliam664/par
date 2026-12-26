@@ -420,11 +420,11 @@ class DB:
 
     # ------------------------------- permits ----------------------------- #
     def add_permit(self, vehicle_id: int, kind: str = "ساکن", valid_to: str | None = None,
-                   max_entries: int | None = None, note: str = "") -> int:
+                   max_entries: int | None = None, note: str = "", allowed: int = 1) -> int:
         with self.conn() as c:
             cur = c.execute(
-                "INSERT INTO permits(vehicle_id, kind, valid_to, max_entries, note) VALUES (?,?,?,?,?)",
-                (vehicle_id, kind, valid_to, max_entries, note))
+                "INSERT INTO permits(vehicle_id, kind, valid_to, max_entries, note, allowed) VALUES (?,?,?,?,?,?)",
+                (vehicle_id, kind, valid_to, max_entries, note, int(allowed)))
             return int(cur.lastrowid)
 
     def permits(self, vehicle_id: int | None = None) -> list[dict]:

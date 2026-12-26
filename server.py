@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.16.0"
+APP_VERSION = "1.17.0"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -1638,7 +1638,8 @@ def permits_create(body: PermitIn):
     valid_to = _sane_date(body.valid_to)
     if body.max_entries is not None and body.max_entries < 1:
         raise HTTPException(400, "سقف تردد باید حداقل ۱ باشد")
-    pid = db.add_permit(body.vehicle_id, body.kind, valid_to, body.max_entries, body.note or "")
+    pid = db.add_permit(body.vehicle_id, body.kind, valid_to, body.max_entries, body.note or "",
+                        allowed=1 if body.allowed is None else int(body.allowed))
     return {"id": pid}
 
 

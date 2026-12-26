@@ -1,6 +1,6 @@
 {
-  "version": "1.16.0",
-  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.16.0.zip",
-  "sha256": "629de140674d776e45e66c39a313df7e07e2d6fa2a8168a1586d1a20c3af86f0",
-  "notes": "اتصال راهبند B101F: باز و بسته‌شدن خودکار بوم با پلاک مجاز (آردوینو + راهنمای سیم‌کشی داخل بسته)، تنظیمات راهبند در داشبورد، تست barrier_sim، بهینه‌سازی پاکسازی فریم‌های یتیم"
+  "version": "1.17.0",
+  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.17.0.zip",
+  "sha256": "177e34e674e1fced7dd7861c28671c931ce0fb5e829659381f5c40e560db1da2",
+  "notes": "حالت ساده: عکس و نام مالک زیر پلاک، ۱۸ صدای جدید + انتخاب صدا برای هر وضعیت، ساعت و تاریخ شمسی، وضعیت چشمگیر با ✓/✕، تاریخچهٔ کوچک پلاک‌ها، و رفع باگ مجوز غیرمجاز"
 }
