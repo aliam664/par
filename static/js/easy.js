@@ -18,7 +18,6 @@ const ez = {
   timer: null,
   backoff: { ms: 400, min: 400, max: 1400, errs: 0 },
   session: 'ez-' + Math.random().toString(36).slice(2, 9),
-  lastKey: '',            // پلاکی که فرم برایش باز است
   lastOut: null,
   lastEventId: 0,         // برای دوربین IP: آخرین رویدادی که نشان داده شد
   // v1.9.2 — «چند ثانیه صبر»: بعد از تصمیم، نتیجه به‌اندازهٔ hold_seconds روی صفحه
@@ -807,8 +806,6 @@ function ezRender(out, slot = 'A') {
     // v1.15.0 (B1): مالک قبلی و (اگر پلاکی نیست) پلاک قبلی کنار «در انتظار» نمی‌مانند
     $('#ezOwnerBox')?.classList.add('hidden');
     if (!(out.canonical || out.plate)) $('#ezPlateWrap')?.classList.add('hidden');
-    ezHideForm();
-    $('#ezOkBox')?.classList.add('hidden');
     return;
   }
 
@@ -842,18 +839,14 @@ function ezRender(out, slot = 'A') {
 
   if (d.status === 1) {
     ezVerdict('allowed', '✓', 'پلاک مجاز', '');
-    ezHideForm();
-    autoFillAfterRegister();
     ezPlayFor(d.status);
   } else if (d.status === 0) {
     ezVerdict('denied', '✕', 'پلاک غیرمجاز', '');
-    ezHideForm();      // برای پلاک مسدود/غیرمجاز فرم ثبت نیست
     ezPlayFor(d.status);
   } else {
-    // ثبت‌نشده → همان لحظه فرم ثبت خودکار
-    ezVerdict('unreg', '!', 'پلاک ثبت‌نشده', 'این پلاک در سامانه نیست — همین حالا ثبتش کنید.');
+    // ثبت‌نشده → فقط نمایش وضعیت؛ فرم ثبت خودکار دیگر باز نمی‌شود (v1.18.0)
+    ezVerdict('unreg', '!', 'پلاک ثبت‌نشده', 'این پلاک در سامانه نیست.');
     ezPlayFor(d.status);
-    ezOpenForm(key, plate);
   }
 }
 
@@ -874,76 +867,6 @@ function ezPlayFor(status_) {
   if (ez._soundKey === k) return;
   ez._soundKey = k;
   try { playSoundForState(status_); } catch { /* بی‌صدا */ }
-}
-
-/* ————————————————————— فرم ثبت خودکار ————————————————————— */
-function ezOpenForm(key, plateText) {
-  if (!key) return;
-  const form = $('#ezForm'); if (!form) return;
-  // پلاکِ نمایشیِ همین تصمیم را قفل می‌کنیم تا اگر دوربین دوم هم‌زمان تصمیمی
-  // تازه داد، ثبت با پلاکِ اشتباه انجام نشود (v1.10.0 — دو دوربین هم‌زمان)
-  ez._formPlate = plateText || key;
-  // اگر همین پلاک الان باز است، فرم را دوباره نساز (ورودی‌های کاربر پاک نشوند)
-  if (ez.lastKey === key && !form.classList.contains('hidden')) return;
-  ez.lastKey = key;
-  form.classList.remove('hidden');
-  $('#ezScrim')?.classList.remove('hidden');
-  $('#ezSave').disabled = false;
-  $('#ezSave').textContent = '✓ تأیید و ثبت پلاک';
-  $('#ezFormMsg').textContent = '';
-  // پلاک از قبل پر است؛ فقط نام و واحد
-  const firstEmpty = !$('#ezName').value ? $('#ezName') : (!$('#ezUnit').value ? $('#ezUnit') : null);
-  if (firstEmpty) { firstEmpty.focus(); setTimeout(() => firstEmpty.scrollIntoView({ block: 'center' }), 80); }
-}
-
-async function ezSave() {
-  const name = ($('#ezName')?.value || '').trim();
-  const unit = ($('#ezUnit')?.value || '').trim();
-  const make = ($('#ezMake')?.value || '').trim();
-  const msg = $('#ezFormMsg');
-  if (!name) { if (msg) msg.textContent = 'نام و نام خانوادگی را بنویسید'; $('#ezName')?.focus(); return; }
-  if (!unit) { if (msg) msg.textContent = 'شمارهٔ واحد را بنویسید'; $('#ezUnit')?.focus(); return; }
-  const out = ez.lastOut || {};
-  const plate = ez._formPlate || (out.decision && out.decision.plate) || out.plate || out.canonical || '';
-  if (!plate) { if (msg) msg.textContent = 'پلاک خوانده نشده — چند لحظه صبر کنید'; return; }
-
-  const btn = $('#ezSave');
-  btn.disabled = true; btn.textContent = 'در حال ثبت…';
-  try {
-    const r = await api('/api/easy/register', {
-      method: 'POST',
-      body: { plate, name, unit, make,
-              camera: out.decision && out.decision.camera ? out.decision.camera : 'ثبت سریع',
-              confidence: out.plate_conf ?? null },
-    });
-    if (msg) msg.textContent = '';
-    btn.disabled = false; btn.textContent = '✓ تأیید و ثبت پلاک';
-    toast(r.message || 'پلاک ثبت شد', 'ok');
-    // پاک کردن فرم و نمایش پیام موفقیت در همان کادر
-    $('#ezName').value = ''; $('#ezUnit').value = ''; $('#ezMake').value = '';
-    autoFillAfterRegister({ name, unit, make, key: r.plate_key });
-    ezHideForm();
-    $('#ezOkBox')?.classList.remove('hidden');
-    ez.lastKey = '';
-    ez._formPlate = '';
-    loadEasyHistory();
-    if (r.decision) ezRender({ ...out, decision: r.decision, canonical: r.plate_key, plate: r.plate_display });
-  } catch (e) {
-    if (msg) msg.textContent = e.message || 'ثبت ممکن نشد — دوباره تلاش کنید';
-    btn.disabled = false; btn.textContent = '✓ تأیید و ثبت پلاک';
-    logError('ثبت', 'ثبت سریع پلاک ممکن نشد', (e && e.message) || String(e), 'easy_register');
-  }
-}
-
-/* پر کردن خودکار نام/واحد از ثبت قبلی همان ساکن (تا تایپ دوباره لازم نباشد) */
-let _ezLastOwner = { name: '', unit: '', make: '' };
-function autoFillAfterRegister(info) {
-  if (info && info.name) _ezLastOwner = { name: info.name, unit: info.unit || _ezLastOwner.unit, make: info.make || '' };
-  if ($('#ezName') && !$('#ezName').value && _ezLastOwner.name) {
-    $('#ezName').value = _ezLastOwner.name;
-    $('#ezUnit').value = _ezLastOwner.unit || '';
-    $('#ezMake').value = _ezLastOwner.make || '';
-  }
 }
 
 /* ————————————————————— سابقهٔ پلاک‌ها ————————————————————— */
@@ -1018,7 +941,6 @@ function exitSimple() {
 function bindEasy() {
   $('#ezStart')?.addEventListener('click', ezStart);
   $('#ezStop')?.addEventListener('click', () => ezStop());
-  $('#ezSave')?.addEventListener('click', ezSave);
   $('#ezArchive')?.addEventListener('click', ezArchive);
   $('#ezExit')?.addEventListener('click', exitSimple);
   $('#ezCamSel')?.addEventListener('change', async () => {
@@ -1109,19 +1031,9 @@ function bindEasy() {
       if (btn) { btn.disabled = false; btn.textContent = '＋ عکس'; }
     }
   });
-  $('#ezName')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#ezUnit')?.focus(); });
-  $('#ezUnit')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#ezMake')?.focus(); });
-  $('#ezMake')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') ezSave(); });
 }
 
 /* ───────────────────────── v1.15.0: لایه‌های صفحهٔ مستقل ───────────────────────── */
-
-/* پنهان‌کردن فرم و پرده با هم (همهٔ مسیرهای قبلی از همین‌جا می‌گذرند) */
-function ezHideForm() {
-  $('#ezForm')?.classList.add('hidden');
-  $('#ezScrim')?.classList.add('hidden');
-}
-function ezCloseForm() { ezHideForm(); }
 
 function ezSetCamTitle(sel, txt) {
   const el = $(sel);
@@ -1306,11 +1218,8 @@ async function ezBoot() {
     const s2 = $('#ezCamSel2');
     if (s2) { s2.value = 'none'; s2.dispatchEvent(new Event('change')); }
   });
-  $('#ezFormClose')?.addEventListener('click', ezCloseForm);
-  $('#ezScrim')?.addEventListener('click', ezCloseForm);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!$('#ezForm')?.classList.contains('hidden')) ezCloseForm();
     if (!$('#ezSndDlg')?.classList.contains('hidden')) ezSndClose();
   });
   await loadSounds();
