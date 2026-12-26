@@ -500,6 +500,22 @@
             <div><label>فاصله ثبت تکراری (ثانیه)</label><input type="number" id="setDedupe" min="0" max="600"></div>
           </div>
 
+          <h3 style="margin:20px 0 10px">راهبند — باز و بسته‌شدن خودکار بوم</h3>
+          <div class="form-grid">
+            <div style="grid-column:1/-1">
+              <label class="chk"><input type="checkbox" id="setBarrierEnabled"> اتصال راهبند فعال باشد</label>
+              <div class="hint">پس از خواندن پلاک مجاز، بوم راهبندِ متصل به آن دوربین خودکار باز و پس از تأخیر عبور بسته می‌شود. سیم‌کشی و نصب سخت‌افزار: فایل «راهنمای اتصال راهبند» داخل بستهٔ آپدیت. برای تست بدون سخت‌افزار، پورت را SIM بگذارید.</div>
+            </div>
+            <div><label>مدت پالس فرمان (میلی‌ثانیه)</label><input type="number" id="setBarrierPulse" min="150" max="3000" step="50" dir="ltr"></div>
+            <div><label>بستن خودکار پس از بازشدن کامل (ثانیه)</label><input type="number" id="setBarrierCloseDelay" min="0" max="300" dir="ltr"><div class="hint">صفر = فقط با دکمهٔ بستن</div></div>
+            <div><label>مهلت حرکت بوم (ثانیه)</label><input type="number" id="setBarrierTravelTimeout" min="5" max="120" dir="ltr"></div>
+          </div>
+          <div id="barrierRows"></div>
+          <div class="toolbar" style="margin-top:10px">
+            <button class="btn" id="btnAddBarrier" type="button">+ افزودن راهبند</button>
+            <span class="hint" id="barrierStatus"></span>
+          </div>
+
           <div class="toolbar">
             <button class="btn primary" id="btnSaveSettings">ذخیره تنظیمات</button>
             <button class="btn" id="btnTestSound">آزمایش صداها</button>

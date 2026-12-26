@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.15.2"
+APP_VERSION = "1.16.0"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -73,6 +73,7 @@ db = DB(DB_PATH)
 seed_demo(db)
 engine = AccessEngine(db, FRAMES)
 errlog = ErrorLog(ROOT / "data" / "errors.jsonl")
+from barrier import BarrierManager, sanitize_barriers  # noqa: E402  (v1.16.0 اتصال راهبند)
 publish = delivery_bridge()
 
 # camera manager needs the pipeline function, which is defined below -> wired lazily
@@ -424,6 +425,11 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
     out["owner_photo"] = owner_photo                    # registered owner photo (if any)
     publish({"event": "decision", "plate": read.key, "status": d.status,
              "direction": d.direction, "open": bool(d.status == 1)})
+    try:
+        # v1.16.0: پلاک مجاز روی دوربینِ متصل به راهبند → بازشدن خودکار بوم
+        barrier_mgr.on_decision(camera_id, d.direction, d.status == 1, read.key)
+    except Exception:
+        pass          # راهبند هرگز پاسخ تشخیص را نمی‌شکند
     if single:
         out["single_frame"] = True
     else:
@@ -439,6 +445,7 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
 
 
 cam_mgr = CameraManager(db, _run_pipeline, save_frame)
+barrier_mgr = BarrierManager(db, errlog)
 db._session_reset_hook = reset_session_votes
 
 
@@ -455,10 +462,18 @@ def _startup():
     except Exception as e:  # never block startup on a settings repair
         print("[startup] settings heal skipped:", e)
     cam_mgr.autostart()
+    try:
+        barrier_mgr.apply_settings()
+    except Exception as e:  # راهبند هرگز نباید استارت سرور را بخواباند
+        print("[startup] barrier init skipped:", e)
 
 
 @app.on_event("shutdown")
 def _shutdown():
+    try:
+        barrier_mgr.shutdown()
+    except Exception:
+        pass
     if cam_mgr:
         cam_mgr.stop_all()
 
@@ -1484,6 +1499,8 @@ def _clamp_setting(key: str, value: str) -> str:
         "presence_seconds": (0, 3600), "absence_seconds": (0, 300),
         # v1.9.2
         "hold_seconds": (0, 120), "vote_window": (4, 30),
+        "barrier_pulse_ms": (150, 3000), "barrier_close_delay_s": (0, 300),
+        "barrier_travel_timeout_s": (5, 120),
     }
     if key in ranges:
         try:
@@ -1494,7 +1511,9 @@ def _clamp_setting(key: str, value: str) -> str:
         num = max(lo, min(hi, num))
         return str(int(num)) if key in ("capacity", "retention_days", "min_agree", "dedupe_seconds",
                                         "min_turnaround_seconds", "presence_seconds",
-                                        "absence_seconds", "hold_seconds", "vote_window") else str(round(num, 3))
+                                        "absence_seconds", "hold_seconds", "vote_window",
+                                        "barrier_pulse_ms", "barrier_close_delay_s",
+                                        "barrier_travel_timeout_s") else str(round(num, 3))
     if key == "min_score":
         try:
             num = float(value)
@@ -1514,6 +1533,11 @@ def _clamp_setting(key: str, value: str) -> str:
             return str(round(max(0.0, min(1.0, float(value))), 2))
         except (TypeError, ValueError):
             raise HTTPException(400, "بلندی صدا نامعتبر است")
+    if key == "barriers_json":
+        try:
+            return json.dumps(sanitize_barriers(value), ensure_ascii=False)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
     return value
 
 
@@ -1672,6 +1696,12 @@ class SettingsIn(BaseModel):
     vote_window: Optional[Union[str, int]] = None
     sound_volume: Optional[Union[str, float]] = None
     min_turnaround_seconds: Optional[Union[str, int]] = None
+    # v1.16.0 — راهبند
+    barrier_enabled: Optional[Union[str, bool]] = None
+    barriers_json: Optional[str] = None
+    barrier_pulse_ms: Optional[Union[str, int]] = None
+    barrier_close_delay_s: Optional[Union[str, int]] = None
+    barrier_travel_timeout_s: Optional[Union[str, int]] = None
 
 
 @app.get("/api/settings")
@@ -1688,8 +1718,35 @@ def settings_put(body: SettingsIn):
         if k == "site_name":
             sv = re.sub(r"\s+", " ", sv).strip()[:80]
         db.set_setting(k, _clamp_setting(k, sv))
+    if any(k.startswith("barrier") for k, v in body.model_dump().items() if v is not None):
+        try:
+            barrier_mgr.apply_settings()
+        except Exception as exc:
+            print("[settings] barrier apply skipped:", exc)
     # a new speed profile is picked up immediately by get_reader()
     return db.settings()
+
+
+# --------------------------------------------------------------------------- #
+# barrier (راهبند) — وضعیت و کنترل دستی نگهبان (v1.16.0)                      #
+# --------------------------------------------------------------------------- #
+@app.get("/api/barrier/status")
+def barrier_status():
+    return {"enabled": bool(barrier_mgr.health_summary()["enabled"]),
+            "barriers": barrier_mgr.status_all()}
+
+
+@app.post("/api/barrier/{bid}/{action}")
+def barrier_manual(bid: str, action: str):
+    """فرمان دستی نگهبان: open | close | stop (باز/بسته/توقف اضطراری)."""
+    if action not in ("open", "close", "stop"):
+        raise HTTPException(400, "عمل نامعتبر است")
+    try:
+        return {"ok": True, "barrier": barrier_mgr.manual(bid, action)}
+    except KeyError:
+        raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+    except ValueError:
+        raise HTTPException(400, "عمل نامعتبر است")
 
 
 # --------------------------------------------------------------------------- #
@@ -1745,14 +1802,7 @@ def _purge_orphan_frames(days: int) -> int:
         cutoff = time.time() - max(0, days) * 86400
         if days <= 0:
             return 0
-        known: Set[str] = set()
-        for e in db.events(limit=100000):
-            for k in ("frame", "plate_crop"):
-                if e.get(k):
-                    known.add(str(e[k]).split("/")[-1])
-        for u in db.unregistered(only_open=False):
-            if u.get("frame"):
-                known.add(str(u["frame"]).split("/")[-1])
+        known: Set[str] = db.frame_refs()   # v1.16.0: فقط نام فایل‌ها، نه ۱۰۰هزار ردیف کامل
         for f in FRAMES.glob("*"):
             if not f.is_file() or f.name in known:
                 continue
@@ -1844,6 +1894,10 @@ def health():
     st = db.settings()
     cams = cam_mgr.all_status() if cam_mgr else {}
     live = sum(1 for x in cams.values() if x.get("state") == "live")
+    try:
+        b_summary = barrier_mgr.health_summary()
+    except Exception:
+        b_summary = {"enabled": False, "total": 0, "connected": 0, "faults": 0, "barriers": []}
     return {"ok": True, "reader_loaded": _reader is not None,
             "engine_ok": not _reader_is_broken(),
             "engine_error": _reader_fail_msg if _reader_is_broken() else "",
@@ -1858,6 +1912,7 @@ def health():
             "cameras_live": live,
             "active_recognitions": _active_recognitions,
             "cameras_total": len(cams),
+            "barriers": b_summary,
             "errors": errlog.count()}
 
 

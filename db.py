@@ -16,6 +16,7 @@ Design notes
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -144,6 +145,12 @@ DEFAULT_SETTINGS = {
     "camera_min_conf": "0.55",
     "dedupe_seconds": "20",
     "min_turnaround_seconds": "8",
+    # v1.16.0 — اتصال راهبند (بوم خودکار پس از پلاک مجاز؛ barrier.py)
+    "barrier_enabled": "0",
+    "barriers_json": "[]",
+    "barrier_pulse_ms": "700",
+    "barrier_close_delay_s": "10",
+    "barrier_travel_timeout_s": "25",
     # recognition speed profile: fast | balanced | accurate  (see lpr_core.SPEED_PROFILES)
     "speed_profile": "fast",
     # recognition engine: yolo11 (our original) | yolo26 (second engine, see lpr_v26.py)
@@ -256,10 +263,12 @@ class DB:
         nums = {"capacity": (1, 5000, int), "retention_days": (0, 3650, int), "min_agree": (1, 6, int),
                 "dedupe_seconds": (0, 600, int), "min_turnaround_seconds": (0, 600, int),
                 "presence_seconds": (0, 3600, int), "absence_seconds": (0, 300, int),
-                "hold_seconds": (0, 120, int), "vote_window": (4, 30, int)}
+                "hold_seconds": (0, 120, int), "vote_window": (4, 30, int),
+                "barrier_pulse_ms": (150, 3000, int), "barrier_close_delay_s": (0, 300, int),
+                "barrier_travel_timeout_s": (5, 120, int)}
         floats = {"min_score": (0.2, 0.99), "camera_min_conf": (0.2, 0.99), "sound_volume": (0.0, 1.0)}
         bools = ("sound_enabled", "guest_auto_allow", "show_owner_photo", "show_car_photo",
-                 "show_confidence", "show_plate_card", "hold_skip_on_new_plate")
+                 "show_confidence", "show_plate_card", "hold_skip_on_new_plate", "barrier_enabled")
         cur = self.settings()
         fixed: dict[str, str] = {}
         for k, (lo, hi, cast) in nums.items():
@@ -290,6 +299,11 @@ class DB:
             fixed["speed_profile"] = "fast"
         if "engine" in cur and cur["engine"] not in ("yolo11", "yolo26"):
             fixed["engine"] = "yolo11"
+        if "barriers_json" in cur:
+            try:
+                json.loads(cur["barriers_json"] or "[]")
+            except Exception:
+                fixed["barriers_json"] = "[]"
         if fixed:
             with self.conn() as c:
                 for k, v in fixed.items():
@@ -577,6 +591,25 @@ class DB:
         with self.conn() as c:
             c.execute("""INSERT INTO unregistered_readings(plate_key, plate_display, confidence, frame, camera)
                          VALUES (?,?,?,?,?)""", (plate_key, plate_display, confidence, frame, camera))
+
+    def frame_refs(self) -> set:
+        """نام فایل همهٔ فریم‌های ارجاع‌شده (رویدادها + خوانش‌های ثبت‌نشده).
+
+        فقط ستون‌های frame/plate_crop خوانده می‌شوند — برای purge یتیم‌ها تا
+        ده‌ها هزار ردیف کامل (با عکس و متن) بیهوده در حافظه بار نشود (v1.16.0).
+        """
+        out: set = set()
+        with self.conn() as c:
+            for tbl, col in (("access_events", "frame"), ("access_events", "plate_crop"),
+                             ("unregistered_readings", "frame")):
+                try:
+                    for (v,) in c.execute(
+                            f"SELECT {col} FROM {tbl} WHERE {col} IS NOT NULL AND {col} != ''"):
+                        if v:
+                            out.add(str(v).replace("\\", "/").split("/")[-1])
+                except Exception:
+                    continue
+        return out
 
     def unregistered(self, only_open: bool = True) -> list[dict]:
         q = "SELECT * FROM unregistered_readings"
