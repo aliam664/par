@@ -87,6 +87,13 @@ if "!NEED!"=="1" (
     echo [2/3] Dependencies already installed.
 )
 
+REM ---------- 4b) pyserial (barrier COM link) may be missing on older installs ----------
+"%VPY%" -c "import serial" >nul 2>&1
+if errorlevel 1 (
+    echo       Installing pyserial for the barrier COM link...
+    "%VPY%" -m pip install "pyserial>=3.5"
+)
+
 REM ---------- 5) start the server -------------------------------
 echo [3/3] Starting server. The browser will open at http://localhost:%PORT%
 echo       First start takes about a minute while the AI models load.

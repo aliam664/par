@@ -1450,7 +1450,7 @@ function barrierRowHtml(b) {
   return `<div class="barrier-row" data-bid="${esc(b.id || '')}">
     <div class="form-grid">
       <div><label>نام راهبند</label><input class="b-name" type="text" value="${esc(b.name || '')}"></div>
-      <div><label>پورت سریال (COM5 یا SIM)</label><input class="b-port" type="text" dir="ltr" value="${esc(b.port || '')}" placeholder="COM5"></div>
+      <div><label>پورت سریال (COM5 یا SIM)</label><input class="b-port" type="text" dir="ltr" list="barrierPortList" value="${esc(b.port || '')}" placeholder="COM5"><div class="hint">پورت‌های موجود این کامپیوتر در فهرست پیشنهاد می‌شوند.</div></div>
       <div><label>سرعت ارتباط</label><select class="b-baud">${baudOpts}</select></div>
       <div><label class="chk"><input type="checkbox" class="b-feedback"${b.feedback === false ? '' : ' checked'}> بازخورد فلاشر وصل است</label>
         <div class="hint">اگر سیم بازخورد (چراغ‌های فلاشر) وصل نیست، تیک را بردارید؛ بوم با زمان‌سنج کنترل می‌شود.</div></div>
@@ -1466,9 +1466,19 @@ function barrierRowHtml(b) {
   </div>`;
 }
 
+async function loadBarrierPorts() {
+  let ports = [];
+  try { ports = (await api('/api/barrier/ports')).ports || []; } catch { ports = []; }
+  const dl = $('#barrierPortList');
+  if (dl) dl.innerHTML = ports.map((p) =>
+    `<option value="${esc(p.port)}">${esc(p.description || p.port)}</option>`).join('');
+  return ports;
+}
+
 async function renderBarrierRows(list) {
   const box = $('#barrierRows'); if (!box) return;
   await loadBarrierCams();
+  await loadBarrierPorts();
   box.innerHTML = (list || []).map(barrierRowHtml).join('');
   if (!box.dataset.bound) {
     box.dataset.bound = '1';
@@ -1519,8 +1529,9 @@ async function barrierPollTick() {
     document.querySelectorAll('.barrier-row').forEach((row) => {
       const sp = row.querySelector('.b-status'); if (!sp) return;
       const b = map[row.dataset.bid];
+      const err = b && b.error && !b.connected ? ' — ' + b.error : '';
       sp.textContent = b
-        ? `${BSTATE_FA[b.state] || b.state}${b.connected ? '' : ' — بدون ارتباط'}${b.fault ? ' — ' + b.fault : ''}`
+        ? `${BSTATE_FA[b.state] || b.state}${b.connected ? '' : ' — بدون ارتباط'}${b.fault ? ' — ' + b.fault : ''}${err}`
         : 'ذخیره نشده';
       sp.style.color = b && b.state === 'fault' ? 'var(--danger, #fb7185)' : '';
     });

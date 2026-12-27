@@ -37,6 +37,19 @@ _MIN_PULSE_GAP_S = 0.8   # حداقل فاصلهٔ بین دو پالس فرما
 _RECONNECT_S = 5.0
 
 
+def normalize_port(port) -> str:
+    """نام پورت را یک‌دست می‌کند: «com5 » → «COM5»، «sim» → «SIM»."""
+    p = str(port or "").strip()
+    if not p:
+        return ""
+    if p.upper() == "SIM":
+        return "SIM"
+    m = re.fullmatch(r"(?i)com\s*(\d+)", p)
+    if m:
+        return f"COM{m.group(1)}"
+    return p
+
+
 # --------------------------------------------------------------------------- #
 # پیکربندی                                                                    #
 # --------------------------------------------------------------------------- #
@@ -69,7 +82,7 @@ def sanitize_barriers(raw) -> list[dict]:
             raise ValueError("شناسهٔ راهبندها تکراری است")
         seen.add(bid)
         name = str(b.get("name") or f"راهبند {i + 1}").strip()[:40]
-        port = str(b.get("port") or "").strip()[:32]
+        port = normalize_port(b.get("port") or "")[:32]
         if not port:
             raise ValueError(f"پورت «{name}» خالی است — COMx یا SIM بنویسید")
         try:
@@ -106,9 +119,13 @@ def _int_setting(st: dict, key: str, default: int, lo: int, hi: int) -> int:
 class _SerialTransport:
     """رابط سریال به ماژول رله/آردوینو — پروتکل خطی بالا."""
 
+    SETTLE_S = 2.0   # آردوینو با باز شدن پورت ری‌ست می‌شود؛ باید بوت شود
+
     def __init__(self, port: str, baud: int):
-        self.port, self.baud = port, baud
+        self.port = normalize_port(port)
+        self.baud = baud
         self._ser = None
+        self.last_error = ""
 
     @property
     def connected(self) -> bool:
@@ -117,36 +134,80 @@ class _SerialTransport:
     def connect(self) -> bool:
         if self._ser is not None:
             return True
+        self.last_error = ""
         try:
             import serial  # pyserial
-            self._ser = serial.Serial(self.port, self.baud, timeout=0.4, write_timeout=1.0)
-            self._ser.reset_input_buffer()
-            return True
         except Exception:
-            self._ser = None
+            self.last_error = "کتابخانهٔ pyserial نصب نیست — run.bat را دوباره اجرا کنید تا نصب شود"
             return False
-
-    def _cmd(self, line: str, timeout: float = 1.2) -> Optional[str]:
-        if self._ser is None and not self.connect():
-            return None
         try:
-            self._ser.write((line + "\n").encode("ascii", "ignore"))
-            self._ser.flush()
-            buf = b""
-            end = time.time() + timeout
-            while time.time() < end:
-                chunk = self._ser.read(64)
-                if chunk:
-                    buf += chunk
-                    if b"\n" in buf:
-                        break
-                elif buf:
-                    break
-            text = buf.decode("ascii", "ignore").strip()
-            return text.splitlines()[-1] if text else None
+            self._ser = serial.Serial(self.port, self.baud, timeout=0.4, write_timeout=1.0,
+                                      rtscts=False, dsrdtr=False)
+        except Exception as exc:
+            self._ser = None
+            low = str(exc).lower()
+            if any(w in low for w in ("access", "denied", "permission", "busy", "in use")):
+                self.last_error = (f"پورت {self.port} در اختیار برنامهٔ دیگری است — "
+                                   "برنامه‌ای را که پورت را باز کرده ببندید")
+            elif any(w in low for w in ("not exist", "cannot find", "file not found", "filenotfound",
+                                        "no such", "could not open port")):
+                self.last_error = (f"پورت {self.port} پیدا نشد — کابل USB و شمارهٔ COM را "
+                                   "در Device Manager بررسی کنید")
+            else:
+                self.last_error = f"اتصال به پورت {self.port} برقرار نشد — {exc}"
+            return False
+        # صبر تا بوت آردوینو بعد از ری‌ست، سپس دست‌دادن PING/PONG
+        time.sleep(self.SETTLE_S)
+        try:
+            self._ser.reset_input_buffer()
+            self._ser.reset_output_buffer()
         except Exception:
+            pass
+        if not self._handshake():
+            self.last_error = (f"رابط روی {self.port} پاسخ نمی‌دهد — فریمور "
+                               "barrier-arduino.ino روی آردوینو نصب نیست یا سرعت ارتباط ۱۱۵۲۰۰ نیست")
             self._drop()
-            return None
+            return False
+        self.last_error = ""
+        return True
+
+    def _handshake(self) -> bool:
+        for _ in range(4):
+            if self._ser is None:
+                return False
+            rep = self._cmd("PING", timeout=0.6, tries=1)
+            if rep and rep.upper().startswith("PONG"):
+                return True
+            time.sleep(0.3)
+        return False
+
+    def _cmd(self, line: str, timeout: float = 1.2, tries: int = 2) -> Optional[str]:
+        for attempt in range(max(1, tries)):
+            if self._ser is None and not self.connect():
+                return None
+            try:
+                self._ser.write((line + "\n").encode("ascii", "ignore"))
+                self._ser.flush()
+                buf = b""
+                end = time.time() + timeout
+                while time.time() < end:
+                    chunk = self._ser.read(64)
+                    if chunk:
+                        buf += chunk
+                        if b"\n" in buf:
+                            break
+                    elif buf:
+                        break
+                text = buf.decode("ascii", "ignore").strip()
+                if text:
+                    return text.splitlines()[-1]
+            except Exception as exc:
+                self.last_error = f"خطای ارتباط سریال روی {self.port} — {exc}"
+                self._drop()
+                return None
+            if attempt + 1 < tries:
+                time.sleep(0.15)
+        return None
 
     def _drop(self) -> None:
         try:
@@ -156,12 +217,15 @@ class _SerialTransport:
             pass
         self._ser = None
 
+    def disconnect(self) -> None:
+        self._drop()
+
     def pulse(self, action: str, pulse_ms: int) -> bool:
         rep = self._cmd(f"{action} {int(pulse_ms)}")
         return bool(rep and rep.startswith("OK"))
 
     def feedback(self) -> Optional[tuple[bool, bool]]:
-        rep = self._cmd("STATE")
+        rep = self._cmd("STATE", timeout=0.8, tries=1)
         if not rep:
             return None
         parts = rep.replace(",", " ").split()
@@ -183,6 +247,7 @@ class _SimTransport:
     TRAVEL_S = 3.0
 
     def __init__(self):
+        self.last_error = ""
         self._pos = 0.0       # 0 = بسته، 1 = کاملاً باز
         self._target = 0.0
         self._ts = time.time()
@@ -221,6 +286,9 @@ class _SimTransport:
         green = self._pos >= 0.999
         return green, not green
 
+    def disconnect(self) -> None:
+        pass
+
     def close(self) -> None:
         pass
 
@@ -258,7 +326,7 @@ class BarrierController:
         self._stop_ev = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
-        self._status = {"state": "unknown", "connected": False, "fault": ""}
+        self._status = {"state": "unknown", "connected": False, "fault": "", "error": ""}
         self._state = "unknown"
         self._fault = ""
         self._deadline = 0.0
@@ -284,7 +352,7 @@ class BarrierController:
         with self._lock:
             s = dict(self._status)
         s.update({"id": self.id, "name": self.name, "cameras": list(self.cameras),
-                  "feedback": self.feedback_enabled})
+                  "feedback": self.feedback_enabled, "port": self.cfg.get("port")})
         return s
 
     def signature(self) -> tuple:
@@ -311,6 +379,9 @@ class BarrierController:
             pass
 
     # -- داخلی --
+    def _transport_error(self) -> str:
+        return str(getattr(self._transport, "last_error", "") or "")
+
     def _set_state(self, state: str, fault: str = "") -> None:
         if state != self._state or fault != self._fault:
             self._state = state
@@ -319,11 +390,12 @@ class BarrierController:
         with self._lock:
             self._status = {"state": self._state,
                             "connected": bool(getattr(self._transport, "connected", False)),
-                            "fault": self._fault}
+                            "fault": self._fault, "error": self._transport_error()}
 
     def _sync_status_conn(self) -> None:
         with self._lock:
             self._status["connected"] = bool(getattr(self._transport, "connected", False))
+            self._status["error"] = self._transport_error()
 
     def _fail(self, title: str, detail: str = "", code: str = "barrier") -> None:
         self._set_state("fault", title)
@@ -374,8 +446,9 @@ class BarrierController:
                 if st == "fault":
                     self._reopen_loops = 0
             elif not self._is_sim:
+                self._sync_status_conn()
                 self.errlog.add("راهبند", f"فرمان بازشدن «{self.name}» ارسال نشد",
-                                "ارتباط با ماژول راهبند قطع است", code="barrier")
+                                self._transport_error() or "ارتباط با ماژول راهبند قطع است", code="barrier")
         elif action == "CLOSE":
             if st in ("closed", "closing"):
                 return
@@ -388,8 +461,9 @@ class BarrierController:
                 self._deadline = now + self._expected_travel()
                 self._close_at = 0.0
             elif not self._is_sim:
+                self._sync_status_conn()
                 self.errlog.add("راهبند", f"فرمان بستن «{self.name}» ارسال نشد",
-                                "ارتباط با ماژول راهبند قطع است", code="barrier")
+                                self._transport_error() or "ارتباط با ماژول راهبند قطع است", code="barrier")
         elif action == "STOP":
             self._do_pulse("STOP", now, force=True)   # توقف اضطراری منتظر فاصلهٔ پالس نمی‌ماند
             self._set_state("unknown")
@@ -498,11 +572,24 @@ class BarrierController:
                 if fb is None:
                     self._comm_fails += 1
                     self._sync_status_conn()
-                    if self._comm_fails >= 6 and not self._comm_warned and not self._is_sim:
-                        self._comm_warned = True
-                        self.errlog.add("راهبند", f"ارتباط با رابط راهبند «{self.name}» قطع شد",
-                                        "کابل USB/سریال و پورت COM را بررسی کنید؛ سامانه بدون راهبند به تشخیص ادامه می‌دهد",
-                                        code="barrier")
+                    if self._comm_fails >= 6 and not self._is_sim:
+                        # ۶ بار پشت‌سرهم پاسخ نیامد: اتصال را رها کن تا از نو وصل شود
+                        if self._transport.connected:
+                            self._transport.disconnect()
+                        if not self._transport_error():
+                            try:
+                                self._transport.last_error = ("رابط به فرمان‌ها پاسخ نمی‌دهد — "
+                                                             "کابل USB و برق آردوینو را بررسی کنید")
+                            except Exception:
+                                pass
+                        self._sync_status_conn()
+                        if not self._comm_warned:
+                            self._comm_warned = True
+                            err = self._transport_error()
+                            detail = ((err + " — ") if err else "") + \
+                                "کابل USB/سریال و پورت COM را بررسی کنید؛ سامانه بدون راهبند به تشخیص ادامه می‌دهد"
+                            self.errlog.add("راهبند", f"ارتباط با رابط راهبند «{self.name}» قطع شد",
+                                            detail, code="barrier")
                 else:
                     self._comm_fails = 0
                     self._comm_warned = False
@@ -610,6 +697,17 @@ class BarrierManager:
         with self._lock:
             ctls = list(self._controllers.values())
         return [c.status() for c in ctls]
+
+    def available_ports(self) -> list[dict]:
+        """فهرست پورت‌های COM موجود روی این کامپیوتر (برای نمایش در تنظیمات)."""
+        out: list[dict] = []
+        try:
+            from serial.tools import list_ports
+            for p in list_ports.comports():
+                out.append({"port": str(p.device), "description": str(p.description or "")})
+        except Exception:
+            pass
+        return out
 
     def health_summary(self) -> dict:
         rows = self.status_all()

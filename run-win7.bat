@@ -66,6 +66,13 @@ if not defined VOK (
 )
 :lpr_venv_ok
 
+REM ---------- pyserial (barrier COM link) may be missing on older installs ----------
+"%VPY%" -c "import serial" >nul 2>&1
+if errorlevel 1 (
+    echo Installing pyserial for the barrier COM link...
+    "%VPY%" -m pip install "pyserial==3.5"
+)
+
 echo ============================================================
 echo   Parking LPR - smart Persian plate access control
 echo   Windows 7 profile ^(Python 3.8, classic YOLO11 engine^)

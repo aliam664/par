@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.18.0"
+APP_VERSION = "1.19.0"
 from plate_rules import check as check_plate
 import archive as archive_mod
 
@@ -1735,6 +1735,12 @@ def settings_put(body: SettingsIn):
 def barrier_status():
     return {"enabled": bool(barrier_mgr.health_summary()["enabled"]),
             "barriers": barrier_mgr.status_all()}
+
+
+@app.get("/api/barrier/ports")
+def barrier_ports():
+    """پورت‌های COM موجود روی این کامپیوتر — برای انتخاب در تنظیمات راهبند."""
+    return {"ports": barrier_mgr.available_ports()}
 
 
 @app.post("/api/barrier/{bid}/{action}")

@@ -1176,7 +1176,7 @@ async function ezBarrierTick() {
       <b>${esc(b.name)}</b>
       <span class="ez-bstate">${EZ_BARRIER_LABEL[b.state] || '—'}</span>
       ${b.state === 'fault' && b.fault ? `<span class="ez-bfault">${esc(b.fault)}</span>` : ''}
-      ${!b.connected ? '<span class="ez-bfault">بدون ارتباط با رابط راهبند</span>' : ''}
+      ${!b.connected ? `<span class="ez-bfault">${esc(b.error || 'بدون ارتباط با رابط راهبند')}</span>` : ''}
       <span class="ez-bbtns">
         <button type="button" class="ez-bbtn" data-bid="${esc(b.id)}" data-act="open">باز کردن</button>
         <button type="button" class="ez-bbtn" data-bid="${esc(b.id)}" data-act="close">بستن</button>
