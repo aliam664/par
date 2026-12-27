@@ -6,44 +6,64 @@
 <title>ایران LPR — حالت ساده</title>
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/easy.css">
+<link rel="stylesheet" href="/css/appearance.css">
 <link rel="icon" href="data:,">
 </head>
 <body class="simple">
 
 <!-- ═══ هدر باریک ═══ -->
 <header class="ez-top">
-  <div class="ez-brand"><span class="ez-logo">پ</span><span class="ez-brand-tx"><b>پارکینگ هوشمند</b><small id="ezSiteName">حالت ساده</small></span></div>
-  <span class="ez-clock num" id="ezClock" aria-label="ساعت و تاریخ"><b id="ezClockT">—</b><i id="ezClockD">—</i></span>
+  <div class="ez-brand"><span class="ez-logo">پ</span><span class="ez-brand-tx"><b data-i18n="پارکینگ هوشمند">پارکینگ هوشمند</b><small id="ezSiteName" data-i18n="حالت ساده">حالت ساده</small></span></div>
+  <span class="ez-clock num" id="ezClock" data-i18n-aria="ساعت و تاریخ" aria-label="ساعت و تاریخ"><b id="ezClockT">—</b><i id="ezClockD">—</i></span>
   <div class="ez-top-tools">
-    <span class="ez-conn"><i id="ezConnDot"></i><span id="ezConnTxt">سامانه</span></span>
-    <button class="btn ghost sm ez-top-btn" id="ezSoundsBtn" type="button" title="انتخاب صدا برای هر وضعیت">صداها</button>
-    <button class="btn ghost sm ez-top-btn" id="ezMute" type="button">صدا: روشن</button>
-    <button class="btn ghost sm ez-top-btn" id="ezFull" type="button" title="تمام‌صفحه (کلید F)"><span class="ez-btn-lbl">تمام‌صفحه</span></button>
-    <a class="btn ghost sm ez-top-btn" id="ezExit" href="/?full=1" title="نمایش همهٔ بخش‌ها و تنظیمات"><span class="ez-btn-lbl">حالت کامل</span></a>
+    <span class="ez-conn"><i id="ezConnDot"></i><span id="ezConnTxt" data-i18n="سامانه">سامانه</span></span>
+    <button class="btn ghost sm ez-top-btn" id="ezSoundsBtn" type="button" data-i18n="صداها" data-i18n-title="انتخاب صدا برای هر وضعیت" title="انتخاب صدا برای هر وضعیت">صداها</button>
+    <button class="btn ghost sm ez-top-btn" id="ezMute" type="button" data-i18n="صدا: روشن">صدا: روشن</button>
+    <button class="btn ghost sm ez-top-btn" id="ezFull" type="button" data-i18n-title="تمام‌صفحه" title="تمام‌صفحه (کلید F)"><span class="ez-btn-lbl" data-i18n="تمام‌صفحه">تمام‌صفحه</span></button>
+    <button class="btn ghost sm ez-top-btn" id="ezLangBtn" type="button" title="تغییر زبان">EN</button>
+    <button class="btn ghost sm ez-top-btn" id="ezAppearanceBtn" type="button" data-i18n="ظاهر" data-i18n-title="ظاهر و ترجیحات" title="ظاهر و ترجیحات">ظاهر</button>
+    <button class="btn ghost sm ez-top-btn" id="ezHelpBtn" type="button" data-i18n="راهنما" title="راهنما">راهنما</button>
+    <span class="ez-ver-chip" id="ezVersion" title="نسخهٔ نرم‌افزار">—</span>
+    <a class="btn ghost sm ez-top-btn" id="ezExit" href="/?full=1" title="نمایش همهٔ بخش‌ها و تنظیمات"><span class="ez-btn-lbl" data-i18n="حالت کامل">حالت کامل</span></a>
   </div>
 </header>
-<div class="ez-connbar hidden" id="ezConnBar">ارتباط با سامانه قطع شد — برنامه (پنجرهٔ run.bat) را بررسی کنید؛ تصویر ممکن است ثابت مانده باشد.</div>
+<div class="ez-connbar hidden" id="ezConnBar" data-i18n="ارتباط با سامانه قطع شد — برنامه (پنجرهٔ run.bat) را بررسی کنید؛ تصویر ممکن است ثابت مانده باشد.">ارتباط با سامانه قطع شد — برنامه (پنجرهٔ run.bat) را بررسی کنید؛ تصویر ممکن است ثابت مانده باشد.</div>
 
 <main class="ez-main">
   <div class="ez-layout">
     <!-- ═══ ستون نتیجه در سمت چپ: وضعیت + پلاک + عکس مالک ═══ -->
-    <aside class="ez-side" id="ezSide" aria-label="نتیجهٔ تشخیص">
+    <aside class="ez-side" id="ezSide" data-i18n-aria="نتیجهٔ تشخیص" aria-label="نتیجهٔ تشخیص">
+      <section class="ez-cards" id="ezCards" aria-label="وضعیت سامانه">
+        <div class="ez-card"><span class="ez-card-ic">◉</span><div><small data-i18n="وضعیت سامانه">وضعیت سامانه</small><b id="ezSysVal">—</b></div></div>
+        <div class="ez-card"><span class="ez-card-ic">▣</span><div><small data-i18n="دوربین‌ها">دوربین‌ها</small><b id="ezCamsVal">—</b></div></div>
+        <div class="ez-card"><span class="ez-card-ic">◎</span><div><small data-i18n="موتور پلاک‌خوانی">موتور پلاک‌خوانی</small><b id="ezEngineVal">—</b></div></div>
+        <div class="ez-card"><span class="ez-card-ic">#</span><div><small data-i18n="پلاک‌های امروز">پلاک‌های امروز</small><b id="ezCountVal">—</b></div></div>
+      </section>
       <div class="ez-verdict idle" id="ezVerdict" aria-live="polite">
         <div class="ez-icon" id="ezIcon">◌</div>
         <div class="ez-verdict-txt">
-          <div class="ez-big" id="ezBig">در انتظار خودرو</div>
-          <div class="ez-sub" id="ezSub">خودرو را مقابل دوربین نگه دارید</div>
+          <div class="ez-big" id="ezBig" data-i18n="در انتظار خودرو">در انتظار خودرو</div>
+          <div class="ez-sub" id="ezSub" data-i18n="خودرو را مقابل دوربین نگه دارید">خودرو را مقابل دوربین نگه دارید</div>
         </div>
         <span class="ez-slot-lbl" id="ezVerdictSlot"></span>
       </div>
       <div id="ezPlateWrap" class="hidden"><div id="ezPlate"></div></div>
+      <div class="ez-lastcard hidden" id="ezLastCard">
+        <div class="ez-lastcard-head"><small data-i18n="آخرین پلاک ثبت‌شده">آخرین پلاک ثبت‌شده</small><span id="ezLastTime" class="num"></span></div>
+        <div class="ez-lastcard-main"><b class="ez-lastplate" id="ezLastPlate">—</b><span class="ez-lasttag" id="ezLastTag"></span></div>
+        <div class="ez-lastcard-btns">
+          <button class="btn ghost sm" id="ezCopyPlate" type="button" data-i18n="کپی پلاک">کپی پلاک</button>
+          <button class="btn ghost sm" id="ezViewCapture" type="button" data-i18n="مشاهده تصویر">مشاهده تصویر</button>
+          <button class="btn ghost sm" id="ezClearDisplay" type="button" data-i18n="پاک‌سازی نمایش">پاک‌سازی نمایش</button>
+        </div>
+      </div>
       <div class="ez-owner hidden" id="ezOwnerBox">
         <div class="ez-owner-frame" id="ezOwnerFrame">
-          <img id="ezOwnerPhoto" class="hidden" alt="تصویر مالک خودرو">
+          <img id="ezOwnerPhoto" class="hidden" data-i18n-alt="تصویر مالک خودرو" alt="تصویر مالک خودرو">
           <div class="ez-owner-ph hidden" id="ezOwnerPh">👤</div>
           <div class="ez-owner-name" id="ezOwnerName"></div>
         </div>
-        <button class="ez-who-add" id="ezPhotoBtn" type="button" title="افزودن یا تغییر عکس صاحب خودرو">＋ عکس</button>
+        <button class="ez-who-add" id="ezPhotoBtn" type="button" data-i18n="＋ عکس" title="افزودن یا تغییر عکس صاحب خودرو">＋ عکس</button>
         <input id="ezPhotoFile" type="file" accept="image/*" class="hidden">
       </div>
       <div class="ez-hold hidden" id="ezHold">
@@ -58,11 +78,11 @@
         <div class="ez-video" id="ezVideoBox">
           <div class="ez-ph" id="ezVideoPh">
             <div class="ez-ph-ic">◉</div>
-            <div>دوربین خاموش است</div>
+            <div data-i18n="دوربین خاموش است">دوربین خاموش است</div>
           </div>
           <video id="ezVideo" autoplay playsinline muted class="hidden"></video>
           <img id="ezCamImg" class="hidden" alt="">
-          <span class="ez-live" id="ezLive"><i></i><span id="ezLiveTxt">خاموش</span></span>
+          <span class="ez-live" id="ezLive"><i></i><span id="ezLiveTxt" data-i18n="خاموش">خاموش</span></span>
           <span class="ez-tile-last hidden" id="ezLastA"></span>
           <span class="ez-res hidden" id="ezResA"></span>
           <div class="ez-cam-problem hidden" id="ezCamProblem"></div>
@@ -73,11 +93,11 @@
         <div class="ez-video" id="ezVideoBox2">
           <div class="ez-ph" id="ezVideoPh2">
             <div class="ez-ph-ic">◉</div>
-            <div>دوربین دوم خاموش است</div>
+            <div data-i18n="دوربین دوم خاموش است">دوربین دوم خاموش است</div>
           </div>
           <video id="ezVideo2" autoplay playsinline muted class="hidden"></video>
           <img id="ezCamImg2" class="hidden" alt="">
-          <span class="ez-live" id="ezLive2"><i></i><span id="ezLiveTxt2">خاموش</span></span>
+          <span class="ez-live" id="ezLive2"><i></i><span id="ezLiveTxt2" data-i18n="خاموش">خاموش</span></span>
           <span class="ez-tile-last hidden" id="ezLastB"></span>
           <span class="ez-res hidden" id="ezResB"></span>
           <div class="ez-cam-problem hidden" id="ezCamProblem2"></div>
@@ -92,27 +112,27 @@
   <!-- ═══ ردیف کنترل دوربین‌ها ═══ -->
   <div class="ez-controls">
     <div class="ez-ctl-group" id="ezCtlA">
-      <h2 class="ez-ctl-title" id="ezCamTitle">دوربین اول</h2>
-      <select id="ezCamSel" class="ez-select" aria-label="انتخاب دوربین"></select>
-      <button class="btn huge primary" id="ezStart" type="button">▶ شروع دوربین</button>
-      <button class="btn huge" id="ezStop" type="button" disabled>■ توقف</button>
-      <button class="btn ghost" id="ezAddCam2" type="button" title="نمایش دوربین دوم کنار این دوربین">＋ دوربین دوم</button>
+      <h2 class="ez-ctl-title" id="ezCamTitle" data-i18n="دوربین اول">دوربین اول</h2>
+      <select id="ezCamSel" class="ez-select" data-i18n-aria="انتخاب دوربین" aria-label="انتخاب دوربین"></select>
+      <button class="btn huge primary" id="ezStart" type="button" data-i18n="▶ شروع دوربین">▶ شروع دوربین</button>
+      <button class="btn huge" id="ezStop" type="button" data-i18n="■ توقف" disabled>■ توقف</button>
+      <button class="btn ghost" id="ezAddCam2" type="button" data-i18n="＋ دوربین دوم" title="نمایش دوربین دوم کنار این دوربین">＋ دوربین دوم</button>
     </div>
     <div class="ez-ctl-group hidden" id="ezCtlB">
-      <h2 class="ez-ctl-title" id="ezCamTitle2">دوربین دوم</h2>
-      <select id="ezCamSel2" class="ez-select" aria-label="انتخاب دوربین دوم"></select>
-      <button class="btn huge primary" id="ezStart2" type="button">▶ شروع دوربین دوم</button>
-      <button class="btn huge" id="ezStop2" type="button" disabled>■ توقف</button>
-      <button class="ez-ctl-x" id="ezRemoveB" type="button" title="حذف دوربین دوم" aria-label="حذف دوربین دوم">✕</button>
+      <h2 class="ez-ctl-title" id="ezCamTitle2" data-i18n="دوربین دوم">دوربین دوم</h2>
+      <select id="ezCamSel2" class="ez-select" data-i18n-aria="انتخاب دوربین دوم" aria-label="انتخاب دوربین دوم"></select>
+      <button class="btn huge primary" id="ezStart2" type="button" data-i18n="▶ شروع دوربین دوم">▶ شروع دوربین دوم</button>
+      <button class="btn huge" id="ezStop2" type="button" data-i18n="■ توقف" disabled>■ توقف</button>
+      <button class="ez-ctl-x" id="ezRemoveB" type="button" title="حذف دوربین دوم" data-i18n-aria="حذف دوربین دوم" aria-label="حذف دوربین دوم">✕</button>
     </div>
     <!-- ═══ تاریخچهٔ کوچک پلاک‌ها در فضای خالی نوار کنترل ═══ -->
     <section class="ez-hist ez-hist-mini" id="ezHistBox" aria-label="تاریخچهٔ پلاک‌ها">
       <div class="ez-hist-head" id="ezHistHead">
-        <h3 class="ez-h">تاریخچه پلاک‌ها</h3>
+        <h3 class="ez-h" data-i18n="تاریخچه پلاک‌ها">تاریخچه پلاک‌ها</h3>
         <span class="ez-count" id="ezHistCount">۰</span>
-        <button class="btn ghost sm" id="ezArchive" type="button" title="ساخت فایل اکسل و پوشه‌های عکس">بایگانی ↧</button>
+        <button class="btn ghost sm" id="ezArchive" type="button" data-i18n="بایگانی ↧" data-i18n-title="ساخت فایل اکسل و پوشه‌های عکس" title="ساخت فایل اکسل و پوشه‌های عکس">بایگانی ↧</button>
       </div>
-      <div class="ez-hist-list" id="ezHist"><div class="ez-empty">فعلاً ترددی ثبت نشده است</div></div>
+      <div class="ez-hist-list" id="ezHist"><div class="ez-empty" data-i18n="فعلاً ترددی ثبت نشده است">فعلاً ترددی ثبت نشده است</div></div>
       <div class="ez-hist-msg" id="ezHistMsg"></div>
     </section>
   </div>
@@ -122,8 +142,8 @@
 <div class="ez-scrim hidden" id="ezSndScrim"></div>
 <div class="ez-snd-dlg hidden" id="ezSndDlg" role="dialog" aria-modal="true" aria-labelledby="ezSndTitle">
   <div class="ez-form-head">
-    <div class="ez-form-title" id="ezSndTitle">انتخاب صدا برای هر وضعیت</div>
-    <button class="ez-form-close" id="ezSndClose" type="button" aria-label="بستن پنجرهٔ صدا">✕</button>
+    <div class="ez-form-title" id="ezSndTitle" data-i18n="انتخاب صدا برای هر وضعیت">انتخاب صدا برای هر وضعیت</div>
+    <button class="ez-form-close" id="ezSndClose" type="button" data-i18n-aria="بستن پنجرهٔ صدا" aria-label="بستن پنجرهٔ صدا">✕</button>
   </div>
   <div id="ezSndRows"></div>
   <div class="ez-form-msg" id="ezSndMsg"></div>
@@ -133,6 +153,7 @@
 <div class="toast-wrap" id="toastWrap"></div>
 <audio id="sndPlayer" preload="auto"></audio>
 <script src="/js/core.js"></script>
+<script src="/js/appearance.js"></script>
 <script src="/js/easy.js"></script>
 </body>
 </html>

@@ -29,7 +29,7 @@ PAGES = [
     ("dashboard", ROOT / "static" / "index.html",
      [ROOT / "static" / "js" / "core.js", ROOT / "static" / "js" / "dashboard.js"]),
     ("easy", ROOT / "static" / "easy.html",
-     [ROOT / "static" / "js" / "core.js", ROOT / "static" / "js" / "easy.js"]),
+     [ROOT / "static" / "js" / "core.js", ROOT / "static" / "js" / "appearance.js", ROOT / "static" / "js" / "easy.js"]),
 ]
 
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "function", "new",
