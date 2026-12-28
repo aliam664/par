@@ -1444,8 +1444,8 @@ async function loadBarrierCams() {
 
 function barrierDefaults() {
   return [
-    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false },
-    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false },
+    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false },
+    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false },
   ];
 }
 
@@ -1496,6 +1496,8 @@ function barrierRowHtml(b, i) {
       <div><label>سرعت ارتباط</label><select class="b-baud">${baudOpts}</select></div>
       <div><label class="chk"><input type="checkbox" class="b-feedback"${b.feedback === false ? '' : ' checked'}> بازخورد فلاشر وصل است</label>
         <div class="hint">اگر سیم بازخورد (چراغ‌های فلاشر) وصل نیست، تیک را بردارید؛ بوم با زمان‌سنج کنترل می‌شود.</div></div>
+      <div><label class="chk"><input type="checkbox" class="b-step"${b.step ? ' checked' : ''}> راهبند تک‌شستی (حالت پله‌ای)</label>
+        <div class="hint">برای بردهایی با یک کنتاکت START: یک رله روی D12 آردوینو؛ هر پالس یک مرحله (باز ← توقف ← بسته). فریمور باید <span dir="ltr">STEP_MODE=true</span> باشد.</div></div>
       <div style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="b-armed"${b.armed ? ' checked' : ''}> تأیید پروتکل و سیم‌کشی — کنترل واقعی فعال باشد</label>
         <div class="hint">تا این گزینه روشن و ذخیره نشود، هیچ فرمان باز/بسته/توقفی به برد واقعی ارسال نمی‌شود. اتصال، تست ارتباط و خواندن وضعیت بی‌خطرند و بوم را حرکت نمی‌دهند.</div></div>
       <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (بازشدن خودکار فقط برای پلاک مجاز همین دوربین‌ها)</label><div class="chk-row">${camChks}</div></div>
@@ -1573,7 +1575,7 @@ async function renderBarrierRows(list) {
     add.addEventListener('click', async () => {
       const cur = collectBarrierRows();
       cur.push({ id: 'b' + Date.now().toString(36).slice(-5), name: 'راهبند ' + fa(cur.length + 1),
-                 port: '', baud: 115200, cameras: [], feedback: true, armed: false });
+                 port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false });
       await renderBarrierRows(cur);
     });
   }
@@ -1592,6 +1594,7 @@ function collectBarrierRows() {
       baud: Number(row.querySelector('.b-baud')?.value || 115200),
       cameras: [...row.querySelectorAll('.b-cam:checked')].map((x) => Number(x.value)),
       feedback: !!row.querySelector('.b-feedback')?.checked,
+      step: !!row.querySelector('.b-step')?.checked,
       armed: !!row.querySelector('.b-armed')?.checked,
     };
   }).filter((b) => b.port);
@@ -1638,7 +1641,8 @@ async function barrierPollTick() {
                       conn ? 'on' : 'off');
       barrierSetBadge(stEl, BSTATE_FA[b.state] || b.state || 'نامشخص', b.state || 'unknown');
       if (armEl) {
-        armEl.textContent = (b.sim || b.armed) ? 'کنترل واقعی: فعال' : 'کنترل واقعی: غیرفعال (تأیید پروتکل/سیم‌کشی لازم است)';
+        armEl.textContent = ((b.sim || b.armed) ? 'کنترل واقعی: فعال' : 'کنترل واقعی: غیرفعال (تأیید پروتکل/سیم‌کشی لازم است)')
+          + (b.step ? ' • حالت پله‌ای (تک‌شستی، رله روی D12)' : '');
         armEl.classList.toggle('ok', !!(b.sim || b.armed));
       }
       if (okEl) okEl.textContent = 'آخرین ارتباط موفق: ' + (b.last_ok || '—');

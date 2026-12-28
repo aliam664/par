@@ -104,7 +104,7 @@ def install_serial():
 
 def make_ctl(port="com5", feedback=True, baud=115200):
     cfg = {"id": "b1", "name": "راهبند تست", "port": port, "baud": baud,
-           "cameras": [1], "feedback": feedback}
+           "cameras": [1], "feedback": feedback, "armed": True}
     common = {"pulse_ms": 120, "close_delay_s": 1, "travel_timeout_s": 5}
     el = FakeErrLog()
     ctl = bmod.BarrierController(cfg, common, el)

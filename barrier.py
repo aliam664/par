@@ -9,6 +9,9 @@ barrier.py — اتصال راهبند: باز و بسته‌شدن خودکار
 این ماژول بین سرور و برد می‌نشیند:
   * انتقال (Transport): سریال به ماژول رله/آردوینو (پروتکل خطی ساده، پایین) یا
     شبیه‌ساز مجازی (SIM) برای تست و آموزش بدون سخت‌افزار.
+  * حالت پله‌ای (step): برای بردهای تک‌شستی که یک کنتاکت START دارند و هر پالس یک مرحله
+    (باز ← توقف ← بسته) جلو می‌رود؛ یک رلهٔ آردوینو روی D12 با فرمان STEP پالس می‌دهد و
+    کنترلر بر اساس وضعیت فعلی تعداد پالس لازم (۱ یا ۲) را حساب می‌کند.
   * کنترلر هر راهبند یک ماشین وضعیت مستقل دارد (بسته/باز/در حال حرکت/خطا) و
     در ترد خودش کار می‌کند؛ تشخیص پلاک هرگز منتظر بوم نمی‌ماند.
   * روی پلاک مجاز: پالس OPEN → صبر تا GREEN → پس از تأخیر عبور، پالس CLOSE.
@@ -119,8 +122,13 @@ def sanitize_barriers(raw) -> list[dict]:
         # v1.21.0 — تأیید پروتکل/سیم‌کشی: تا وقتی این گزینه روشن نشده، فرمان واقعی ارسال نمی‌شود
         arm_raw = b.get("armed", False)
         armed = arm_raw if isinstance(arm_raw, bool) else str(arm_raw).lower() in ("1", "true", "yes", "on")
+        # حالت پله‌ای (تک‌شستی): یک کنتاکت مشترک START؛ هر پالس یک مرحله جلو می‌رود
+        # (باز ← توقف ← بسته ← توقف …). فریمور آردوینو باید STEP_MODE=true و رله روی D12 باشد.
+        step_raw = b.get("step", b.get("step_mode", False))
+        step = step_raw if isinstance(step_raw, bool) else str(step_raw).lower() in ("1", "true", "yes", "on")
         out.append({"id": bid, "name": name, "port": port, "baud": baud,
-                    "cameras": cams, "feedback": bool(feedback), "armed": bool(armed)})
+                    "cameras": cams, "feedback": bool(feedback), "armed": bool(armed),
+                    "step": bool(step)})
     return out
 
 
@@ -278,6 +286,7 @@ class _SimTransport:
         self._pos = 0.0       # 0 = بسته، 1 = کاملاً باز
         self._target = 0.0
         self._ts = time.time()
+        self._last_dir = 1    # آخرین جهت حرکت (+۱ بازشونده، ‎-۱ بسته‌شونده) — برای شبیه‌سازی STEP
 
     @property
     def connected(self) -> bool:
@@ -297,8 +306,10 @@ class _SimTransport:
         step = dt / self.TRAVEL_S
         if self._pos < self._target:
             self._pos = min(self._target, self._pos + step)
+            self._last_dir = 1
         elif self._pos > self._target:
             self._pos = max(self._target, self._pos - step)
+            self._last_dir = -1
 
     def pulse(self, action: str, pulse_ms: int) -> bool:
         if not self._connected:
@@ -306,10 +317,29 @@ class _SimTransport:
         self._advance()
         if action == "OPEN":
             self._target = 1.0
+            self._last_dir = 1
         elif action == "CLOSE":
             self._target = 0.0
+            self._last_dir = -1
         elif action == "STOP":
             self._target = self._pos
+        elif action == "STEP":
+            # ورودی تک‌شستی برد واقعی: در حرکت → توقف؛ ساکن در انتها → حرکت به سمت مقابل؛
+            # ساکن در میانه (بعد از توقف) → معکوسِ آخرین جهت حرکت.
+            if self._pos != self._target:
+                self._target = self._pos
+            elif self._pos >= 0.999:
+                self._target = 0.0
+                self._last_dir = -1
+            elif self._pos <= 0.001:
+                self._target = 1.0
+                self._last_dir = 1
+            elif self._last_dir > 0:
+                self._target = 0.0
+                self._last_dir = -1
+            else:
+                self._target = 1.0
+                self._last_dir = 1
         self.last_ok = time.time()
         return True
 
@@ -352,6 +382,8 @@ class BarrierController:
         self.cfg = cfg
         self.cameras = list(cfg.get("cameras") or [])
         self.feedback_enabled = bool(cfg.get("feedback", True))
+        self.step_mode = bool(cfg.get("step", False))   # تک‌شستی پله‌ای: یک رله، هر پالس یک مرحله
+        self._step_initial_sync = True   # اولین همگام‌سازی وضعیت (قرمزِ تنها = بسته) فقط در شروع کار
         self.pulse_ms = int(common.get("pulse_ms", 700))
         self.close_delay_s = float(common.get("close_delay_s", 10))
         self.travel_timeout_s = float(common.get("travel_timeout_s", 25))
@@ -428,13 +460,14 @@ class BarrierController:
             s = dict(self._status)
         s.update({"id": self.id, "name": self.name, "cameras": list(self.cameras),
                   "feedback": self.feedback_enabled, "port": self.cfg.get("port"),
-                  "armed": bool(self.armed), "manual_hold": bool(self._manual_hold)})
+                  "armed": bool(self.armed), "step": bool(self.step_mode),
+                  "manual_hold": bool(self._manual_hold)})
         return s
 
     def signature(self) -> tuple:
         return (self.cfg.get("port"), self.cfg.get("baud"), tuple(self.cameras),
                 self.feedback_enabled, self.pulse_ms, self.close_delay_s,
-                self.travel_timeout_s, self.name)
+                self.travel_timeout_s, self.name, self.step_mode)
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -525,6 +558,126 @@ class BarrierController:
             return "بستن خودکار پس از عبور"
         return s or "فرمان خودکار"
 
+    # ── حالت پله‌ای (تک‌شستی): یک کنتاکت START مشترک؛ هر پالس STEP یک مرحله جلو می‌رود ──
+    # نرم‌افزار بر اساس وضعیت فعلی تصمیم می‌گیرد چند پالس لازم است:
+    #   بسته → OPEN: یک پالس | باز → CLOSE: یک پالس | در حال حرکت → STOP: یک پالس
+    #   در حال بسته‌شدن → OPEN یا در حال بازشدن → CLOSE: دو پالس (اول توقف، بعد حرکت معکوس)
+    #   ساکن (باز/بسته) → STOP: هیچ پالس (پالس اضافه در حالت پله‌ای حرکت را شروع می‌کند!)
+    #   وضعیت نامشخص/خطا → هیچ پالس (فرمان نسبی بدون دانستن وضعیت خطرناک است؛ اول همگام‌سازی)
+    def _step_wait_release(self) -> None:
+        """صبر تا کنتاکت رلهٔ پالس قبلی آزاد شده باشد (دو فشار پشت‌سرهم یکی حساب نشوند)."""
+        wait = (self._last_pulse_ts + self.pulse_ms / 1000.0 + 0.4) - time.time()
+        if wait > 0:
+            time.sleep(wait)
+
+    def _step_pulse_once(self) -> bool:
+        self._step_wait_release()
+        ok = self._do_pulse("STEP", time.time(), force=True)
+        if ok:
+            self._step_initial_sync = False
+        return ok
+
+    def _step_sequence(self, count: int, final_state: str, action: str, source: str,
+                       now: float, detail: str = "") -> bool:
+        """یک یا دو پالس STEP پشت‌سرهم و ثبت وضعیت نهایی. بین دو پالس کنتاکت آزاد می‌شود."""
+        for i in range(count):
+            if not self._step_pulse_once():
+                err = self._transport_error() or "ارتباط با ماژول راهبند قطع است"
+                self._last_cmd = {"action": action, "source": source, "ts": round(now, 3),
+                                  "ok": False, "error": err}
+                if count > 1 and i > 0:
+                    self._set_state("unknown")   # پالس اول (توقف) رفت ولی دومی نرسید: وضعیت نامشخص
+                else:
+                    self._sync_status_conn()
+                self.errlog.add(
+                    "راهبند", f"فرمان پله‌ای «{self.name}» ارسال نشد",
+                    f"{err} — در حالت پله‌ای فریمور آردوینو باید STEP_MODE=true و رله روی D12 باشد",
+                    code="barrier")
+                return False
+            if i == 0 and count > 1:
+                self._set_state("unknown")       # بین توقف و حرکت معکوس، وضعیت موقتاً نامشخص است
+        self._last_cmd = {"action": action, "source": source, "ts": round(now, 3), "ok": True}
+        self._set_state(final_state)
+        self._motion_started = time.time()
+        self._deadline = self._motion_started + (self.travel_timeout_s if self.feedback_enabled
+                                                 and final_state == "opening"
+                                                 else self._expected_travel())
+        self._close_at = 0.0
+        self._reopen_loops = 0 if final_state == "closing" else self._reopen_loops
+        self.errlog.add("راهبند", f"فرمان پله‌ای «{self.name}» ارسال شد",
+                        detail or self._source_fa(source), code="barrier", severity="info")
+        return True
+
+    def _step_blocked(self, action: str, source: str, now: float) -> None:
+        """در حالت پله‌ای با وضعیت نامشخص/خطا پالس کورکورانه نمی‌فرستیم."""
+        self._last_cmd = {"action": action, "source": source, "ts": round(now, 3),
+                          "ok": False, "blocked": True}
+        self._sync_status_conn()
+        self.errlog.add(
+            "راهبند", f"فرمان {action} «{self.name}» در حالت پله‌ای ارسال نشد",
+            "وضعیت بوم نامشخص است و پالس پله‌ای بدون دانستن وضعیت ممکن است برعکس عمل کند؛ "
+            "با ریموت یک‌بار بوم را کاملاً باز کنید تا با فیدبک سبز همگام شود",
+            code="barrier", severity="warn")
+
+    def _handle_cmd_step(self, action: str, source: str, now: float) -> None:
+        st = self._state
+        if action == "STOP":
+            if st in ("opening", "closing"):
+                if self._step_pulse_once():
+                    self._last_cmd = {"action": action, "source": source,
+                                      "ts": round(now, 3), "ok": True}
+                    self._set_state("unknown")
+                    self._close_at = 0.0
+                    self._deadline = 0.0
+                    self.errlog.add("راهبند", f"توقف پله‌ای «{self.name}»",
+                                    self._source_fa(source), code="barrier", severity="info")
+                else:
+                    self._last_cmd = {"action": action, "source": source,
+                                      "ts": round(now, 3), "ok": False}
+                    self._sync_status_conn()
+                    self.errlog.add("راهبند", f"فرمان توقف «{self.name}» ارسال نشد",
+                                    self._transport_error() or "ارتباط با ماژول راهبند قطع است",
+                                    code="barrier")
+            else:
+                # بوم ساکن است؛ در حالت پله‌ای پالس توقف، حرکت را شروع می‌کند — پس هیچ پالسی نمی‌فرستیم
+                self._last_cmd = {"action": action, "source": source, "ts": round(now, 3),
+                                  "ok": True, "noop": True}
+                self._sync_status_conn()
+            return
+        if action not in ("OPEN", "CLOSE"):
+            return
+        if st in ("unknown", "fault"):
+            if st == "unknown" and self._step_initial_sync and not self.feedback_enabled:
+                st = "closed"   # بدون فیدبک، فرض شروع کار: بوم بسته است (اولین پالس OPEN آن را حرکت می‌دهد)
+            else:
+                self._step_blocked(action, source, now)
+                return
+        if action == "OPEN":
+            if st == "open":
+                self._arm_close(now)   # خودروی بعدی: تایمر بستن از نو (بدون پالس اضافه!)
+                return
+            if st == "opening":
+                return
+            if self._gap_blocked(now):
+                self._pending = (action, source)
+                return
+            if st == "closed":
+                self._step_sequence(1, "opening", action, source, now)
+            elif st == "closing":
+                self._step_sequence(2, "opening", action, source, now,
+                                    detail=f"توقف و بازشدن دوباره — {self._source_fa(source)}")
+        else:  # CLOSE
+            if st in ("closed", "closing"):
+                return
+            if self._gap_blocked(now):
+                self._pending = (action, source)
+                return
+            if st == "open":
+                self._step_sequence(1, "closing", action, source, now)
+            elif st == "opening":
+                self._step_sequence(2, "closing", action, source, now,
+                                    detail=f"توقف و بسته‌شدن — {self._source_fa(source)}")
+
     def _handle_cmd(self, action: str, source: str, now: float) -> None:
         st = self._state
         title = {"OPEN": "بازشدن", "CLOSE": "بستن", "STOP": "توقف"}.get(action, action)
@@ -536,6 +689,9 @@ class BarrierController:
             self.errlog.add("راهبند", f"فرمان {title} «{self.name}» ارسال نشد",
                             "کنترل واقعی فعال نیست — در تنظیمات راهبند گزینهٔ «تأیید پروتکل و سیم‌کشی» را روشن و ذخیره کنید",
                             code="barrier", severity="warn")
+            return
+        if self.step_mode:
+            self._handle_cmd_step(action, source, now)
             return
         if action == "OPEN":
             if st == "open":
@@ -631,9 +787,14 @@ class BarrierController:
             self._deadline = now + self._expected_travel()
             self._close_at = 0.0
         elif st == "unknown":
+            if self.step_mode and not self._step_initial_sync:
+                # حالت پله‌ای: قرمزِ تنها بعد از توقف می‌تواند «ایستاده در میانه» باشد؛
+                # بسته فرضش نمی‌کنیم تا فرمان پله‌ای برعکس عمل نکند (همگام‌سازی با سبز انجام می‌شود).
+                return
             # بعد از توقف دستی، قرمزِ تنها یعنی بسته است (فرض زمانی).
             # اما «خطا» با فیدبک عادی پاک نمی‌شود — فقط فرمان تازه یا رسیدن واقعی به انتها آن را برمی‌دارد.
             self._set_state("closed")
+            self._step_initial_sync = False
             self._reopen_loops = 0
         # opening/closing: منتظر مهلت می‌مانیم
 
@@ -899,7 +1060,8 @@ class BarrierManager:
             keep = {}
             for cfg in desired:
                 sig_new = (cfg["port"], cfg["baud"], tuple(cfg["cameras"]), cfg["feedback"],
-                           common["pulse_ms"], common["close_delay_s"], common["travel_timeout_s"], cfg["name"])
+                           common["pulse_ms"], common["close_delay_s"], common["travel_timeout_s"], cfg["name"],
+                           bool(cfg.get("step", False)))
                 old = self._controllers.get(cfg["id"])
                 if old is not None and old.signature() == sig_new:
                     old.armed = bool(cfg.get("armed", False))   # v1.21.0 — بدون قطع اتصال
