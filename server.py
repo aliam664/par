@@ -46,7 +46,7 @@ from db import DB, seed_demo, STATUS_TEXT
 from error_log import ErrorLog
 from decision import PlateVoter
 from engine import AccessEngine, delivery_bridge
-from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS
+from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
 APP_VERSION = "1.19.0"
@@ -106,6 +106,10 @@ _voters_lock = threading.Lock()
 # v1.22.0: نتیجهٔ تازهٔ هر پلاک در هر نشست (برای جلوگیری از پردازش تکراری خودرو)
 _plate_cache: Dict[str, list] = {}
 _plate_cache_lock = threading.Lock()
+# v1.23.0: ردیابی هر خودروی تصویر برای رأی‌گیری مستقل (بر اساس مکان جعبهٔ پلاک)
+_plate_tracks: Dict[str, list] = {}
+_plate_tracks_lock = threading.Lock()
+_track_seq = 0
 
 
 def get_reader():
@@ -194,10 +198,47 @@ def get_voter(session: str) -> PlateVoter:
 
 
 def reset_session_votes(session: str) -> None:
+    """v1.23.0: همهٔ رأی‌گیرهای نشست (اصلی و هر خودرو) پاک می‌شوند."""
+    prefix = session + "#"
     with _voters_lock:
-        v = _voters.get(session)
-        if v is not None:
-            v.reset()
+        for k in [k for k in _voters if k == session or k.startswith(prefix)]:
+            _voters[k].reset()
+    with _plate_tracks_lock:
+        _plate_tracks.pop(session, None)
+    with _plate_cache_lock:
+        _plate_cache.pop(session, None)
+
+
+def _track_voter_for(session: str, r: PlateResult) -> PlateVoter:
+    """v1.23.0: رأی‌گیر مستقل برای هر خودروی تصویر.
+
+    هر خودرو از روی مکان جعبهٔ پلاکش در فریم‌های پشت‌سرهم دنبال می‌شود تا رأی‌های
+    دو خودروی هم‌زمان با هم قاطی نشود و با تغییر پلاک اصلی (بزرگ‌تر/نزدیک‌تر)
+    شمارش خودروی قبلی از صفر شروع نشود.
+    """
+    box = getattr(r, "plate_box", None)
+    if not box:
+        return get_voter(f"{session}#k{r.canonical}")
+    global _track_seq
+    now = time.time()
+    with _plate_tracks_lock:
+        tracks = [t for t in _plate_tracks.get(session, []) if now - t["ts"] <= 8.0]
+        best = None
+        best_iou = 0.25
+        for t in tracks:
+            iou = _iou(box, t["box"])
+            if iou > best_iou:
+                best, best_iou = t, iou
+        if best is None:
+            _track_seq += 1
+            best = {"id": _track_seq, "box": tuple(int(v) for v in box), "ts": now}
+            tracks.append(best)
+        else:
+            best["box"] = tuple(int(v) for v in box)
+            best["ts"] = now
+        _plate_tracks[session] = tracks[-24:]
+        tid = best["id"]
+    return get_voter(f"{session}#t{tid}")
 
 
 def ensure_dirs() -> None:
@@ -408,19 +449,44 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
                 _r.canonical = ""
                 _r.error = _r.error or "low_plate_confidence"
     detections = [_detection_dict(_r) for _r in results]
+    # v1.23.0: رأی‌گیری مستقل برای هر خودروی تصویر. قبلاً فقط پلاک اصلی با یک
+    # رأی‌گیر مشترک رأی می‌گرفت؛ با دو یا سه خودروی هم‌زمان، رأی‌ها قاطی می‌شد یا
+    # با عوض‌شدن پلاک اصلی شمارش از صفر شروع می‌شد و فقط خودروی اول ثبت می‌شد.
+    per_result: list[tuple[PlateResult, Any, Optional[PlateVoter]]] = []
+    primary_voter: Optional[PlateVoter] = None
+    voter = None
     if single:
         # single-frame mode (uploaded photo): still needs a complete, confident,
         # grammar-valid read, but no cross-frame vote. The event is flagged so the
         # audit log shows it was not multi-frame confirmed.
         voter = PlateVoter(min_agree=1, min_score=float(db.settings().get("min_score", "0.62")))
+        per_result = [(res, None, voter)]
     else:
-        voter = get_voter(session)
+        for _r in results:
+            _rd = None
+            _v = None
+            if _r.canonical and not _r.error:
+                _v = _track_voter_for(session, _r)
+                _rd = _v.add(_r)
+            elif _r is res:
+                _v = get_voter(session)
+                _rd = _v.add(_r)
+            per_result.append((_r, _rd, _v))
+        # پلاکی که همین حالا تأیید شده اولویت تصمیم/نمایش است؛ وگرنه همان پلاک اول
+        for _r, _rd, _v in per_result:
+            if _rd is not None and _rd.status == "confirmed":
+                res, read, primary_voter = _r, _rd, _v
+                break
+        else:
+            res, read, primary_voter = per_result[0]
     if single:
         # one-photo mode: a complete, confident read counts as one agreeing frame
         ok = (not res.error and res.canonical and len(res.chars) == 8
               and res.plate_conf >= 0.45 and all(c.conf >= 0.55 for c in res.chars))
         voter.min_agree = 1
         read = voter.add(res)
+        primary_voter = voter
+        per_result = [(res, read, voter)]
         if ok and read.status != "confirmed":
             from decision import ReadDecision
             d0 = ReadDecision(status="confirmed", key=res.canonical, plate=res.plate,
@@ -429,8 +495,6 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
             read = d0
         elif not ok:
             read.status = "unreadable" if not res.canonical else "pending"
-    else:
-        read = voter.add(res)
     if res.error == "low_plate_confidence" and read.status != "confirmed":
         read.reason = "اطمینان تشخیص پلاک برای این دوربین کافی نیست"
     out: Dict[str, Any] = {
@@ -464,9 +528,14 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
         out["ambiguous"] = read.candidates[:3]
 
     def _extras_for() -> List[Dict[str, Any]]:
-        """v1.22.0: تصمیم برای خودروهای دیگرِ همان تصویر (هر پلاک مستقل رأی‌گیری می‌شود)."""
+        """v1.22.0/1.23.0: تصمیم برای خودروهای دیگرِ همان تصویر.
+
+        رأی هر خودرو در همین فریم (یک بار) در رأی‌گیر مستقل خودش ثبت شده است؛
+        این‌جا فقط تصمیم همان رأی‌ها ساخته می‌شود.
+        """
         extra: List[Dict[str, Any]] = []
-        for _r in results:
+        items = per_result if not single else [(r, None, None) for r in results]
+        for _r, _rd, _v in items:
             if _r is res or not _r.canonical or _r.error:
                 continue
             item: Dict[str, Any] = {
@@ -485,9 +554,8 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
                         _rd = ReadDecision(status="confirmed", key=_r.canonical, plate=_r.plate,
                                            score=_v._score(_r), n_reads=1, reason="قرائت تک‌فریم",
                                            best=_r, candidates=[(_r.canonical, 1, _v._score(_r))])
-                else:
-                    _v = get_voter(f"{session}#{_r.canonical}")
-                    _rd = _v.add(_r)
+                elif _rd is None:
+                    continue
                 item["confirmed"] = _rd.status == "confirmed"
                 if _rd.status == "confirmed":
                     if commit:
@@ -496,7 +564,7 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
                                             camera_id=camera_id)
                         item["decision"] = _dd.to_dict()
                         item["status"] = _dd.status
-                    if not single:
+                    if not single and _v is not None:
                         _v.commit(_rd.key)
             except Exception:
                 pass
@@ -522,8 +590,8 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
                           source="auto", force_direction=force_direction, log=False)
         out["decision"] = d.to_dict()
         out["owner_photo"] = (d.resident or {}).get("photo") if d.status == 1 else None
-        if not single:
-            voter.commit(read.key)      # v1.9.2: the next different plate starts a fresh count
+        if not single and primary_voter is not None:
+            primary_voter.commit(read.key)      # v1.9.2: the next different plate starts a fresh count
         out["extra_plates"] = _extras_for()
         return out
 
@@ -569,8 +637,8 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
         pass          # راهبند هرگز پاسخ تشخیص را نمی‌شکند
     if single:
         out["single_frame"] = True
-    else:
-        voter.commit(read.key)          # v1.9.2: same car keeps counting, a new car starts fresh
+    elif primary_voter is not None:
+        primary_voter.commit(read.key)          # v1.9.2: same car keeps counting, a new car starts fresh
     out["extra_plates"] = _extras_for()
     # v1.9.2 — the vote buffer is NOT cleared here on purpose.
     # It used to be reset after every committed decision, so the very next frame
@@ -1137,7 +1205,7 @@ def stream_frame(body: FrameIn):
 
 @app.post("/api/stream/reset")
 def stream_reset(session: str = Form("default")):
-    get_voter(session).reset()
+    reset_session_votes(session)
     return {"ok": True}
 
 

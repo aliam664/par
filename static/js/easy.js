@@ -1234,6 +1234,7 @@ async function ezBoot() {
   EZAppearance.syncLangBtn();
   $('#ezAppearanceBtn')?.addEventListener('click', () => EZAppearance.open());
   $('#ezHelpBtn')?.addEventListener('click', () => EZAppearance.help());
+  $('#ezAboutBtn')?.addEventListener('click', ezAboutOpen);
   $('#ezLangBtn')?.addEventListener('click', () => EZAppearance.toggleLang());
   $('#ezCopyPlate')?.addEventListener('click', ezCopyLastPlate);
   $('#ezViewCapture')?.addEventListener('click', ezViewLastCapture);
@@ -1259,6 +1260,7 @@ async function ezBoot() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('#ezSndDlg')?.classList.contains('hidden')) ezSndClose();
+    ezAboutClose();
     EZAppearance.close();
     EZAppearance.helpClose();
   });
@@ -1394,6 +1396,7 @@ function ezRelang() {
   ezStatsTick();
   if (ez._tickClock) ez._tickClock();
   if (!$('#ezSndDlg')?.classList.contains('hidden')) ezSndOpen();
+  if (!$('#apAboutDlg')?.classList.contains('hidden')) ezAboutRender();
   if (ez.lastOut) {
     ezHoldClear();
     ez._vsig = ''; ez._rsig = ''; ez._psig = '';
@@ -1401,6 +1404,47 @@ function ezRelang() {
   } else {
     ezVerdict('idle', '◌', tr('در انتظار خودرو'), tr('خودرو را مقابل دوربین نگه دارید'));
   }
+}
+
+/* ───────────────── v1.23.0: پنجرهٔ «درباره ما» (فقط حالت ساده) ───────────────── */
+const EZ_ABOUT_CONTACTS = [
+  { label: 'شماره تماس', value: '09197288155', href: 'tel:09197288155', cls: 'about-ic-phone',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>' },
+  { label: 'تلگرام', value: '@uhm_009', href: 'https://t.me/uhm_009', cls: 'about-ic-tg', target: '_blank',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>' },
+  { label: 'ایمیل', value: 'iliamoj069@gmail.com', href: 'mailto:iliamoj069@gmail.com', cls: 'about-ic-mail',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>' },
+];
+function ezAboutEnsure() {
+  if ($('#apAboutDlg')) return;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<div class="ap-scrim hidden" id="apAboutScrim"></div>
+    <section class="ap-dlg hidden" id="apAboutDlg" role="dialog" aria-modal="true" aria-labelledby="apAboutTitle">
+      <div class="ap-head"><div class="ap-title" id="apAboutTitle"></div>
+        <button class="ap-close" id="apAboutClose" type="button" aria-label="close">✕</button></div>
+      <div id="apAboutBody"></div>
+    </section>`;
+  document.body.appendChild(wrap);
+  $('#apAboutClose').addEventListener('click', ezAboutClose);
+  $('#apAboutScrim').addEventListener('click', ezAboutClose);
+}
+function ezAboutRender() {
+  const title = $('#apAboutTitle'); if (title) title.textContent = tr('درباره ما');
+  const body = $('#apAboutBody'); if (!body) return;
+  body.innerHTML = `<p class="about-lead">${esc(tr('راه‌های ارتباطی:'))}</p>
+    <div class="about-list">${EZ_ABOUT_CONTACTS.map((c) => `<a class="about-row" href="${c.href}"${c.target ? ` target="${c.target}" rel="noopener"` : ''}>
+      <span class="about-ic ${c.cls}" aria-hidden="true">${c.icon}</span>
+      <span class="about-tx"><small>${esc(tr(c.label))}</small><b class="about-val" dir="ltr">${esc(c.value)}</b></span>
+      <span class="about-go" aria-hidden="true">‹</span></a>`).join('')}</div>`;
+}
+function ezAboutOpen() {
+  ezAboutEnsure(); ezAboutRender();
+  $('#apAboutDlg')?.classList.remove('hidden');
+  $('#apAboutScrim')?.classList.remove('hidden');
+}
+function ezAboutClose() {
+  $('#apAboutDlg')?.classList.add('hidden');
+  $('#apAboutScrim')?.classList.add('hidden');
 }
 
 document.addEventListener('DOMContentLoaded', ezBoot);

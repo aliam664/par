@@ -76,6 +76,11 @@ const AP_EN = {
   'ظاهر': 'Appearance',
   'راهنما': 'Help',
   'بستن': 'Close',
+  'درباره ما': 'About Us',
+  'راه‌های ارتباطی:': 'Contact us:',
+  'شماره تماس': 'Phone number',
+  'تلگرام': 'Telegram',
+  'ایمیل': 'Email',
   'ارتباط با سامانه قطع شد — برنامه (پنجرهٔ run.bat) را بررسی کنید؛ تصویر ممکن است ثابت مانده باشد.':
     'Connection to the system lost — check the app window (run.bat); the image may be frozen.',
   'نتیجهٔ تشخیص': 'Recognition result',

@@ -170,18 +170,26 @@ class YOLO26Reader:
                             float(c), int(cl)))
         return out
 
-    def _plate_boxes(self, img: np.ndarray, conf: float, imgsz: int) -> list[_Det]:
-        """همهٔ دتکشن‌های کلاس Plate از مدل ۲ کلاسه (Car / Plate)."""
+    def _detect_objects(self, img: np.ndarray, conf: float, imgsz: int):
+        """همهٔ پلاک‌ها و خودروها در یک اجرای مدل ۲ کلاسه (Car / Plate)."""
         names = self._cars.names
         dets = self._predict(self._cars, img, conf, imgsz)
-        plates = []
+        plates, cars = [], []
         for d in dets:
             nm = str(names.get(d.cls, d.cls)).lower()
             if nm in ("plate", "پلاک", "1"):
                 plates.append(d)
+            elif nm in ("car", "ماشین", "خودرو", "0"):
+                cars.append(d)
         if not plates:   # اگر نام کلاس متفاوت بود، هر کلاسی که plate نیست را رد نکن
-            plates = [d for d in dets if str(names.get(d.cls, "")).lower() not in ("car", "ماشین", "خودرو")]
-        return plates
+            car_ids = {id(c) for c in cars}
+            plates = [d for d in dets if id(d) not in car_ids
+                      and str(names.get(d.cls, "")).lower() not in ("car", "ماشین", "خودرو")]
+        return plates, cars
+
+    def _plate_boxes(self, img: np.ndarray, conf: float, imgsz: int) -> list[_Det]:
+        """همهٔ دتکشن‌های کلاس Plate از مدل ۲ کلاسه (Car / Plate)."""
+        return self._detect_objects(img, conf, imgsz)[0]
 
     # ------------------------------ public API ------------------------------ #
     def read(self, image: np.ndarray, conf: float | None = None) -> PlateResult:
@@ -204,11 +212,29 @@ class YOLO26Reader:
         h_full, w_full = image.shape[:2]
         pconf = self.plan["plate_conf"] if conf is None else conf
 
-        plates = self._plate_boxes(image, pconf, self.plan["cars"])
+        plates, cars = self._detect_objects(image, pconf, self.plan["cars"])
         if not plates and self.plan.get("retry"):
             # تلاش دوم با ابعاد بزرگ‌تر برای پلاک‌های دور/کوچک
             big = max(self.plan["cars"], 640) if self.plan["cars"] < 640 else 640
-            plates = self._plate_boxes(image, pconf, big)
+            plates, cars2 = self._detect_objects(image, pconf, big)
+            cars = cars2 or cars
+        # v1.23.0: برای خودروهایی که پلاکشان در کل تصویر دیده نشد، برش خودرو
+        # جداگانه بررسی می‌شود تا خودروی دوم/سومِ صف هم پلاکش خوانده شود.
+        def _inside_plate(p: _Det, c: _Det) -> bool:
+            return c.x1 <= p.cx <= c.x2 and c.y1 <= ((p.y1 + p.y2) / 2.0) <= c.y2
+        for c in sorted(cars, key=lambda d: -(d.w * d.h))[:8]:
+            if (c.x2 - c.x1) * (c.y2 - c.y1) < 0.015 * h_full * w_full:
+                continue
+            if any(_inside_plate(p, c) for p in plates):
+                continue
+            cx1, cy1 = max(0, int(c.x1)), max(0, int(c.y1))
+            cx2, cy2 = min(w_full, int(c.x2)), min(h_full, int(c.y2))
+            crop = image[cy1:cy2, cx1:cx2]
+            if crop.size == 0:
+                continue
+            for p in self._plate_boxes(crop, pconf, self.plan["cars"]):
+                p.x1 += cx1; p.x2 += cx1; p.y1 += cy1; p.y2 += cy1
+                plates.append(p)
         if not plates:
             return results
 

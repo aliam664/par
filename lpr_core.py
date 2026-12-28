@@ -306,8 +306,8 @@ class PlateReader:
 
         # خودروهایی که از تصویر کامل پلاکشان پیدا نشد: برش خودرو با دقت بیشتر
         frame_area = max(1, h_full * w_full)
-        for vbox, vlabel in vehicles[:6]:
-            if (vbox[2] - vbox[0]) * (vbox[3] - vbox[1]) < 0.04 * frame_area:
+        for vbox, vlabel in vehicles[:10]:
+            if (vbox[2] - vbox[0]) * (vbox[3] - vbox[1]) < 0.015 * frame_area:
                 continue
             if any(_inside(b, vbox) for b, _c, _v, _l in pool):
                 continue

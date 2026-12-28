@@ -151,7 +151,9 @@ class CameraWorker:
         self._last_jpeg: bytes | None = None
         self._last_jpeg_ts = 0.0
         self._session = f"cam-{cam['id']}"
-        self._cooldown_until = 0.0
+        # v1.23.0: خنک‌سازی فقط برای همان پلاک (نه توقف کل دوربین) تا خودروهای
+        # بعدیِ صف هم خوانده و ثبت شوند
+        self._recent_decisions: dict[str, float] = {}
         self._fps_t0 = time.time()
         self._fps_n = 0
         self._cap = None
@@ -311,6 +313,14 @@ class CameraWorker:
                 return []
             return list(self._dets)
 
+    def _recent_decision(self, key: str, now: float, cooldown_s: float) -> bool:
+        """v1.23.0: آیا همین پلاک به‌تازگی تصمیم گرفته شده است؟"""
+        for k in list(self._recent_decisions):
+            if now - self._recent_decisions[k] > max(30.0, cooldown_s * 2):
+                self._recent_decisions.pop(k, None)
+        ts = self._recent_decisions.get(key)
+        return bool(ts is not None and (now - ts) < cooldown_s)
+
     # ------------------------------ loop ------------------------------- #
     def _run(self, stop_ev):
         cam = self.db.camera(int(self.cam["id"])) or self.cam
@@ -397,12 +407,6 @@ class CameraWorker:
                 t_an0 = time.time()
                 self._encode_preview(frame)
 
-                # ---- cooldown: preview only, but never busy-spin ----
-                if time.time() < self._cooldown_until:
-                    self.set_detections([])
-                    next_due = t_an0 + 0.2
-                    continue
-
                 # ---- cheap quality gate (rate-limited like the analysis itself) ----
                 try:
                     good, why = frame_quality(frame)
@@ -447,25 +451,52 @@ class CameraWorker:
                     self.status.analysis_fps = self._ana_n / max(0.1, t_an0 - self._ana_t0)
                     self._ana_t0, self._ana_n = t_an0, 0
                 read = out.get("read") or {}
+                cooldown_s = float(cam.get("cooldown_s") or 6)
+                now = time.time()
+                # v1.23.0: هر خودروی تازهٔ همین فریم (اصلی یا اضافه) — خنک‌سازی فقط
+                # برای همان پلاک است، پس دوربین برای خودروی دوم/سومِ صف قفل نمی‌شود.
+                fresh: list[tuple[str, dict]] = []
                 if read.get("status") == "confirmed" and out.get("decision"):
-                    # attach a snapshot to this event only (one file per car, not per second)
+                    dec = out["decision"]
+                    key = str(dec.get("key") or read.get("key") or out.get("canonical") or "")
+                    if key and not self._recent_decision(key, now, cooldown_s):
+                        fresh.append((key, dec))
+                for ex in out.get("extra_plates") or []:
+                    if not isinstance(ex, dict) or not ex.get("confirmed"):
+                        continue
+                    dec = ex.get("decision")
+                    if not dec:
+                        continue
+                    key = str(dec.get("key") or ex.get("canonical") or "")
+                    if key and not self._recent_decision(key, now, cooldown_s):
+                        fresh.append((key, dec))
+                if fresh:
+                    # یک عکس برای همهٔ خودروهای همین فریم؛ هر رویداد تصویر خودش را می‌گیرد
+                    snap = None
                     try:
                         snap = self.save_snapshot(frame, f"cam{self.cam['id']}")
-                        if snap and out.get("decision") is not None:
-                            self._link_frame(out, snap)
                     except Exception:
-                        pass
+                        snap = None
+                    for key, dec in fresh:
+                        self._recent_decisions[key] = now
+                        if snap:
+                            try:
+                                self._link_frame({"decision": dec, "read": {"key": key}}, snap)
+                            except Exception:
+                                pass
+                    pk, pd = fresh[0]
                     self.status.last_decision = {
-                        "ts": time.time(), "plate": out.get("plate"),
-                        "key": read.get("key"), "decision": out["decision"],
+                        "ts": now, "plate": pd.get("plate") or out.get("plate"),
+                        "key": pk, "decision": pd,
                     }
                     if self.on_decision:
-                        try:
-                            self.on_decision(out)
-                        except Exception:
-                            pass
-                    self._cooldown_until = time.time() + float(cam.get("cooldown_s") or 6)
-                    self.db.reset_session(self._session)
+                        for key, dec in fresh:
+                            try:
+                                self.on_decision({"decision": dec, "read": {"status": "confirmed", "key": key},
+                                                  "plate": dec.get("plate"), "canonical": key,
+                                                  "camera_id": int(self.cam["id"])})
+                            except Exception:
+                                pass
                 # فاصلهٔ تحلیل تطبیقی: دست‌کم interval کاربر، و دست‌کم زمان واقعی پردازش —
                 # دوربین کند دیگر با درخواست‌های بی‌وقفه پردازشگر را خفه نمی‌کند
                 _gap = interval if not self._pipe_ema else max(interval, self._pipe_ema * 1.15)

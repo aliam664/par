@@ -97,6 +97,7 @@ function simpleHelpModal() {
 const TITLES = {
   scan: 'تردد و تشخیص', cameras: 'دوربین‌ها', residents: 'ساکنان و خودروها',
   log: 'سوابق تردد', sounds: 'صداها', settings: 'تنظیمات', errors: 'خطاهای سامانه',
+  about: 'درباره ما',
 };
 
 function switchView(name) {

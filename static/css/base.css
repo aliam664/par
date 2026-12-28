@@ -293,3 +293,23 @@ input[type=file]::file-selector-button:hover { background: var(--surface-3); bor
 .frame-lightbox { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center;
   background: rgba(3, 5, 10, .88); cursor: zoom-out; padding: 20px; animation: pop .22s var(--ease) both; }
 .frame-lightbox img { max-width: 100%; max-height: 100%; border-radius: 16px; border: 1px solid var(--line-2); box-shadow: var(--shadow-2); }
+
+/* ═══════════════ v1.23.0: صفحه/پنجرهٔ «درباره ما» (مشترک حالت ساده و کامل) ═══════════════ */
+.about-card { max-width: 620px; }
+.about-lead { margin: 4px 0 14px; color: var(--txt-2); font-size: .92rem; }
+.about-list { display: flex; flex-direction: column; gap: 10px; }
+.about-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r);
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--txt);
+  transition: border-color var(--t-fast, .16s), background var(--t-fast, .16s), transform var(--t-fast, .16s); }
+.about-row:hover, .about-row:focus-visible { border-color: var(--brand); background: var(--surface-3, rgba(108, 140, 255, .12));
+  outline: none; transform: translateY(-1px); }
+.about-ic { width: 42px; height: 42px; flex: none; border-radius: 13px; display: grid; place-items: center; color: #fff; }
+.about-ic svg { width: 21px; height: 21px; }
+.about-ic-phone { background: linear-gradient(135deg, #34d399, #10b981); }
+.about-ic-tg { background: linear-gradient(135deg, #38bdf8, #2563eb); }
+.about-ic-mail { background: linear-gradient(135deg, #fb7185, #e11d48); }
+.about-tx { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; line-height: 1.5; }
+.about-tx small { color: var(--muted); font-size: .78rem; }
+.about-val { font-size: 1rem; font-weight: 800; color: var(--txt); letter-spacing: .01em; overflow-wrap: anywhere; }
+.about-go { flex: none; color: var(--muted); font-size: 1.1rem; }
+.about-row:hover .about-go { color: var(--brand); }
