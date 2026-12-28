@@ -14,7 +14,7 @@ open-barrier-button.py — ساده‌ترین برنامهٔ بازکردن ر�
   2) کتابخانهٔ pyserial روی کامپیوتر نصب باشد:  pip install pyserial
 
 اجرا:  python open-barrier-button.py
-شمارهٔ COM را در کادر بالای پنجره بنویس (پیش‌فرض COM5).
+پورت آردوینو معمولاً خودش پیدا می‌شود؛ اگر نشد، از فهرست بالای پنجره انتخابش کن.
 """
 
 import time
@@ -26,6 +26,30 @@ PULSE_MS = 700       # مدت پالس رله (میلی‌ثانیه)؛ اگر �
 COMMAND = "STEP"     # در حالت پله‌ای: STEP — اگر فریمور معمولی (OPEN/CLOSE جدا) است: OPEN
 
 _ser = None          # اتصال سریال نگه‌داشته‌شده بین کلیک‌ها
+
+
+def find_ports():
+    """فهرست پورت‌های سریال کامپیوتر را می‌دهد؛ آردوینو/USB اول فهرست می‌آید."""
+    try:
+        from serial.tools import list_ports
+        ports = list(list_ports.comports())
+    except Exception:
+        return []
+    keys = ("arduino", "ch340", "ch341", "usb serial", "usb-serial", "wch",
+            "ftdi", "cp210", "silabs", "prolific", "atmel", "atmega")
+
+    def score(p):
+        blob = " ".join(str(getattr(p, a, "") or "") for a in
+                        ("description", "manufacturer", "product", "hwid")).lower()
+        return (0 if any(k in blob for k in keys) else 1, str(getattr(p, "device", "")))
+
+    return [p.device for p in sorted(ports, key=score) if getattr(p, "device", "")]
+
+
+def best_port():
+    """احتمالاً پورت آردوینو: اولین پورت USB پیدا شده، وگرنه مقدار ثابت بالای فایل."""
+    ports = find_ports()
+    return ports[0] if ports else PORT
 
 
 def get_serial(port):
@@ -71,14 +95,17 @@ def send_open(port=PORT):
 
 def main():
     import tkinter as tk
+    from tkinter import ttk
 
     win = tk.Tk()
     win.title("باز کردن راهبند")
     win.geometry("340x210")
 
-    tk.Label(win, text="پورت سریال آردوینو:", anchor="w").pack(fill="x", padx=16, pady=(14, 2))
-    port_var = tk.StringVar(value=PORT)
-    tk.Entry(win, textvariable=port_var, font=("Consolas", 13)).pack(fill="x", padx=16)
+    tk.Label(win, text="پورت سریال آردوینو (معمولاً خودکار پیدا می‌شود):",
+             anchor="w").pack(fill="x", padx=16, pady=(14, 2))
+    port_var = tk.StringVar(value=best_port())
+    ttk.Combobox(win, textvariable=port_var, values=find_ports() or [PORT],
+                 font=("Consolas", 13)).pack(fill="x", padx=16)
 
     status = tk.Label(win, text="آماده است — دکمه را بزنید", fg="#555555",
                       wraplength=300, justify="center")
