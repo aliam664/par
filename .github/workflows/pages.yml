@@ -1,0 +1,56 @@
+# انتشار خودکار سایت نمونهٔ راهبند روی GitHub Pages
+# -----------------------------------------------
+# با هر Push به شاخهٔ main (و فعلاً شاخهٔ arena/528f799d-par)،
+# فایل demo/barrier-dashboard-demo.html به‌عنوان صفحهٔ اصلی سایت
+# در https://aliam664.github.io/par/ منتشر می‌شود.
+# برای به‌روزکردن سایت کافی است همین فایل را در گیت‌هاب ویرایش و Push کنید.
+
+name: Deploy Barrier Demo to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - arena/528f799d-par
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Build static site (demo as index)
+        run: |
+          mkdir -p _site
+          cp demo/barrier-dashboard-demo.html _site/index.html
+          ls -lh _site
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

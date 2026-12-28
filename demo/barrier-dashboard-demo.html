@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#070a12">
+<title>نمونه نمایشی داشبورد راهبند — پارکینگ هوشمند</title>
+<style>
+  :root{
+    --bg:#070a12; --bg2:#0b1020; --panel:#0d1424; --panel2:#121b30;
+    --line:rgba(255,255,255,.10); --txt:#e8eef8; --muted:#94a6c2; --faint:#5f7191;
+    --ok:#2ecc71; --bad:#ff5c6c; --warn:#ffb020; --brand:#3b82f6; --brand2:#2563eb;
+    --radius:16px; --shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:Tahoma,"Segoe UI",system-ui,sans-serif; color:var(--txt);
+    background:
+      radial-gradient(900px 500px at 85% -10%, rgba(59,130,246,.18), transparent 60%),
+      radial-gradient(700px 420px at 0% 110%, rgba(46,204,113,.10), transparent 55%),
+      linear-gradient(180deg,var(--bg),var(--bg2));
+    min-height:100vh;
+  }
+  .app{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
+  /* ── سایدبار ── */
+  .sidebar{
+    background:linear-gradient(180deg,#0a0f1c,#080d18); border-inline-end:1px solid var(--line);
+    padding:18px 14px; display:flex; flex-direction:column; gap:6px; position:sticky; top:0; height:100vh;
+  }
+  .brand{display:flex;align-items:center;gap:10px;padding:4px 6px 14px;border-bottom:1px solid var(--line);margin-bottom:10px}
+  .logo{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;font-weight:800;color:#fff;
+    background:linear-gradient(135deg,var(--brand),var(--brand2)); box-shadow:0 8px 18px rgba(37,99,235,.4)}
+  .brand b{font-size:15px;display:block}
+  .brand small{color:var(--muted);font-size:12px}
+  .nav-btn{
+    display:flex;align-items:center;gap:10px;width:100%;text-align:right;background:transparent;border:1px solid transparent;
+    color:var(--muted);font:inherit;font-size:14px;padding:10px 12px;border-radius:12px;cursor:pointer;
+  }
+  .nav-btn:hover{background:rgba(255,255,255,.05);color:var(--txt)}
+  .nav-btn.active{background:linear-gradient(135deg,rgba(59,130,246,.22),rgba(37,99,235,.10));color:#fff;border-color:rgba(59,130,246,.35)}
+  .side-foot{margin-top:auto;border-top:1px solid var(--line);padding-top:12px;color:var(--muted);font-size:12px;line-height:1.9}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--warn);margin-inline-end:6px;box-shadow:0 0 0 4px rgba(255,176,32,.15)}
+  .demo-badge{display:inline-block;background:rgba(255,176,32,.14);color:#ffcf7a;border:1px solid rgba(255,176,32,.4);
+    border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+  /* ── بدنه ── */
+  .main{padding:18px 20px 28px;min-width:0}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+  .topbar h1{font-size:20px;margin:0}
+  .topbar .sub{color:var(--muted);font-size:13px;margin-top:4px}
+  .pill{display:inline-flex;align-items:center;gap:7px;background:rgba(46,204,113,.12);color:#7ee2a8;border:1px solid rgba(46,204,113,.35);
+    border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700}
+  .pill i{width:8px;height:8px;border-radius:50%;background:var(--ok);animation:pulse 1.6s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .clock{color:var(--muted);font-size:13px;direction:ltr}
+  .banner{
+    display:flex;gap:10px;align-items:center;background:rgba(255,176,32,.10);border:1px dashed rgba(255,176,32,.45);
+    color:#ffd88a;border-radius:14px;padding:10px 16px;font-size:13px;margin-bottom:16px;line-height:1.8;
+  }
+  .grid{display:grid;grid-template-columns:1.35fr .9fr;gap:16px;align-items:start}
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
+  .card h2{margin:0 0 4px;font-size:16px}
+  .card .hint{color:var(--muted);font-size:12.5px;line-height:1.8}
+  .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .scene{border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#0b1020}
+  .scene svg{display:block;width:100%;height:auto}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .badge{display:inline-flex;align-items:center;gap:7px;border-radius:999px;padding:6px 13px;font-size:13px;font-weight:700;border:1px solid var(--line);background:rgba(255,255,255,.04)}
+  .badge .d{width:9px;height:9px;border-radius:50%;background:var(--faint)}
+  .badge.closed .d{background:#94a6c2}.badge.open .d{background:var(--ok)}
+  .badge.moving .d{background:var(--warn)}.badge.stopped .d{background:var(--bad)}
+  .chip{display:none;margin-top:10px;background:rgba(255,176,32,.12);border:1px solid rgba(255,176,32,.4);color:#ffd88a;
+    border-radius:12px;padding:8px 14px;font-size:13px;font-weight:700}
+  .chip.show{display:block}
+  .ctl-row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+  button{font:inherit;cursor:pointer}
+  .btn{border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--txt);border-radius:12px;padding:9px 18px;font-size:14px;font-weight:700}
+  .btn:hover{background:rgba(255,255,255,.10)}
+  .btn.primary{background:linear-gradient(135deg,#2ea85c,#1f8a48);border-color:transparent;color:#fff}
+  .btn.danger{background:rgba(255,92,108,.12);border-color:rgba(255,92,108,.45);color:#ff9aa4}
+  .btn.brand{background:linear-gradient(135deg,var(--brand),var(--brand2));border-color:transparent;color:#fff}
+  .btn.sm{padding:7px 13px;font-size:13px;border-radius:10px}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .sep{width:1px;background:var(--line);margin:2px 2px;align-self:stretch}
+  .plate{
+    display:none;margin-top:12px;border-radius:14px;padding:12px 14px;border:1px solid var(--line);background:rgba(255,255,255,.03);
+  }
+  .plate.show{display:block}
+  .plate .num{font-size:22px;font-weight:800;letter-spacing:1px;direction:rtl}
+  .plate .row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px;color:var(--muted)}
+  .plate.ok{border-color:rgba(46,204,113,.5);background:rgba(46,204,113,.08)}
+  .plate.bad{border-color:rgba(255,92,108,.5);background:rgba(255,92,108,.08)}
+  .plate.warnp{border-color:rgba(255,176,32,.55);background:rgba(255,176,32,.08)}
+  .tag{font-weight:800;border-radius:999px;padding:3px 12px;font-size:12px}
+  .tag.ok{background:var(--ok);color:#052e17}.tag.bad{background:var(--bad);color:#3d060c}.tag.warnp{background:var(--warn);color:#3a2400}
+  .log{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;display:flex;flex-direction:column;gap:7px}
+  .log li{font-size:13px;color:var(--muted);background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:10px;padding:7px 11px;line-height:1.7}
+  .log li b{color:var(--faint);font-weight:400;direction:ltr;display:inline-block;margin-inline-end:6px;font-size:11.5px}
+  /* ── تنظیمات ── */
+  .settings{margin-top:16px}
+  .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:10px}
+  .field label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+  .field input,.field select{
+    width:100%;background:#0a0f1e;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit;font-size:14px;
+  }
+  .field .hint{font-size:11.5px;margin-top:5px}
+  .chk{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:9px 12px;font-size:13.5px;cursor:pointer}
+  .chk input{width:17px;height:17px;accent-color:var(--brand)}
+  .barrier-row{margin-top:14px;border:1px solid rgba(59,130,246,.35);background:rgba(59,130,246,.06);border-radius:14px;padding:14px}
+  .barrier-row .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  .idx{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;background:linear-gradient(135deg,var(--brand),var(--brand2));font-weight:800;font-size:14px}
+  .toast{
+    position:fixed;bottom:20px;inset-inline-start:50%;transform:translateX(50%) translateY(20px);opacity:0;pointer-events:none;
+    transition:.25s;background:#101a2e;border:1px solid var(--line);color:var(--txt);border-radius:14px;padding:11px 20px;font-size:14px;box-shadow:var(--shadow);z-index:50;max-width:92vw;text-align:center;
+  }
+  .toast.show{opacity:1;transform:translateX(50%) translateY(0)}
+  .toast.err{border-color:rgba(255,92,108,.6);color:#ffb3ba}
+  .toast.okt{border-color:rgba(46,204,113,.55);color:#9be8bb}
+  @media (max-width:980px){ .grid{grid-template-columns:1fr} }
+  @media (max-width:760px){
+    .app{grid-template-columns:1fr}
+    .sidebar{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center}
+    .side-foot{display:none}
+    .main{padding:14px 12px 24px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ══════════ سایدبار ══════════ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">پ</div>
+      <div><b>پارکینگ هوشمند</b><small>مجتمع مسکونی</small></div>
+    </div>
+    <button class="nav-btn active" type="button">◎&ensp;تردد و تشخیص</button>
+    <button class="nav-btn" type="button" onclick="document.getElementById('settingsCard').scrollIntoView({behavior:'smooth'})">▤&ensp;دوربین‌ها</button>
+    <button class="nav-btn" type="button" onclick="document.getElementById('settingsCard').scrollIntoView({behavior:'smooth'})">⚙&ensp;تنظیمات راهبند</button>
+    <button class="nav-btn" type="button" onclick="document.getElementById('logCard').scrollIntoView({behavior:'smooth'})">≡&ensp;رویدادهای نمایشی</button>
+    <div class="side-foot">
+      <span class="dot"></span>حالت نمایشی — بدون اتصال واقعی<br>
+      <span class="demo-badge">فقط برای دیدن طراحی</span>
+    </div>
+  </aside>
+
+  <!-- ══════════ بدنه ══════════ -->
+  <main class="main">
+    <div class="topbar">
+      <div>
+        <h1>داشبورد راهبند ساختمان</h1>
+        <div class="sub">باز و بسته‌شدن خودکار بوم با تشخیص پلاک — همان طراحی سیستم اصلی، به‌صورت نمونهٔ نمایشی</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="clock" id="clock">--:--:--</span>
+        <span class="pill"><i></i>نمایشی — آفلاین</span>
+      </div>
+    </div>
+
+    <div class="banner">⚠️ این صفحه فقط یک **نمونهٔ ظاهری (ماکت)** است: به هیچ دوربین، آردیونو یا راهبند واقعی وصل نیست و چیزی را ذخیره نمی‌کند؛ فقط برای دیدن شکل طراحی و گردش کار است.</div>
+
+    <div class="grid">
+      <!-- صحنه + پلاک -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>دوربین ورودی — نمای زندهٔ فرضی</h2>
+            <div class="hint">ماشین از راست وارد می‌شود، پلاک خوانده می‌شود و بوم خودکار باز می‌شود.</div>
+          </div>
+          <span class="demo-badge">دوربین نمایشی</span>
+        </div>
+
+        <div class="scene">
+          <svg viewBox="0 0 720 320" role="img" aria-label="صحنهٔ نمایشی راهبند و ماشین">
+            <defs>
+              <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#16233d"/><stop offset="1" stop-color="#0b1020"/>
+              </linearGradient>
+            </defs>
+            <rect width="720" height="320" fill="url(#sky)"/>
+            <g fill="#1b2a47" opacity=".85">
+              <rect x="18" y="96" width="86" height="150" rx="6"/>
+              <rect x="118" y="126" width="64" height="120" rx="6"/>
+              <rect x="580" y="110" width="110" height="136" rx="6"/>
+            </g>
+            <g fill="#ffd88a" opacity=".55">
+              <rect x="34" y="118" width="16" height="12" rx="2"/><rect x="62" y="118" width="16" height="12" rx="2"/>
+              <rect x="34" y="150" width="16" height="12" rx="2"/><rect x="62" y="182" width="16" height="12" rx="2"/>
+              <rect x="606" y="134" width="18" height="13" rx="2"/><rect x="640" y="134" width="18" height="13" rx="2"/>
+              <rect x="606" y="168" width="18" height="13" rx="2"/><rect x="640" y="200" width="18" height="13" rx="2"/>
+            </g>
+            <polygon points="0,252 720,236 720,320 0,320" fill="#1c2942"/>
+            <g fill="#e8eef8" opacity=".75">
+              <rect x="30" y="278" width="52" height="6" rx="3"/><rect x="140" y="274" width="52" height="6" rx="3"/>
+              <rect x="250" y="270" width="52" height="6" rx="3"/><rect x="360" y="266" width="52" height="6" rx="3"/>
+              <rect x="470" y="262" width="52" height="6" rx="3"/><rect x="580" y="258" width="52" height="6" rx="3"/>
+            </g>
+            <!-- پایهٔ نگهدارندهٔ سرِ بوم -->
+            <rect x="180" y="208" width="10" height="46" rx="3" fill="#334155"/>
+            <!-- ماشین (ابتدا مخفی) -->
+            <g id="carG" opacity="0" transform="translate(760,0)">
+              <rect x="0" y="228" width="124" height="36" rx="12" fill="#3b82f6"/>
+              <rect x="26" y="206" width="66" height="28" rx="10" fill="#2563eb"/>
+              <rect x="34" y="212" width="22" height="15" rx="4" fill="#bfdbfe"/>
+              <rect x="62" y="212" width="22" height="15" rx="4" fill="#bfdbfe"/>
+              <rect x="-2" y="238" width="10" height="9" rx="3" fill="#fde68a"/>
+              <circle cx="28" cy="264" r="12" fill="#0f172a"/><circle cx="28" cy="264" r="5" fill="#94a3b8"/>
+              <circle cx="96" cy="264" r="12" fill="#0f172a"/><circle cx="96" cy="264" r="5" fill="#94a3b8"/>
+            </g>
+            <!-- بوم -->
+            <g id="armG">
+              <rect x="185" y="197" width="285" height="15" rx="7" fill="#f1f5f9"/>
+              <g fill="#e11d48">
+                <polygon points="212,197 230,197 220,212 202,212"/>
+                <polygon points="252,197 270,197 260,212 242,212"/>
+                <polygon points="292,197 310,197 300,212 282,212"/>
+                <polygon points="332,197 350,197 340,212 322,212"/>
+                <polygon points="372,197 390,197 380,212 362,212"/>
+                <polygon points="412,197 430,197 420,212 402,212"/>
+              </g>
+            </g>
+            <!-- بدنهٔ راهبند -->
+            <rect x="438" y="206" width="64" height="58" rx="10" fill="#334155"/>
+            <rect x="438" y="206" width="64" height="16" rx="8" fill="#475569"/>
+            <circle id="warnLight" cx="470" cy="238" r="9" fill="#ff5c6c" stroke="#e2e8f0" stroke-width="2.5"/>
+            <circle cx="470" cy="205" r="14" fill="#0f172a" stroke="#e2e8f0" stroke-width="3"/>
+            <text x="470" y="286" text-anchor="middle" fill="#94a6c2" font-size="12" font-family="Tahoma">راهبند</text>
+          </svg>
+        </div>
+
+        <div class="plate" id="plateCard">
+          <div class="num" id="plateNum">۲۸ ی ۶۸۹ ۲۳</div>
+          <div class="row">
+            <span id="plateStatus" class="tag ok">مجاز</span>
+            <span id="plateOwner">مالک فرضی — ساختمان نمونه</span>
+          </div>
+        </div>
+
+        <div class="badges">
+          <span class="badge closed" id="boomBadge"><span class="d"></span><span id="boomStateTxt">بوم: بسته</span></span>
+          <span class="badge" id="connBadge"><span class="d" style="background:var(--ok)"></span>اتصال راهبند: نمایشی (متصل فرضی)</span>
+          <span class="badge" id="dirBadge"><span class="d" style="background:var(--brand)"></span><span id="dirBadgeTxt">جهت بازشدن: هر دو جهت</span></span>
+        </div>
+        <div class="chip" id="closeChip"></div>
+
+        <div class="ctl-row">
+          <button class="btn primary" id="btnOpen" type="button">باز کردن</button>
+          <button class="btn" id="btnClose" type="button">بستن</button>
+          <button class="btn danger" id="btnStop" type="button">توقف</button>
+          <span class="sep"></span>
+          <button class="btn sm" id="btnReset" type="button">بازنشانی نمونه</button>
+        </div>
+        <div class="hint">این دکمه‌ها در نمونه فقط بومِ تصویر را حرکت می‌دهند؛ به آردیونو واقعی فرمان نمی‌فرستند.</div>
+      </section>
+
+      <!-- شبیه‌سازی پلاک + رویدادها -->
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <section class="card">
+          <h2>شبیه‌سازی خواندن پلاک</h2>
+          <div class="hint">ببین با تنظیمات پایین چه اتفاقی می‌افتد؛ مثلاً جهت را روی «فقط ورود» بگذار و «خروج مجاز» را بزن.</div>
+          <div class="ctl-row">
+            <button class="btn brand" id="simEntry" type="button">ورود — پلاک مجاز</button>
+            <button class="btn brand" id="simExit" type="button">خروج — پلاک مجاز</button>
+            <button class="btn danger" id="simBad" type="button">پلاک غیرمجاز</button>
+          </div>
+          <div class="hint">اگر «اتصال راهبند» یا «تأیید پروتکل» خاموش باشد، بوم باز نمی‌شود؛ دقیقاً مثل نسخهٔ واقعی.</div>
+        </section>
+
+        <section class="card" id="logCard">
+          <h2>رویدادهای نمایشی</h2>
+          <div class="hint">هر اتفاقی که در نمونه می‌افتد این‌جا با ساعت ثبت می‌شود.</div>
+          <ul class="log" id="eventLog" style="margin-top:10px"></ul>
+        </section>
+      </div>
+    </div>
+
+    <!-- ══════════ تنظیمات راهبند (همان بخش سیستم اصلی) ══════════ -->
+    <section class="card settings" id="settingsCard">
+      <div class="card-head">
+        <div>
+          <h2>راهبند — باز و بسته‌شدن خودکار بوم</h2>
+          <div class="hint">همان فیلدهای تنظیمات واقعی سامانه؛ این‌جا فقط ظاهر است و چیزی ذخیره نمی‌شود.</div>
+        </div>
+        <span class="demo-badge">نمونهٔ نمایشی</span>
+      </div>
+
+      <label class="chk" style="margin-top:8px"><input type="checkbox" id="setEnabled" checked> اتصال راهبند فعال باشد</label>
+      <div class="hint" style="margin-top:8px">پس از خواندن پلاک مجاز، بوم راهبندِ متصل به آن دوربین خودکار باز و پس از تأخیر عبور بسته می‌شود.</div>
+
+      <div class="form-grid">
+        <div class="field"><label>مدت پالس فرمان (میلی‌ثانیه)</label><input type="number" id="setPulse" value="700" min="150" max="3000" step="50" dir="ltr"></div>
+        <div class="field">
+          <label>بستن خودکار پس از بازشدن کامل (ثانیه)</label>
+          <select id="setCloseDelay">
+            <option value="0" selected>۰ — فقط با دکمهٔ بستن</option>
+            <option value="5">۵ ثانیه</option>
+            <option value="10">۱۰ ثانیه</option>
+            <option value="15">۱۵ ثانیه</option>
+          </select>
+          <div class="hint">برای نمایش گردش کامل، ۱۰ را انتخاب کن و پلاک مجاز شبیه‌سازی کن.</div>
+        </div>
+        <div class="field"><label>مهلت حرکت بوم (ثانیه)</label><input type="number" id="setTravel" value="25" min="5" max="120" dir="ltr"></div>
+      </div>
+
+      <div class="barrier-row">
+        <div class="head">
+          <span class="idx">۱</span><b>راهبند ۱</b>
+          <span class="demo-badge">حالت پله‌ای (تک‌شستی، رله روی D12)</span>
+          <span class="hint" id="rowSummary">کنترل واقعی: فعال • جهت بازشدن خودکار: هر دو جهت</span>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>نام راهبند</label><input id="setName" value="راهبند ورودی ساختمان"></div>
+          <div class="field">
+            <label>پورت سریال (COM جدا برای هر راهبند)</label>
+            <select id="setPort">
+              <option selected>COM5 — Arduino/USB</option>
+              <option>COM6 — USB-SERIAL CH340</option>
+              <option>SIM — شبیه‌ساز (بدون سخت‌افزار)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>سرعت ارتباط</label>
+            <select id="setBaud"><option>9600</option><option>115200</option></select>
+          </div>
+          <div class="field">
+            <label>جهت بازشدن خودکار</label>
+            <select id="setDir">
+              <option value="both" selected>هر دو جهت (ورود و خروج)</option>
+              <option value="entry">فقط ورود</option>
+              <option value="exit">فقط خروج</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label class="chk"><input type="checkbox" id="setFeedback"> بازخورد فلاشر وصل است</label>
+          <label class="chk"><input type="checkbox" id="setStep" checked> راهبند تک‌شستی (حالت پله‌ای)</label>
+          <label class="chk"><input type="checkbox" id="setArmed" checked> تأیید پروتکل و سیم‌کشی — کنترل واقعی فعال باشد</label>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label>دوربین‌های متصل به این راهبند (بازشدن خودکار فقط برای پلاک مجاز همین دوربین‌ها)</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <label class="chk"><input type="checkbox" id="camEntry" checked> دوربین ورودی ساختمان</label>
+            <label class="chk"><input type="checkbox" id="camExit"> دوربین خروجی</label>
+          </div>
+          <div class="hint">اگر هیچ دوربینی تیک نخورده باشد، بازشدن خودکار انجام نمی‌شود.</div>
+        </div>
+        <div class="ctl-row" style="margin-top:14px">
+          <button class="btn brand" id="btnTestDemo" type="button">تست ارتباط (نمایشی)</button>
+          <button class="btn primary" id="btnSaveDemo" type="button">ذخیره تنظیمات (نمایشی)</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const armG = $("armG"), carG = $("carG"), warnLight = $("warnLight");
+let angle = 0, boomState = "closed", runToken = 0, simToken = 0;
+let closeTimer = null, countInt = null;
+const BOOM_TXT = { closed:"بوم: بسته", opening:"بوم: در حال بازشدن…", open:"بوم: باز", closing:"بوم: در حال بسته‌شدن…", stopped:"بوم: متوقف (نامشخص)" };
+const DIR_FA = { both:"هر دو جهت", entry:"فقط ورود", exit:"فقط خروج" };
+
+function log(msg, kind){
+  const li = document.createElement("li");
+  const t = new Date().toLocaleTimeString("fa-IR");
+  li.innerHTML = "<b>" + t + "</b>" + msg;
+  if (kind === "bad") li.style.borderColor = "rgba(255,92,108,.45)";
+  if (kind === "ok") li.style.borderColor = "rgba(46,204,113,.45)";
+  const ul = $("eventLog"); ul.prepend(li);
+  while (ul.children.length > 14) ul.lastElementChild.remove();
+}
+let toastTimer = null;
+function toast(msg, ok){
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast show " + (ok === false ? "err" : "okt");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 3200);
+}
+function setState(s){
+  boomState = s;
+  $("boomStateTxt").textContent = BOOM_TXT[s] || s;
+  const b = $("boomBadge");
+  b.className = "badge " + (s === "open" ? "open" : s === "closed" ? "closed" : s === "stopped" ? "stopped" : "moving");
+}
+function setLight(c){ warnLight.setAttribute("fill", c); }
+function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+function ease(p){ return p < .5 ? 2*p*p : 1 - Math.pow(-2*p + 2, 2) / 2; }
+function animateAngle(target, dur, token){
+  return new Promise(resolve => {
+    const from = angle, start = performance.now();
+    function frame(now){
+      if (token !== runToken) return resolve(false);
+      const p = Math.min(1, (now - start) / dur);
+      angle = from + (target - from) * ease(p);
+      armG.setAttribute("transform", "rotate(" + angle.toFixed(2) + " 470 205)");
+      if (p < 1) requestAnimationFrame(frame); else resolve(true);
+    }
+    requestAnimationFrame(frame);
+  });
+}
+function moveCar(x, dur, token){
+  return new Promise(resolve => {
+    const m = /translate\((-?[\d.]+)/.exec(carG.getAttribute("transform") || "");
+    const from = m ? parseFloat(m[1]) : 760;
+    if (dur <= 0){ carG.setAttribute("transform", "translate(" + x + ",0)"); return resolve(true); }
+    const start = performance.now();
+    function frame(now){
+      if (token !== simToken) return resolve(false);
+      const p = Math.min(1, (now - start) / dur);
+      const cur = from + (x - from) * ease(p);
+      carG.setAttribute("transform", "translate(" + cur.toFixed(1) + ",0)");
+      if (p < 1) requestAnimationFrame(frame); else resolve(true);
+    }
+    requestAnimationFrame(frame);
+  });
+}
+function clearClose(){
+  if (closeTimer) clearTimeout(closeTimer);
+  if (countInt) clearInterval(countInt);
+  closeTimer = countInt = null;
+  $("closeChip").classList.remove("show");
+}
+function armClose(){
+  const delay = parseInt($("setCloseDelay").value || "0", 10);
+  const chip = $("closeChip");
+  if (!delay){
+    chip.textContent = "بستن خودکار خاموش است (۰) — بوم باز می‌ماند تا دکمهٔ «بستن» زده شود.";
+    chip.classList.add("show");
+    return;
+  }
+  let remain = delay;
+  chip.textContent = "بستن خودکار تا " + remain + " ثانیهٔ دیگر…";
+  chip.classList.add("show");
+  countInt = setInterval(() => {
+    remain -= 1;
+    if (remain > 0) chip.textContent = "بستن خودکار تا " + remain + " ثانیهٔ دیگر…";
+  }, 1000);
+  closeTimer = setTimeout(() => { closeBarrier("auto-close"); }, delay * 1000);
+}
+async function openBarrier(sourceLabel){
+  if (boomState === "open"){ armClose(); log("خودروی بعدی در حالی که بوم باز است آمد — تایمر بستن از نو چیده شد (پالس اضافه نیست)."); return true; }
+  if (boomState === "opening") return false;
+  clearClose();
+  const token = ++runToken;
+  setState("opening"); setLight("#ffb020");
+  log("فرمان بازشدن صادر شد (" + sourceLabel + ") — بوم در حال حرکت…");
+  const ok = await animateAngle(84, 2200, token);
+  if (!ok || token !== runToken) return false;
+  setState("open"); setLight("#2ecc71");
+  log("بوم کامل باز شد.", "ok");
+  armClose();
+  return true;
+}
+async function closeBarrier(source){
+  if (boomState === "closed") return;
+  clearClose();
+  const token = ++runToken;
+  setState("closing"); setLight("#ffb020");
+  log(source === "auto-close" ? "تأخیر عبور تمام شد — فرمان بستن خودکار صادر شد." : "فرمان بستن صادر شد — بوم در حال حرکت…");
+  const ok = await animateAngle(0, 2200, token);
+  if (!ok || token !== runToken) return;
+  setState("closed"); setLight("#ff5c6c");
+  log("بوم بسته شد.", "ok");
+}
+function stopBarrier(){
+  runToken++; simToken++; clearClose();
+  setState("stopped"); setLight("#ffb020");
+  log("توقف زده شد؛ در حالت پله‌ای وضعیت «نامشخص» می‌شود تا با بازکردن کامل همگام شود.", "bad");
+  toast("توقف نمایشی انجام شد (وضعیت: نامشخص)");
+}
+function manualGate(){
+  if (!$("setEnabled").checked){ toast("اتصال راهبند فعال نیست (نمایشی)", false); log("فرمان رد شد: «اتصال راهبند فعال باشد» خاموش است.", "bad"); return false; }
+  if (!$("setArmed").checked){ toast("کنترل واقعی فعال نیست — تأیید پروتکل لازم است (نمایشی)", false); log("فرمان رد شد: تأیید پروتکل و سیم‌کشی خاموش است.", "bad"); return false; }
+  return true;
+}
+function showPlate(num, owner, cls, tagTxt){
+  const c = $("plateCard");
+  c.className = "plate show " + cls;
+  $("plateNum").textContent = num;
+  $("plateOwner").textContent = owner;
+  const t = $("plateStatus"); t.className = "tag " + cls; t.textContent = tagTxt;
+}
+async function simulate(kind){
+  const my = ++simToken; runToken++; clearClose();
+  const dir = kind === "bad" ? "entry" : kind;
+  const allowed = kind !== "bad";
+  const num = allowed ? "۲۸ ی ۶۸۹ ۲۳" : "۴۵ ب ۹۸۷ ۲۱";
+  carG.setAttribute("opacity", "1");
+  await moveCar(760, 0, my);
+  $("plateCard").className = "plate";
+  log("ماشین وارد کادر دوربین شد (" + (dir === "exit" ? "خروج" : "ورود") + ")…");
+  await moveCar(522, 1000, my);
+  if (my !== simToken) return;
+  showPlate(num, "در حال بررسی…", "warnp", "در حال خوانش");
+  await sleep(650);
+  if (my !== simToken) return;
+  if (!$("setEnabled").checked){
+    showPlate(num, "اتصال راهبند غیرفعال است", "warnp", "بدون فرمان");
+    log("پلاک خوانده شد ولی اتصال راهبند فعال نیست.", "bad"); toast("اتصال راهبند فعال نیست (نمایشی)", false); await retreat(my); return;
+  }
+  const camOk = dir === "exit" ? $("camExit").checked : $("camEntry").checked;
+  if (!camOk){
+    showPlate(num, "دوربین این جهت به راهبند وصل نشده است", "warnp", "دوربین تیک نخورده");
+    log("این دوربین در ردیف راهبند تیک نخورده؛ بازشدن خودکار ندارد.", "bad"); await retreat(my); return;
+  }
+  if (!allowed){
+    showPlate(num, "ساکن ثبت‌شده نیست / بدون مجوز", "bad", "غیرمجاز");
+    log("پلاک غیرمجاز خوانده شد؛ بوم باز نشد.", "bad"); toast("پلاک غیرمجاز — بوم باز نشد (نمایشی)", false); await retreat(my); return;
+  }
+  const want = $("setDir").value;
+  if ((want === "entry" || want === "exit") && dir !== want){
+    showPlate(num, "جهت مخالفِ تنظیم‌شدهٔ راهبند (" + DIR_FA[want] + ")", "warnp", "جهت نامطابق");
+    log("پلاک مجاز بود ولی جهت " + (dir === "exit" ? "خروج" : "ورود") + " با تنظیم راهبند (" + DIR_FA[want] + ") نمی‌خواند.", "bad");
+    await retreat(my); return;
+  }
+  if (!$("setArmed").checked){
+    showPlate(num, "کنترل واقعی فعال نیست (تأیید پروتکل لازم است)", "warnp", "مسدود");
+    log("پلاک مجاز بود ولی تأیید پروتکل خاموش است؛ فرمانی ارسال نشد.", "bad"); toast("تأیید پروتکل خاموش است (نمایشی)", false); await retreat(my); return;
+  }
+  showPlate(num, "ساکن نمونه — مجاز به تردد", "ok", "مجاز ✓");
+  log("پلاک مجاز " + num + " خوانده شد؛ فرمان بازشدن خودکار صادر شد.", "ok");
+  const opened = await openBarrier("پلاک مجاز");
+  if (!opened || my !== simToken) return;
+  await moveCar(-175, 1700, my);
+  if (my !== simToken) return;
+  carG.setAttribute("opacity", "0");
+  log("خودرو عبور کرد و از کادر خارج شد.");
+}
+async function retreat(my){
+  await sleep(650);
+  if (my !== simToken) return;
+  await moveCar(760, 900, my);
+  if (my !== simToken) return;
+  carG.setAttribute("opacity", "0");
+  $("plateCard").className = "plate";
+  log("ماشین برگشت/خارج شد؛ بوم بسته ماند.");
+}
+function refreshSummary(){
+  const dirTxt = DIR_FA[$("setDir").value] || "هر دو جهت";
+  $("dirBadgeTxt").textContent = "جهت بازشدن: " + dirTxt;
+  $("rowSummary").textContent = "کنترل واقعی: " + ($("setArmed").checked ? "فعال" : "غیرفعال") +
+    " • جهت بازشدن خودکار: " + dirTxt + " • بستن خودکار: " +
+    (parseInt($("setCloseDelay").value || "0", 10) ? $("setCloseDelay").value + " ثانیه" : "خاموش (۰)");
+}
+$("btnOpen").addEventListener("click", () => { if (manualGate()) openBarrier("دکمه دستی"); });
+$("btnClose").addEventListener("click", () => { if (manualGate()) closeBarrier("manual"); });
+$("btnStop").addEventListener("click", stopBarrier);
+$("simEntry").addEventListener("click", () => simulate("entry"));
+$("simExit").addEventListener("click", () => simulate("exit"));
+$("simBad").addEventListener("click", () => simulate("bad"));
+$("btnReset").addEventListener("click", () => {
+  runToken++; simToken++; clearClose(); angle = 0;
+  armG.setAttribute("transform", "rotate(0 470 205)");
+  carG.setAttribute("opacity", "0"); carG.setAttribute("transform", "translate(760,0)");
+  $("plateCard").className = "plate"; setState("closed"); setLight("#ff5c6c");
+  log("نمونه بازنشانی شد — بوم بسته، ماشین خارج از کادر.");
+  toast("نمونه بازنشانی شد");
+});
+$("btnTestDemo").addEventListener("click", () => {
+  log("تست ارتباط نمایشی: PING ارسال شد ← PONG دریافت شد (شبیه‌سازی).", "ok");
+  toast("تست ارتباط نمایشی موفق بود (PONG فرضی)");
+});
+$("btnSaveDemo").addEventListener("click", () => {
+  refreshSummary();
+  log("تنظیمات نمایشی ذخیره شد (فقط برای همین صفحه معتبر است).", "ok");
+  toast("تنظیمات نمایشی ذخیره شد", true);
+});
+["setDir","setCloseDelay","setArmed","setEnabled","setFeedback","setStep"].forEach((id) => {
+  $(id).addEventListener("change", refreshSummary);
+});
+function tickClock(){ $("clock").textContent = new Date().toLocaleTimeString("fa-IR"); }
+setInterval(tickClock, 1000); tickClock();
+setState("closed"); setLight("#ff5c6c"); refreshSummary();
+log("نمونهٔ نمایشی داشبورد راهبند آماده است — هیچ اتصال واقعی در کار نیست.");
+log("یک دکمهٔ «ورود — پلاک مجاز» را بزن تا چرخهٔ کامل را ببینی.");
+</script>
+</body>
+</html>
