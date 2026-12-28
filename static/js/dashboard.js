@@ -1429,10 +1429,11 @@ async function saveSettings() {
   } catch (e) { toast(e.message, 'err'); }
 }
 
-/* ───────────────────────────── راهبند (v1.16.0) ───────────────────────────── */
-const BSTATE_FA = { open: 'باز', closed: 'بسته', opening: 'در حال بازشدن',
-  closing: 'در حال بسته‌شدن', unknown: 'نامشخص', fault: 'خطا' };
+/* ───────────────────────────── راهبند (v1.21.0: مدیریت دو راهبند مستقل) ───────────────────────────── */
+const BSTATE_FA = { open: 'باز', closed: 'بسته — آماده به کار', opening: 'در حال حرکت (بازشدن)',
+  closing: 'در حال حرکت (بستن)', unknown: 'نامشخص', fault: 'خطا' };
 let _barrierCams = null;
+let _barrierPorts = [];
 let _barrierTimer = null;
 
 async function loadBarrierCams() {
@@ -1441,52 +1442,129 @@ async function loadBarrierCams() {
   return _barrierCams;
 }
 
-function barrierRowHtml(b) {
+function barrierDefaults() {
+  return [
+    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false },
+    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false },
+  ];
+}
+
+function barrierPortSelectHtml(cur) {
+  const norm = String(cur || '').trim();
+  const isSim = norm.toUpperCase() === 'SIM';
+  const found = (_barrierPorts || []).some((p) => p.port === norm);
+  const manual = !!norm && !isSim && !found;
+  let opts = '<option value="">— بدون پورت (غیرفعال) —</option>';
+  opts += `<option value="SIM"${isSim ? ' selected' : ''}>SIM — شبیه‌ساز (بدون سخت‌افزار)</option>`;
+  (_barrierPorts || []).forEach((p) => {
+    const tag = p.is_arduino ? 'Arduino/USB' : (p.is_usb ? 'USB' : 'سریال');
+    opts += `<option value="${esc(p.port)}"${norm === p.port ? ' selected' : ''}>${esc(p.port)} — ${esc(p.label || p.description || '')} [${tag}]</option>`;
+  });
+  if (manual) opts += `<option value="${esc(norm)}" selected>${esc(norm)} (ذخیره‌شده)</option>`;
+  opts += `<option value="__manual__"${manual ? ' selected' : ''}>ورود دستی شمارهٔ COM…</option>`;
+  return opts;
+}
+
+function barrierRowHtml(b, i) {
   const baudOpts = [9600, 19200, 38400, 57600, 115200].map((v) =>
     `<option value="${v}"${Number(b.baud || 115200) === v ? ' selected' : ''}>${fa(v)}</option>`).join('');
   const camChks = (_barrierCams || []).map((c) =>
     `<label class="chk"><input type="checkbox" class="b-cam" value="${c.id}"${(b.cameras || []).includes(c.id) ? ' checked' : ''}> ${esc(c.name || '')}</label>`).join('')
     || '<span class="hint">دوربینی ثبت نشده است</span>';
-  return `<div class="barrier-row" data-bid="${esc(b.id || '')}">
+  const curPort = String(b.port || '');
+  const manualSel = !!curPort && curPort.toUpperCase() !== 'SIM'
+    && !(_barrierPorts || []).some((p) => p.port === curPort);
+  const name = b.name || ('راهبند ' + (i + 1));
+  return `<div class="barrier-row barrier-card" data-bid="${esc(b.id || '')}" data-state="unknown">
+    <div class="barrier-head">
+      <span class="barrier-idx">${fa(i + 1)}</span>
+      <b class="b-title">${esc(name)}</b>
+      <span class="barrier-badge b-link" data-state="off">ذخیره نشده</span>
+      <span class="barrier-badge b-state" data-state="unknown">نامشخص</span>
+      <span class="hint b-armed-state"></span>
+    </div>
+    <div class="barrier-live">
+      <span class="b-lastok hint"></span>
+      <span class="b-err hint"></span>
+    </div>
     <div class="form-grid">
-      <div><label>نام راهبند</label><input class="b-name" type="text" value="${esc(b.name || '')}"></div>
-      <div><label>پورت سریال (COM5 یا SIM)</label><input class="b-port" type="text" dir="ltr" list="barrierPortList" value="${esc(b.port || '')}" placeholder="COM5"><div class="hint">پورت‌های موجود این کامپیوتر در فهرست پیشنهاد می‌شوند.</div></div>
+      <div><label>نام راهبند</label><input class="b-name" type="text" value="${esc(name)}"></div>
+      <div><label>پورت سریال (COM جدا برای هر راهبند)</label>
+        <select class="b-port-sel">${barrierPortSelectHtml(curPort)}</select>
+        <input class="b-port" type="text" dir="ltr" value="${manualSel ? esc(curPort) : ''}" placeholder="COM5"${manualSel ? '' : ' style="display:none"'}>
+        <div class="hint">پورت‌های USB/Arduino این کامپیوتر خودکار شناسایی می‌شوند؛ برای تست بدون سخت‌افزار SIM را انتخاب کنید.</div></div>
       <div><label>سرعت ارتباط</label><select class="b-baud">${baudOpts}</select></div>
       <div><label class="chk"><input type="checkbox" class="b-feedback"${b.feedback === false ? '' : ' checked'}> بازخورد فلاشر وصل است</label>
         <div class="hint">اگر سیم بازخورد (چراغ‌های فلاشر) وصل نیست، تیک را بردارید؛ بوم با زمان‌سنج کنترل می‌شود.</div></div>
-      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند</label><div class="chk-row">${camChks}</div></div>
+      <div style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="b-armed"${b.armed ? ' checked' : ''}> تأیید پروتکل و سیم‌کشی — کنترل واقعی فعال باشد</label>
+        <div class="hint">تا این گزینه روشن و ذخیره نشود، هیچ فرمان باز/بسته/توقفی به برد واقعی ارسال نمی‌شود. اتصال، تست ارتباط و خواندن وضعیت بی‌خطرند و بوم را حرکت نمی‌دهند.</div></div>
+      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (بازشدن خودکار فقط برای پلاک مجاز همین دوربین‌ها)</label><div class="chk-row">${camChks}</div></div>
     </div>
     <div class="toolbar barrier-ctl">
-      <button class="btn sm" type="button" data-bact="open">باز کردن</button>
+      <button class="btn sm" type="button" data-bact="connect">اتصال</button>
+      <button class="btn sm" type="button" data-bact="disconnect">قطع اتصال</button>
+      <button class="btn sm" type="button" data-bact="test">تست ارتباط</button>
+      <span class="barrier-sep"></span>
+      <button class="btn sm primary" type="button" data-bact="open">باز کردن</button>
       <button class="btn sm" type="button" data-bact="close">بستن</button>
       <button class="btn sm danger" type="button" data-bact="stop">توقف</button>
-      <span class="b-status hint"></span>
+      <span class="barrier-sep"></span>
+      <button class="btn sm ghost" type="button" data-brefresh>به‌روزرسانی پورت‌ها</button>
       <button class="btn sm ghost" type="button" data-bdel>حذف</button>
     </div>
   </div>`;
 }
 
 async function loadBarrierPorts() {
-  let ports = [];
-  try { ports = (await api('/api/barrier/ports')).ports || []; } catch { ports = []; }
+  try {
+    const r = await api('/api/barrier/ports');
+    _barrierPorts = (r && r.ports) || [];
+  } catch { _barrierPorts = []; }
   const dl = $('#barrierPortList');
-  if (dl) dl.innerHTML = ports.map((p) =>
-    `<option value="${esc(p.port)}">${esc(p.description || p.port)}</option>`).join('');
-  return ports;
+  if (dl) dl.innerHTML = _barrierPorts.map((p) =>
+    `<option value="${esc(p.port)}">${esc(p.label || p.description || p.port)}</option>`).join('');
+  return _barrierPorts;
+}
+
+function barrierSyncPortRow(row) {
+  const sel = row.querySelector('.b-port-sel');
+  const inp = row.querySelector('.b-port');
+  if (!sel || !inp) return;
+  if (sel.value === '__manual__') {
+    inp.style.display = '';
+    if (!inp.value) inp.value = '';
+    inp.focus();
+  } else {
+    inp.style.display = 'none';
+  }
 }
 
 async function renderBarrierRows(list) {
   const box = $('#barrierRows'); if (!box) return;
   await loadBarrierCams();
   await loadBarrierPorts();
-  box.innerHTML = (list || []).map(barrierRowHtml).join('');
+  const rows = (list && list.length) ? list : barrierDefaults();
+  box.innerHTML = rows.map((b, i) => barrierRowHtml(b, i)).join('');
   if (!box.dataset.bound) {
     box.dataset.bound = '1';
-    box.addEventListener('click', (e) => {
+    box.addEventListener('click', async (e) => {
       const row = e.target.closest('.barrier-row'); if (!row) return;
       if (e.target.closest('[data-bdel]')) { row.remove(); return; }
+      if (e.target.closest('[data-brefresh]')) {
+        const cur = collectBarrierRows();
+        await renderBarrierRows(cur.length ? cur : barrierDefaults());
+        return;
+      }
       const btn = e.target.closest('[data-bact]');
       if (btn) barrierTest(row.dataset.bid, btn.dataset.bact);
+    });
+    box.addEventListener('change', (e) => {
+      const row = e.target.closest('.barrier-row'); if (!row) return;
+      if (e.target.classList.contains('b-port-sel')) barrierSyncPortRow(row);
+      if (e.target.classList.contains('b-name')) {
+        const t = row.querySelector('.b-title');
+        if (t) t.textContent = e.target.value.trim() || 'راهبند';
+      }
     });
   }
   const add = $('#btnAddBarrier');
@@ -1494,8 +1572,8 @@ async function renderBarrierRows(list) {
     add.dataset.bound = '1';
     add.addEventListener('click', async () => {
       const cur = collectBarrierRows();
-      cur.push({ id: 'b' + Date.now().toString(36).slice(-5), name: 'راهبند ' + (cur.length + 1),
-                 port: 'COM5', baud: 115200, cameras: [], feedback: true });
+      cur.push({ id: 'b' + Date.now().toString(36).slice(-5), name: 'راهبند ' + fa(cur.length + 1),
+                 port: '', baud: 115200, cameras: [], feedback: true, armed: false });
       await renderBarrierRows(cur);
     });
   }
@@ -1503,20 +1581,32 @@ async function renderBarrierRows(list) {
 
 function collectBarrierRows() {
   const box = $('#barrierRows'); if (!box) return [];
-  return [...box.querySelectorAll('.barrier-row')].map((row) => ({
-    id: row.dataset.bid || '',
-    name: row.querySelector('.b-name')?.value.trim() || '',
-    port: row.querySelector('.b-port')?.value.trim() || '',
-    baud: Number(row.querySelector('.b-baud')?.value || 115200),
-    cameras: [...row.querySelectorAll('.b-cam:checked')].map((x) => Number(x.value)),
-    feedback: !!row.querySelector('.b-feedback')?.checked,
-  })).filter((b) => b.port);
+  return [...box.querySelectorAll('.barrier-row')].map((row) => {
+    const sel = row.querySelector('.b-port-sel');
+    let port = sel ? sel.value : '';
+    if (port === '__manual__') port = (row.querySelector('.b-port')?.value || '').trim();
+    return {
+      id: row.dataset.bid || '',
+      name: row.querySelector('.b-name')?.value.trim() || '',
+      port,
+      baud: Number(row.querySelector('.b-baud')?.value || 115200),
+      cameras: [...row.querySelectorAll('.b-cam:checked')].map((x) => Number(x.value)),
+      feedback: !!row.querySelector('.b-feedback')?.checked,
+      armed: !!row.querySelector('.b-armed')?.checked,
+    };
+  }).filter((b) => b.port);
 }
 
 function barrierPollStart() {
   clearInterval(_barrierTimer);
   _barrierTimer = setInterval(barrierPollTick, 3000);
   barrierPollTick();
+}
+
+function barrierSetBadge(el, text, state) {
+  if (!el) return;
+  el.textContent = text;
+  el.dataset.state = state || 'unknown';
 }
 
 async function barrierPollTick() {
@@ -1527,22 +1617,64 @@ async function barrierPollTick() {
     const map = {};
     (r.barriers || []).forEach((b) => { map[b.id] = b; });
     document.querySelectorAll('.barrier-row').forEach((row) => {
-      const sp = row.querySelector('.b-status'); if (!sp) return;
       const b = map[row.dataset.bid];
-      const err = b && b.error && !b.connected ? ' — ' + b.error : '';
-      sp.textContent = b
-        ? `${BSTATE_FA[b.state] || b.state}${b.connected ? '' : ' — بدون ارتباط'}${b.fault ? ' — ' + b.fault : ''}${err}`
-        : 'ذخیره نشده';
-      sp.style.color = b && b.state === 'fault' ? 'var(--danger, #fb7185)' : '';
+      const link = row.querySelector('.b-link');
+      const stEl = row.querySelector('.b-state');
+      const armEl = row.querySelector('.b-armed-state');
+      const okEl = row.querySelector('.b-lastok');
+      const errEl = row.querySelector('.b-err');
+      if (!b) {
+        row.dataset.state = 'unknown';
+        barrierSetBadge(link, 'ذخیره نشده', 'off');
+        barrierSetBadge(stEl, 'نامشخص', 'unknown');
+        if (armEl) armEl.textContent = 'برای فعال شدن: پورت را انتخاب و «ذخیره تنظیمات» را بزنید';
+        if (okEl) okEl.textContent = '';
+        if (errEl) errEl.textContent = '';
+        return;
+      }
+      row.dataset.state = b.state || 'unknown';
+      const conn = !!b.connected;
+      barrierSetBadge(link, conn ? (b.sim ? 'متصل (شبیه‌ساز)' : 'متصل') : (b.manual_hold ? 'قطع دستی' : 'قطع'),
+                      conn ? 'on' : 'off');
+      barrierSetBadge(stEl, BSTATE_FA[b.state] || b.state || 'نامشخص', b.state || 'unknown');
+      if (armEl) {
+        armEl.textContent = (b.sim || b.armed) ? 'کنترل واقعی: فعال' : 'کنترل واقعی: غیرفعال (تأیید پروتکل/سیم‌کشی لازم است)';
+        armEl.classList.toggle('ok', !!(b.sim || b.armed));
+      }
+      if (okEl) okEl.textContent = 'آخرین ارتباط موفق: ' + (b.last_ok || '—');
+      if (errEl) {
+        const parts = [];
+        if (b.fault) parts.push(b.fault);
+        if (b.error && !conn) parts.push(b.error);
+        else if (b.error && b.state !== 'fault') parts.push(b.error);
+        errEl.textContent = parts.join(' — ');
+      }
     });
-    if (hint) hint.textContent = (r.barriers || []).length ? '' : 'هنوز راهبندی تعریف و ذخیره نشده است.';
+    if (hint) hint.textContent = (r.barriers || []).length ? '' : 'برای فعال شدن هر راهبند، پورت آن را انتخاب و «ذخیره تنظیمات» را بزنید.';
   } catch { /* بی‌صدا */ }
 }
 
 async function barrierTest(bid, act) {
+  if (!bid) { toast('شناسهٔ راهبند پیدا نشد', 'err'); return; }
   try {
     const r = await api(`/api/barrier/${encodeURIComponent(bid)}/${act}`, { method: 'POST' });
-    toast('فرمان ارسال شد — وضعیت: ' + (BSTATE_FA[r.barrier?.state] || r.barrier?.state || ''), 'ok');
+    if (act === 'test') {
+      const t = r.test || {};
+      if (r.ok && t.ok) {
+        const fb = Array.isArray(t.feedback) ? ` — بازخورد: سبز=${t.feedback[0] ? 'روشن' : 'خاموش'}، قرمز=${t.feedback[1] ? 'روشن' : 'خاموش'}` : '';
+        toast('تست ارتباط موفق بود — PING/PONG پاسخ داد و فرمانی به بوم نرسید' + fb, 'ok');
+      } else {
+        toast('تست ارتباط ناموفق: ' + (t.error || 'دلیل نامشخص'), 'err');
+      }
+    } else if (act === 'connect') {
+      toast(r.ok ? 'اتصال راهبند برقرار شد' : 'اتصال راهبند برقرار نشد — دلیل در کارت راهبند',
+            r.ok ? 'ok' : 'err');
+    } else if (act === 'disconnect') {
+      toast('اتصال راهبند قطع شد — فرمانی ارسال نشد', 'ok');
+    } else {
+      const nm = { open: 'فرمان بازشدن', close: 'فرمان بستن', stop: 'فرمان توقف' }[act] || 'فرمان';
+      toast(nm + ' ارسال شد — وضعیت: ' + (BSTATE_FA[r.barrier?.state] || r.barrier?.state || ''), 'ok');
+    }
   } catch (e) { toast(e.message || 'ارسال فرمان ممکن نشد (تنظیمات را ذخیره کرده‌اید؟)', 'err'); }
   setTimeout(barrierPollTick, 600);
 }

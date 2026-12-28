@@ -638,3 +638,33 @@ body:not(.simple) .howto { display: none; }
 .barrier-row { border: 1px solid var(--line, #1e2940); border-radius: 14px; padding: 14px; margin-top: 12px; background: var(--surface-2, rgba(255,255,255,.03)); }
 .barrier-ctl { margin-top: 10px; align-items: center; }
 .barrier-ctl .b-status { color: var(--txt-2, #b9c2d0); font-weight: 700; }
+
+/* v1.21.0 — پنل مدیریت دو راهبند مستقل */
+.barrier-row { border-color: var(--line-2, rgba(255,255,255,.14)); }
+.barrier-row[data-state="open"] { border-color: rgba(52, 211, 153, .45); }
+.barrier-row[data-state="fault"] { border-color: rgba(251, 113, 133, .5); }
+.barrier-row[data-state="opening"], .barrier-row[data-state="closing"] { border-color: rgba(251, 191, 36, .45); }
+.barrier-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 8px; }
+.barrier-idx { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 9px; font-weight: 800; font-size: 12.5px; background: linear-gradient(135deg, var(--brand), var(--brand-2)); color: #fff; flex: none; }
+.barrier-head .b-title { font-size: 14.5px; }
+.barrier-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-full); font-size: 11.5px; font-weight: 700; border: 1px solid var(--line); color: var(--txt-2); background: var(--surface-2); }
+.barrier-badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.barrier-badge[data-state="on"] { color: #9af0cd; border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .1); }
+.barrier-badge[data-state="on"]::before { background: var(--ok); }
+.barrier-badge[data-state="off"] { color: #fecdd3; border-color: rgba(251, 113, 133, .35); background: rgba(251, 113, 133, .08); }
+.barrier-badge[data-state="off"]::before { background: var(--bad); }
+.barrier-badge[data-state="open"] { color: #9af0cd; border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .1); }
+.barrier-badge[data-state="open"]::before { background: var(--ok); }
+.barrier-badge[data-state="closed"] { color: #bfe3ff; border-color: rgba(56, 189, 248, .3); background: rgba(56, 189, 248, .08); }
+.barrier-badge[data-state="closed"]::before { background: var(--info); }
+.barrier-badge[data-state="opening"], .barrier-badge[data-state="closing"] { color: #fde68a; border-color: rgba(251, 191, 36, .35); background: rgba(251, 191, 36, .08); }
+.barrier-badge[data-state="opening"]::before, .barrier-badge[data-state="closing"]::before { background: var(--warn); }
+.barrier-badge[data-state="fault"] { color: #fecdd3; border-color: rgba(251, 113, 133, .4); background: rgba(251, 113, 133, .1); }
+.barrier-badge[data-state="fault"]::before { background: var(--bad); }
+.barrier-live { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; min-height: 18px; }
+.barrier-live .b-err { color: var(--bad, #fb7185); }
+.barrier-ctl { margin-top: 10px; align-items: center; gap: 6px; flex-wrap: wrap; }
+.barrier-ctl .b-status { color: var(--txt-2, #b9c2d0); font-weight: 700; }
+.barrier-ctl .barrier-sep { width: 1px; height: 22px; background: var(--line-2, rgba(255,255,255,.14)); margin: 0 4px; }
+.b-armed-state.ok { color: #9af0cd; }
+.barrier-card .b-port, .barrier-card .b-port-sel { width: 100%; margin-top: 6px; }

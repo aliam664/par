@@ -37,6 +37,16 @@ _MIN_PULSE_GAP_S = 0.8   # حداقل فاصلهٔ بین دو پالس فرما
 _RECONNECT_S = 5.0
 
 
+def _fmt_ts(ts) -> str:
+    """زمان آخرین ارتباط موفق به وقت محلی؛ صفر/نامعتبر → رشتهٔ خالی."""
+    try:
+        if not ts or float(ts) <= 0:
+            return ""
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
+    except Exception:
+        return ""
+
+
 def normalize_port(port) -> str:
     """نام پورت را یک‌دست می‌کند: «com5 » → «COM5»، «sim» → «SIM»."""
     p = str(port or "").strip()
@@ -73,6 +83,7 @@ def sanitize_barriers(raw) -> list[dict]:
         raise ValueError(f"حداکثر {_MAX_BARRIERS} راهبند می‌توان تعریف کرد")
     out: list[dict] = []
     seen: set[str] = set()
+    seen_ports: set[str] = set()
     for i, b in enumerate(data):
         if not isinstance(b, dict):
             raise ValueError("مشخصات یکی از راهبندها معتبر نیست")
@@ -85,6 +96,10 @@ def sanitize_barriers(raw) -> list[dict]:
         port = normalize_port(b.get("port") or "")[:32]
         if not port:
             raise ValueError(f"پورت «{name}» خالی است — COMx یا SIM بنویسید")
+        if port.upper() != "SIM":
+            if port in seen_ports:
+                raise ValueError(f"پورت {port} برای دو راهبند تکراری است — برای هر راهبند یک پورت COM جدا بگذارید")
+            seen_ports.add(port)
         try:
             baud = int(b.get("baud") or 115200)
         except (TypeError, ValueError):
@@ -101,8 +116,11 @@ def sanitize_barriers(raw) -> list[dict]:
                 cams.append(ci)
         fb_raw = b.get("feedback", True)
         feedback = str(fb_raw).lower() not in ("0", "false", "no", "off") if not isinstance(fb_raw, bool) else fb_raw
+        # v1.21.0 — تأیید پروتکل/سیم‌کشی: تا وقتی این گزینه روشن نشده، فرمان واقعی ارسال نمی‌شود
+        arm_raw = b.get("armed", False)
+        armed = arm_raw if isinstance(arm_raw, bool) else str(arm_raw).lower() in ("1", "true", "yes", "on")
         out.append({"id": bid, "name": name, "port": port, "baud": baud,
-                    "cameras": cams, "feedback": bool(feedback)})
+                    "cameras": cams, "feedback": bool(feedback), "armed": bool(armed)})
     return out
 
 
@@ -126,6 +144,7 @@ class _SerialTransport:
         self.baud = baud
         self._ser = None
         self.last_error = ""
+        self.last_ok = 0.0
 
     @property
     def connected(self) -> bool:
@@ -183,8 +202,8 @@ class _SerialTransport:
 
     def _cmd(self, line: str, timeout: float = 1.2, tries: int = 2) -> Optional[str]:
         for attempt in range(max(1, tries)):
-            if self._ser is None and not self.connect():
-                return None
+            if self._ser is None:
+                return None    # v1.21.0: اتصال فقط از حلقهٔ اصلی/دکمهٔ اتصال — نه پنهانی وسط فرمان
             try:
                 self._ser.write((line + "\n").encode("ascii", "ignore"))
                 self._ser.flush()
@@ -200,6 +219,7 @@ class _SerialTransport:
                         break
                 text = buf.decode("ascii", "ignore").strip()
                 if text:
+                    self.last_ok = time.time()
                     return text.splitlines()[-1]
             except Exception as exc:
                 self.last_error = f"خطای ارتباط سریال روی {self.port} — {exc}"
@@ -237,6 +257,11 @@ class _SerialTransport:
         except Exception:
             return None
 
+    def ping(self) -> bool:
+        """تست ارتباط بدون فرمان: فقط PING/PONG (بوم حرکت نمی‌کند)."""
+        rep = self._cmd("PING", timeout=1.0, tries=1)
+        return bool(rep and rep.upper().startswith("PONG"))
+
     def close(self) -> None:
         self._drop()
 
@@ -248,15 +273,19 @@ class _SimTransport:
 
     def __init__(self):
         self.last_error = ""
+        self.last_ok = time.time()
+        self._connected = True
         self._pos = 0.0       # 0 = بسته، 1 = کاملاً باز
         self._target = 0.0
         self._ts = time.time()
 
     @property
     def connected(self) -> bool:
-        return True
+        return self._connected
 
     def connect(self) -> bool:
+        self._connected = True
+        self.last_ok = time.time()
         return True
 
     def _advance(self) -> None:
@@ -272,6 +301,8 @@ class _SimTransport:
             self._pos = max(self._target, self._pos - step)
 
     def pulse(self, action: str, pulse_ms: int) -> bool:
+        if not self._connected:
+            return False
         self._advance()
         if action == "OPEN":
             self._target = 1.0
@@ -279,18 +310,28 @@ class _SimTransport:
             self._target = 0.0
         elif action == "STOP":
             self._target = self._pos
+        self.last_ok = time.time()
         return True
 
     def feedback(self) -> Optional[tuple[bool, bool]]:
+        if not self._connected:
+            return None
         self._advance()
+        self.last_ok = time.time()
         green = self._pos >= 0.999
         return green, not green
 
+    def ping(self) -> bool:
+        if not self._connected:
+            return False
+        self.last_ok = time.time()
+        return True
+
     def disconnect(self) -> None:
-        pass
+        self._connected = False
 
     def close(self) -> None:
-        pass
+        self._connected = False
 
 
 def _make_transport(cfg: dict):
@@ -326,8 +367,13 @@ class BarrierController:
         self._stop_ev = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
-        self._status = {"state": "unknown", "connected": False, "fault": "", "error": ""}
         self._state = "unknown"
+        self.armed = bool(cfg.get("armed", False))   # v1.21.0 — تأیید پروتکل/سیم‌کشی برای فرمان واقعی
+        self._manual_hold = False                    # قطع دستی: اتصال مجدد خودکار انجام نشود
+        self._last_ok = 0.0
+        self._ever_connected = False
+        self._last_cmd: dict = {}
+        self._status = {"state": "unknown", "connected": False, "fault": "", "error": ""}
         self._fault = ""
         self._deadline = 0.0
         self._close_at = 0.0
@@ -337,6 +383,7 @@ class BarrierController:
         self._comm_fails = 0
         self._comm_warned = False
         self._last_change_ts = time.time()
+        self._status = self._status_snapshot()
 
     # -- API عمومی (از هر تردی قابل صدا زدن؛ فقط صف پر می‌کند) --
     def request_open(self, source: str = "") -> None:
@@ -348,11 +395,40 @@ class BarrierController:
     def request_stop(self, source: str = "") -> None:
         self._q.put(("STOP", source))
 
+    def can_control(self) -> bool:
+        """کنترل واقعی فقط وقتی پروتکل/سیم‌کشی تأیید شده باشد؛ شبیه‌ساز همیشه مجاز است."""
+        return bool(self._is_sim or self.armed)
+
+    def request_connect(self, wait: bool = False, timeout: float = 8.0):
+        ev = threading.Event() if wait else None
+        self._q.put(("CONNECT", ev))
+        if ev is not None:
+            ev.wait(timeout)
+        return self.status() if wait else None
+
+    def request_disconnect(self, wait: bool = False, timeout: float = 3.0):
+        ev = threading.Event() if wait else None
+        self._q.put(("DISCONNECT", ev))
+        if ev is not None:
+            ev.wait(timeout)
+        return self.status() if wait else None
+
+    def request_test(self, timeout: float = 7.0) -> dict:
+        box: dict = {"_ev": threading.Event()}
+        self._q.put(("TEST", box))
+        box["_ev"].wait(timeout)
+        out = {k: v for k, v in box.items() if k != "_ev"}
+        if "ok" not in out:
+            return {"ok": False, "ping": False,
+                    "error": "پاسخ تست نرسید — ترد راهبند در دسترس نیست"}
+        return out
+
     def status(self) -> dict:
         with self._lock:
             s = dict(self._status)
         s.update({"id": self.id, "name": self.name, "cameras": list(self.cameras),
-                  "feedback": self.feedback_enabled, "port": self.cfg.get("port")})
+                  "feedback": self.feedback_enabled, "port": self.cfg.get("port"),
+                  "armed": bool(self.armed), "manual_hold": bool(self._manual_hold)})
         return s
 
     def signature(self) -> tuple:
@@ -382,20 +458,30 @@ class BarrierController:
     def _transport_error(self) -> str:
         return str(getattr(self._transport, "last_error", "") or "")
 
+    def _status_snapshot(self) -> dict:
+        last_ok = max(float(self._last_ok or 0.0),
+                      float(getattr(self._transport, "last_ok", 0.0) or 0.0))
+        return {"state": self._state,
+                "connected": bool(getattr(self._transport, "connected", False)),
+                "fault": self._fault, "error": self._transport_error(),
+                "armed": bool(self.armed), "sim": bool(self._is_sim),
+                "last_ok": _fmt_ts(last_ok), "last_ok_ts": round(last_ok, 3),
+                "manual_hold": bool(self._manual_hold),
+                "last_cmd": dict(self._last_cmd)}
+
     def _set_state(self, state: str, fault: str = "") -> None:
         if state != self._state or fault != self._fault:
             self._state = state
             self._fault = fault
             self._last_change_ts = time.time()
+        snap = self._status_snapshot()
         with self._lock:
-            self._status = {"state": self._state,
-                            "connected": bool(getattr(self._transport, "connected", False)),
-                            "fault": self._fault, "error": self._transport_error()}
+            self._status = snap
 
     def _sync_status_conn(self) -> None:
+        snap = self._status_snapshot()
         with self._lock:
-            self._status["connected"] = bool(getattr(self._transport, "connected", False))
-            self._status["error"] = self._transport_error()
+            self._status = snap
 
     def _fail(self, title: str, detail: str = "", code: str = "barrier") -> None:
         self._set_state("fault", title)
@@ -410,6 +496,8 @@ class BarrierController:
         return max(2.0, min(float(self.travel_timeout_s), self._nominal_travel * 1.3 + 1.0))
 
     def _do_pulse(self, action: str, now: float, force: bool = False) -> bool:
+        if not self.can_control():
+            return False
         if not force and self._gap_blocked(now):
             return False
         ok = False
@@ -421,23 +509,45 @@ class BarrierController:
             self._last_pulse_ts = now
             self._comm_fails = 0
             self._comm_warned = False
+            self._last_ok = now
         return ok
 
     def _arm_close(self, now: float) -> None:
         self._close_at = now + self.close_delay_s if self.close_delay_s > 0 else 0.0
 
+    def _source_fa(self, source: str) -> str:
+        s = str(source or "")
+        if s.startswith("plate:"):
+            return f"پلاک مجاز {s.split(':', 1)[1]}"
+        if s == "manual":
+            return "فرمان دستی اپراتور"
+        if s == "auto-close":
+            return "بستن خودکار پس از عبور"
+        return s or "فرمان خودکار"
+
     def _handle_cmd(self, action: str, source: str, now: float) -> None:
         st = self._state
+        title = {"OPEN": "بازشدن", "CLOSE": "بستن", "STOP": "توقف"}.get(action, action)
+        if not self.can_control():
+            # v1.21.0 — ایمنی: تا تأیید پروتکل و سیم‌کشی، هیچ فرمان واقعی ارسال نمی‌شود
+            self._last_cmd = {"action": action, "source": source, "ts": round(now, 3),
+                              "ok": False, "blocked": True}
+            self._sync_status_conn()
+            self.errlog.add("راهبند", f"فرمان {title} «{self.name}» ارسال نشد",
+                            "کنترل واقعی فعال نیست — در تنظیمات راهبند گزینهٔ «تأیید پروتکل و سیم‌کشی» را روشن و ذخیره کنید",
+                            code="barrier", severity="warn")
+            return
         if action == "OPEN":
             if st == "open":
                 self._arm_close(now)          # خودروی بعدی: تایمر بستن از نو
                 return
             if st == "opening":
-                return                        # همین حالا در حال بازشدن است
+                return                        # همین حالا در حال بازشدن است — فرمان تکراری ارسال نمی‌شود
             if self._gap_blocked(now):
                 self._pending = ("OPEN", source)   # پشت فاصلهٔ پالس صف می‌شود، گم نمی‌شود
                 return
             if self._do_pulse("OPEN", now):
+                self._last_cmd = {"action": action, "source": source, "ts": round(now, 3), "ok": True}
                 self._set_state("opening")
                 self._motion_started = now
                 self._deadline = now + (self.travel_timeout_s if self.feedback_enabled
@@ -445,32 +555,50 @@ class BarrierController:
                 self._close_at = 0.0
                 if st == "fault":
                     self._reopen_loops = 0
+                self.errlog.add("راهبند", f"فرمان بازشدن «{self.name}» ارسال شد",
+                                self._source_fa(source), code="barrier", severity="info")
             elif not self._is_sim:
+                err = self._transport_error() or "ارتباط با ماژول راهبند قطع است"
+                self._last_cmd = {"action": action, "source": source, "ts": round(now, 3),
+                                  "ok": False, "error": err}
                 self._sync_status_conn()
                 self.errlog.add("راهبند", f"فرمان بازشدن «{self.name}» ارسال نشد",
-                                self._transport_error() or "ارتباط با ماژول راهبند قطع است", code="barrier")
+                                err, code="barrier")
         elif action == "CLOSE":
             if st in ("closed", "closing"):
-                return
+                return                        # جلوگیری از فرمان تکراری بستن
             if self._gap_blocked(now):
                 self._pending = ("CLOSE", source)
                 return
             if self._do_pulse("CLOSE", now):
+                self._last_cmd = {"action": action, "source": source, "ts": round(now, 3), "ok": True}
                 self._set_state("closing")
                 self._motion_started = now
                 self._deadline = now + self._expected_travel()
                 self._close_at = 0.0
+                self.errlog.add("راهبند", f"فرمان بستن «{self.name}» ارسال شد",
+                                self._source_fa(source), code="barrier", severity="info")
             elif not self._is_sim:
+                err = self._transport_error() or "ارتباط با ماژول راهبند قطع است"
+                self._last_cmd = {"action": action, "source": source, "ts": round(now, 3),
+                                  "ok": False, "error": err}
                 self._sync_status_conn()
                 self.errlog.add("راهبند", f"فرمان بستن «{self.name}» ارسال نشد",
-                                self._transport_error() or "ارتباط با ماژول راهبند قطع است", code="barrier")
+                                err, code="barrier")
         elif action == "STOP":
-            self._do_pulse("STOP", now, force=True)   # توقف اضطراری منتظر فاصلهٔ پالس نمی‌ماند
-            self._set_state("unknown")
-            self._close_at = 0.0
-            self._deadline = 0.0
-            self.errlog.add("راهبند", f"توقف دستی «{self.name}»", source or "فرمان توقف از نگهبان",
-                            code="barrier", severity="info")
+            ok = self._do_pulse("STOP", now, force=True)   # توقف اضطراری منتظر فاصلهٔ پالس نمی‌ماند
+            self._last_cmd = {"action": action, "source": source, "ts": round(now, 3), "ok": bool(ok)}
+            if ok or self._is_sim:
+                self._set_state("unknown")
+                self._close_at = 0.0
+                self._deadline = 0.0
+                self.errlog.add("راهبند", f"توقف دستی «{self.name}»", self._source_fa(source),
+                                code="barrier", severity="info")
+            else:
+                self._sync_status_conn()
+                self.errlog.add("راهبند", f"فرمان توقف «{self.name}» ارسال نشد",
+                                self._transport_error() or "ارتباط با ماژول راهبند قطع است",
+                                code="barrier")
 
     def _on_feedback(self, green: bool, red: bool, now: float) -> None:
         self._both_off_since = 0.0
@@ -533,10 +661,109 @@ class BarrierController:
                 self._deadline = 0.0
         if st == "open" and self._close_at and now >= self._close_at:
             self._close_at = 0.0
-            if self._do_pulse("CLOSE", now):
-                self._set_state("closing")
-                self._motion_started = now
-                self._deadline = now + self._expected_travel()
+            self._handle_cmd("CLOSE", "auto-close", now)
+
+    def _handle_connect(self, ev) -> None:
+        self._manual_hold = False
+        if self._is_sim:
+            self._transport.connect()
+            self._last_ok = time.time()
+            self._ever_connected = True
+            self._sync_status_conn()
+            self.errlog.add("راهبند", f"اتصال راهبند «{self.name}» برقرار شد",
+                            "پورت شبیه‌ساز (SIM)", code="barrier", severity="info")
+        else:
+            ok = bool(self._transport.connect())
+            if ok:
+                self._comm_fails = 0
+                self._comm_warned = False
+                self._last_ok = time.time()
+                self._ever_connected = True
+                self._sync_status_conn()
+                self.errlog.add("راهبند", f"اتصال راهبند «{self.name}» برقرار شد",
+                                f"پورت {self.cfg.get('port')}", code="barrier", severity="info")
+            else:
+                self._sync_status_conn()
+                self.errlog.add("راهبند", f"اتصال به راهبند «{self.name}» برقرار نشد",
+                                self._transport_error() or f"پورت {self.cfg.get('port')}",
+                                code="barrier", severity="warn")
+        if ev is not None:
+            ev.set()
+
+    def _handle_disconnect(self, ev) -> None:
+        # v1.21.0 — قطع اتصال هرگز فرمانی نمی‌فرستد و وضعیت به «نامشخص» می‌رود
+        self._manual_hold = True
+        self._pending = None
+        self._close_at = 0.0
+        self._deadline = 0.0
+        self._comm_fails = 0
+        self._comm_warned = False
+        try:
+            self._transport.disconnect()
+        except Exception:
+            pass
+        if self._state != "fault":
+            self._set_state("unknown")
+        else:
+            self._sync_status_conn()
+        self.errlog.add("راهبند", f"اتصال راهبند «{self.name}» قطع شد",
+                        "قطع دستی از تنظیمات — هیچ فرمانی ارسال نمی‌شود",
+                        code="barrier", severity="info")
+        if ev is not None:
+            ev.set()
+
+    def _handle_test(self, box) -> None:
+        """تست ارتباط بدون باز/بسته‌کردن بوم: فقط PING/PONG و خواندن STATE."""
+        res = {"ok": False, "ping": False, "feedback": None, "error": "",
+               "state": self._state, "connected": False}
+        try:
+            if self._manual_hold:
+                self._manual_hold = False
+            if not self._transport.connected:
+                self._transport.connect()
+            res["connected"] = bool(self._transport.connected)
+            if not res["connected"]:
+                res["error"] = self._transport_error() or "ارتباط برقرار نیست"
+            elif not self._transport.ping():
+                res["ping"] = False
+                res["error"] = ("رابط به PING پاسخ نداد — فریمور barrier-arduino.ino روی برد نصب نیست "
+                                "یا سرعت ارتباط (baud) درست نیست")
+            elif self.feedback_enabled:
+                fb = self._transport.feedback()
+                if fb is None:
+                    res["error"] = "پاسخ STATE نیامد — سیم‌کشی بازخورد فلاشر را بررسی کنید"
+                else:
+                    res["ok"] = True
+                    res["ping"] = True
+                    res["feedback"] = [bool(fb[0]), bool(fb[1])]
+                    self._last_ok = time.time()
+                    self._ever_connected = True
+                    self._sync_status_conn()
+            else:
+                res["ok"] = True
+                res["ping"] = True
+                self._last_ok = time.time()
+                self._ever_connected = True
+                self._sync_status_conn()
+        except Exception as exc:
+            res["error"] = f"خطای تست ارتباط — {exc}"
+        res["last_ok"] = _fmt_ts(max(float(self._last_ok or 0.0),
+                                     float(getattr(self._transport, "last_ok", 0.0) or 0.0)))
+        res["last_ok_ts"] = round(float(self._last_ok or 0.0), 3)
+        res["state"] = self._state
+        if not self._transport.connected:
+            self._sync_status_conn()
+        if res["ok"]:
+            self.errlog.add("راهبند", f"تست ارتباط «{self.name}» موفق بود",
+                            "PING/PONG و STATE پاسخ داد — فرمانی به بوم ارسال نشد",
+                            code="barrier", severity="info")
+        else:
+            self.errlog.add("راهبند", f"تست ارتباط «{self.name}» ناموفق بود",
+                            res["error"], code="barrier", severity="warn")
+        box.update(res)
+        ev = box.get("_ev")
+        if ev is not None:
+            ev.set()
 
     def _loop(self) -> None:
         last_poll = 0.0
@@ -546,8 +773,15 @@ class BarrierController:
             # فرمان‌های صف
             try:
                 while True:
-                    action, source = self._q.get_nowait()
-                    self._handle_cmd(action, source, now)
+                    action, payload = self._q.get_nowait()
+                    if action == "CONNECT":
+                        self._handle_connect(payload)
+                    elif action == "DISCONNECT":
+                        self._handle_disconnect(payload)
+                    elif action == "TEST":
+                        self._handle_test(payload)
+                    else:
+                        self._handle_cmd(action, payload, now)
             except queue.Empty:
                 pass
             # فرمانِ صف‌شده پشت فاصلهٔ پالس
@@ -555,14 +789,25 @@ class BarrierController:
                 _act, _src = self._pending
                 self._pending = None
                 self._handle_cmd(_act, _src, now)
-            # اتصال سریال
-            if not self._is_sim and not self._transport.connected:
-                if now - last_try_connect >= _RECONNECT_S:
-                    last_try_connect = now
+            # اتصال/اتصال مجدد خودکار (بعد از قطع کابل) — تا وقتی کاربر دستی قطع نکرده
+            if not self._transport.connected and not self._manual_hold:
+                if self._is_sim:
                     self._transport.connect()
-                self._sync_status_conn()
+                    self._sync_status_conn()
+                elif now - last_try_connect >= _RECONNECT_S:
+                    last_try_connect = now
+                    had = self._ever_connected
+                    if self._transport.connect():
+                        self._comm_fails = 0
+                        self._comm_warned = False
+                        self._last_ok = now
+                        if had:
+                            self.errlog.add("راهبند", f"ارتباط با راهبند «{self.name}» دوباره برقرار شد",
+                                            f"پورت {self.cfg.get('port')}", code="barrier", severity="info")
+                        self._ever_connected = True
+                    self._sync_status_conn()
             # بازخورد
-            if self.feedback_enabled and now - last_poll >= _POLL_S:
+            if self.feedback_enabled and now - last_poll >= _POLL_S and self._transport.connected:
                 last_poll = now
                 fb = None
                 try:
@@ -582,7 +827,14 @@ class BarrierController:
                                                              "کابل USB و برق آردوینو را بررسی کنید")
                             except Exception:
                                 pass
-                        self._sync_status_conn()
+                        # v1.21.0 — قطع ارتباط: وضعیت «نامشخص» (نه باز/بسته) و لغو هر فرمان معلق
+                        self._pending = None
+                        self._close_at = 0.0
+                        self._deadline = 0.0
+                        if self._state != "fault":
+                            self._set_state("unknown")
+                        else:
+                            self._sync_status_conn()
                         if not self._comm_warned:
                             self._comm_warned = True
                             err = self._transport_error()
@@ -593,6 +845,8 @@ class BarrierController:
                 else:
                     self._comm_fails = 0
                     self._comm_warned = False
+                    self._last_ok = now
+                    self._ever_connected = True
                     self._sync_status_conn()
                     green, red = fb
                     if not green and not red:
@@ -648,6 +902,7 @@ class BarrierManager:
                            common["pulse_ms"], common["close_delay_s"], common["travel_timeout_s"], cfg["name"])
                 old = self._controllers.get(cfg["id"])
                 if old is not None and old.signature() == sig_new:
+                    old.armed = bool(cfg.get("armed", False))   # v1.21.0 — بدون قطع اتصال
                     keep[cfg["id"]] = old
                     continue
                 if old is not None:
@@ -682,6 +937,13 @@ class BarrierManager:
             ctl = self._controllers.get(barrier_id)
         if ctl is None:
             raise KeyError(barrier_id)
+        if action not in ("open", "close", "stop"):
+            raise ValueError(action)
+        if not ctl.can_control():
+            self.errlog.add("راهبند", f"فرمان دستی «{ctl.name}» ارسال نشد",
+                            "کنترل واقعی فعال نیست — گزینهٔ «تأیید پروتکل و سیم‌کشی» را در تنظیمات روشن کنید",
+                            code="barrier", severity="warn")
+            raise PermissionError("کنترل واقعی این راهبند فعال نیست — در تنظیمات، گزینهٔ «تأیید پروتکل و سیم‌کشی» را روشن و ذخیره کنید")
         if action == "open":
             ctl.request_open("manual")
         elif action == "close":
@@ -698,15 +960,60 @@ class BarrierManager:
             ctls = list(self._controllers.values())
         return [c.status() for c in ctls]
 
+    def _ctl_for(self, barrier_id: str) -> BarrierController:
+        with self._lock:
+            ctl = self._controllers.get(barrier_id)
+        if ctl is None:
+            raise KeyError(barrier_id)
+        return ctl
+
+    def status(self, barrier_id: str) -> dict:
+        return self._ctl_for(barrier_id).status()
+
+    def connect(self, barrier_id: str) -> dict:
+        """اتصال دستی به یک راهبند مشخص (بدون ارسال فرمان به بوم)."""
+        return self._ctl_for(barrier_id).request_connect(wait=True)
+
+    def disconnect(self, barrier_id: str) -> dict:
+        """قطع دستی اتصال یک راهبند (بدون ارسال فرمان؛ اتصال مجدد خودکار خاموش می‌شود)."""
+        return self._ctl_for(barrier_id).request_disconnect(wait=True)
+
+    def test(self, barrier_id: str) -> dict:
+        """تست ارتباط بدون باز/بسته‌کردن راهبند (فقط PING/PONG و STATE)."""
+        return self._ctl_for(barrier_id).request_test()
+
     def available_ports(self) -> list[dict]:
-        """فهرست پورت‌های COM موجود روی این کامپیوتر (برای نمایش در تنظیمات)."""
+        """پورت‌های COM موجود + تشخیص USB/Arduino برای نمایش و انتخاب در تنظیمات."""
         out: list[dict] = []
+        seen: set[str] = set()
         try:
             from serial.tools import list_ports
             for p in list_ports.comports():
-                out.append({"port": str(p.device), "description": str(p.description or "")})
+                dev = normalize_port(getattr(p, "device", "") or "")
+                if not dev or dev in seen:
+                    continue
+                seen.add(dev)
+                desc = str(getattr(p, "description", "") or "")
+                mfg = str(getattr(p, "manufacturer", "") or "")
+                prod = str(getattr(p, "product", "") or "")
+                hwid = str(getattr(p, "hwid", "") or "")
+                vid = getattr(p, "vid", None)
+                pid = getattr(p, "pid", None)
+                blob = " ".join([desc, mfg, prod, hwid]).lower()
+                arduino = any(w in blob for w in (
+                    "arduino", "ch340", "ch341", "usb serial", "usb-serial", "wch",
+                    "ftdi", "cp210", "silabs", "prolific", "atmel", "atmega"))
+                usb = bool(vid) or ("usb" in hwid.lower()) or ("vid:" in hwid.lower())
+                extra = mfg if mfg and mfg.lower() not in desc.lower() else ""
+                label = " — ".join(x for x in (desc or prod or dev, extra) if x) or dev
+                out.append({"port": dev, "description": desc or dev, "label": label,
+                            "manufacturer": mfg, "product": prod, "hwid": hwid,
+                            "vid": vid, "pid": pid, "is_usb": bool(usb),
+                            "is_arduino": bool(arduino)})
         except Exception:
             pass
+        out.sort(key=lambda x: (0 if x.get("is_arduino") else 1,
+                                0 if x.get("is_usb") else 1, x.get("port", "")))
         return out
 
     def health_summary(self) -> dict:

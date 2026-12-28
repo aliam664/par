@@ -1745,13 +1745,36 @@ def barrier_ports():
 
 @app.post("/api/barrier/{bid}/{action}")
 def barrier_manual(bid: str, action: str):
-    """فرمان دستی نگهبان: open | close | stop (باز/بسته/توقف اضطراری)."""
+    """مدیریت و کنترل یک راهبند مشخص (v1.21.0):
+    connect | disconnect | test | open | close | stop
+    هر فرمان فقط به راهبندی می‌رسد که شناسهٔ آن در مسیر آمده است."""
+    if action == "connect":
+        try:
+            st = barrier_mgr.connect(bid)
+        except KeyError:
+            raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+        return {"ok": bool(st.get("connected")), "barrier": st}
+    if action == "disconnect":
+        try:
+            st = barrier_mgr.disconnect(bid)
+        except KeyError:
+            raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+        return {"ok": True, "barrier": st}
+    if action == "test":
+        try:
+            res = barrier_mgr.test(bid)
+            st = barrier_mgr.status(bid)
+        except KeyError:
+            raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+        return {"ok": bool(res.get("ok")), "test": res, "barrier": st}
     if action not in ("open", "close", "stop"):
         raise HTTPException(400, "عمل نامعتبر است")
     try:
         return {"ok": True, "barrier": barrier_mgr.manual(bid, action)}
     except KeyError:
         raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+    except PermissionError as exc:
+        raise HTTPException(409, str(exc))
     except ValueError:
         raise HTTPException(400, "عمل نامعتبر است")
 
