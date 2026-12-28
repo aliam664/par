@@ -1,23 +1,34 @@
 {
-  "version": "1.23.0",
+  "version": "1.24.0",
   "date": "2026-12-28",
-  "title": "رفع پلاک‌خوانی چند خودروی هم‌زمان + صفحهٔ «درباره ما» در حالت ساده و کامل",
+  "title": "آمار تردد خودرو و ساکن + بستهٔ تجمیعی تا ۱.۲۴.۰",
+  "from_version": "1.16.0",
+  "cumulative": true,
   "notes": [
-    "رفع مشکل ثبت‌نشدن خودروی دوم و سوم: هر خودرو رأی‌گیر مستقل خودش را دارد و با عوض‌شدن پلاک اصلی، شمارش خودروی قبلی از صفر شروع نمی‌شود",
-    "رفع توقف ۶ ثانیه‌ای دوربین IP بعد از هر خودرو: خنک‌سازی فقط برای همان پلاک است تا خودروهای بعدیِ صف هم خوانده و ثبت شوند",
-    "تصمیم مستقل و ثبت رویداد برای همهٔ خودروهای هر فریم (پلاک اصلی و پلاک‌های اضافه) همراه با عکس رویداد",
-    "بررسی پلاک خودروهایی که در کل تصویر دیده نشدند در برش همان خودرو (هر دو موتور YOLO11 و YOLO26)",
-    "افزودن گزینهٔ «درباره ما» در حالت کامل (صفحهٔ مستقل) و حالت ساده (دکمه در نوار بالا و پنجره)",
-    "نمایش راه‌های ارتباطی با آیکون و لینک قابل کلیک: شماره تماس، تلگرام و ایمیل",
-    "طراحی هماهنگ با ظاهر فعلی برنامه؛ سایر بخش‌ها، امکانات و عملکرد تغییر نکرده‌اند"
+    "بخش مستقل آمار تردد با جستجوی نام، بلاک/واحد و پلاک، رتبه‌بندی، آمار خودرو و پلاک و آمار روزانهٔ پلاک‌های فعال",
+    "جزئیات رخدادها با عکس خودرو و پلاک و مدیریت عکس‌های حذف‌شده یا منقضی",
+    "دو API خوانش‌محور بدون تغییر schema یا سوابق تردد",
+    "این بسته تجمیعی است و از نسخهٔ ۱.۱۶.۰ تا ۱.۲۴.۰ را پوشش می‌دهد؛ قبل از اعمال، نسخهٔ نصب‌شده را با updater.py info بررسی کنید"
   ],
   "files": [
     {
-      "path": "server.py",
+      "path": "CHANGELOG.md",
+      "op": "replace"
+    },
+    {
+      "path": "barrier-arduino/barrier-arduino.ino",
+      "op": "replace"
+    },
+    {
+      "path": "barrier.py",
       "op": "replace"
     },
     {
       "path": "cameras.py",
+      "op": "replace"
+    },
+    {
+      "path": "db.py",
       "op": "replace"
     },
     {
@@ -29,11 +40,47 @@
       "op": "replace"
     },
     {
-      "path": "static/index.html",
+      "path": "plate_rules.py",
+      "op": "replace"
+    },
+    {
+      "path": "requirements-win7.txt",
+      "op": "replace"
+    },
+    {
+      "path": "run-win7.bat",
+      "op": "replace"
+    },
+    {
+      "path": "run.bat",
+      "op": "replace"
+    },
+    {
+      "path": "server.py",
+      "op": "replace"
+    },
+    {
+      "path": "static/css/base.css",
+      "op": "replace"
+    },
+    {
+      "path": "static/css/dashboard.css",
+      "op": "replace"
+    },
+    {
+      "path": "static/css/easy.css",
       "op": "replace"
     },
     {
       "path": "static/easy.html",
+      "op": "replace"
+    },
+    {
+      "path": "static/index.html",
+      "op": "replace"
+    },
+    {
+      "path": "static/js/core.js",
       "op": "replace"
     },
     {
@@ -45,14 +92,42 @@
       "op": "replace"
     },
     {
-      "path": "static/js/appearance.js",
+      "path": "version.json",
       "op": "replace"
     },
     {
-      "path": "static/css/base.css",
+      "path": "راهنمای-اتصال-راهبند.md",
       "op": "replace"
     }
   ],
-  "new_files": [],
+  "new_files": [
+    "static/css/about.css",
+    "static/css/appearance.css",
+    "static/css/vehicle-stats.css",
+    "static/js/about.js",
+    "static/js/appearance.js",
+    "static/js/vehicle-stats.js",
+    "static/sounds/confirm_bell.wav",
+    "static/sounds/confirm_bright.wav",
+    "static/sounds/confirm_double.wav",
+    "static/sounds/confirm_notes.wav",
+    "static/sounds/confirm_rise.wav",
+    "static/sounds/confirm_soft.wav",
+    "static/sounds/denied_alarm.wav",
+    "static/sounds/denied_buzz2.wav",
+    "static/sounds/denied_descend.wav",
+    "static/sounds/denied_double.wav",
+    "static/sounds/denied_flat.wav",
+    "static/sounds/denied_short.wav",
+    "static/sounds/warn_alert.wav",
+    "static/sounds/warn_beeps.wav",
+    "static/sounds/warn_chime.wav",
+    "static/sounds/warn_knock.wav",
+    "static/sounds/warn_pulse.wav",
+    "static/sounds/warn_whoop.wav",
+    "vehicle_stats.py",
+    "توضیح-کارکرد-رله.md",
+    "گزارش-کامل-گفتگو-و-سیستم-راهبند.md"
+  ],
   "deleted": []
 }

@@ -49,9 +49,10 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.19.0"
+APP_VERSION = "1.24.0"
 from plate_rules import check as check_plate
 import archive as archive_mod
+from vehicle_stats import VehicleStatsService
 
 ROOT = Path(__file__).resolve().parent
 FRAMES = ROOT / "data" / "frames"      # snapshots (relative names stored in the DB)
@@ -71,6 +72,7 @@ app = FastAPI(title="سامانه هوشمند کنترل تردد پارکین�
 DB_PATH = os.environ.get("PARKING_DB", str(ROOT / "data" / "parking.db"))
 db = DB(DB_PATH)
 seed_demo(db)
+vehicle_stats_service = VehicleStatsService(db, FRAMES)
 engine = AccessEngine(db, FRAMES)
 errlog = ErrorLog(ROOT / "data" / "errors.jsonl")
 from barrier import BarrierManager, sanitize_barriers  # noqa: E402  (v1.16.0 اتصال راهبند)
@@ -1983,6 +1985,51 @@ def barrier_manual(bid: str, action: str):
         raise HTTPException(409, str(exc))
     except ValueError:
         raise HTTPException(400, "عمل نامعتبر است")
+
+
+# --------------------------------------------------------------------------- #
+# vehicle / resident traffic statistics (read-only, full dashboard only)       #
+# --------------------------------------------------------------------------- #
+@app.get("/api/vehicle-stats/overview")
+def vehicle_stats_overview(
+    q: Optional[str] = Query(""),
+    from_date: Optional[str] = Query(None, alias="from"),
+    to_date: Optional[str] = Query(None, alias="to"),
+    resident_id: Optional[int] = Query(None),
+    vehicle_id: Optional[int] = Query(None),
+    plate_key: Optional[str] = Query(None),
+    unit: Optional[str] = Query(""),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """Aggregate vehicle/resident statistics without changing the access log."""
+    try:
+        return vehicle_stats_service.overview(
+            start=from_date, end=to_date, q=q or "", resident_id=resident_id,
+            vehicle_id=vehicle_id, plate_key=plate_key, unit=unit or "", limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/vehicle-stats/events")
+def vehicle_stats_events(
+    q: Optional[str] = Query(""),
+    from_date: Optional[str] = Query(None, alias="from"),
+    to_date: Optional[str] = Query(None, alias="to"),
+    resident_id: Optional[int] = Query(None),
+    vehicle_id: Optional[int] = Query(None),
+    plate_key: Optional[str] = Query(None),
+    unit: Optional[str] = Query(""),
+    limit: int = Query(200, ge=1, le=1000),
+):
+    """Recent event rows and their car/plate photos for one filtered view."""
+    try:
+        return vehicle_stats_service.events(
+            start=from_date, end=to_date, q=q or "", resident_id=resident_id,
+            vehicle_id=vehicle_id, plate_key=plate_key, unit=unit or "", limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 # --------------------------------------------------------------------------- #

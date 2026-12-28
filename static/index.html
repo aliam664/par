@@ -8,6 +8,7 @@
 <link rel="preload" href="/fonts/Vazirmatn-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/dashboard.css">
+<link rel="stylesheet" href="/css/vehicle-stats.css">
 <link rel="stylesheet" href="/css/about.css">
 </head>
 <body>
@@ -28,6 +29,7 @@
     <button data-view="cameras"><span class="ic">▤</span> دوربین‌ها <span class="badge dot-badge" id="navCamBadge"></span></button>
     <button data-view="residents"><span class="ic">◍</span> ساکنان و خودروها</button>
     <button data-view="log"><span class="ic">≡</span> سوابق تردد</button>
+    <button data-view="vehicleStats"><span class="ic">▥</span> آمار تردد</button>
     <button data-view="sounds"><span class="ic">♪</span> صداها</button>
     <button data-view="errors"><span class="ic">⚠</span> خطاهای سامانه <span class="badge dot-badge" id="navErrBadge"></span></button>
     <button data-view="settings"><span class="ic">⚙</span> تنظیمات</button>
@@ -372,6 +374,91 @@
     </div>
   </section>
 
+  <!-- ══════════ VIEW: VEHICLE / RESIDENT STATISTICS ══════════ -->
+  <section id="view-vehicleStats" class="view" aria-labelledby="vsTitle">
+    <div class="card vs-filter-card">
+      <div class="card-head">
+        <h2 id="vsTitle">آمار تردد خودرو و ساکن</h2>
+        <div class="head-actions"><span class="chip muted">صرفاً خوانش دادهٔ موجود</span></div>
+      </div>
+      <form id="vsFilterForm" class="vs-filters">
+        <label class="vs-search">جستجوی نام، بلاک/واحد یا پلاک
+          <input id="vsSearch" type="search" placeholder="مثلاً علی، بلاک A یا ۲۸ ی ۶۸۹ - ۲۳" autocomplete="off">
+        </label>
+        <label>از تاریخ
+          <input id="vsFrom" type="date" dir="ltr">
+        </label>
+        <label>تا تاریخ
+          <input id="vsTo" type="date" dir="ltr">
+        </label>
+        <label>دورهٔ سریع
+          <select id="vsPreset">
+            <option value="30">۳۰ روز اخیر</option>
+            <option value="7">۷ روز اخیر</option>
+            <option value="today">امروز</option>
+            <option value="month">ماه جاری</option>
+          </select>
+        </label>
+        <button class="btn primary" id="vsRefresh" type="submit">محاسبهٔ آمار</button>
+        <button class="btn ghost" id="vsClear" type="button">پاک کردن فیلتر</button>
+      </form>
+      <div class="hint vs-filter-note">جستجوی بلاک روی متن «واحد / بلاک» انجام می‌شود. آمار بر اساس رکوردهای ثبت‌شده است؛ رکوردهای ناقص و عکس‌های پاک‌شده جدا نشان داده می‌شوند.</div>
+    </div>
+
+    <div id="vsMatches" class="vs-matches" aria-label="نتایج جستجو"></div>
+    <div id="vsStatus" class="vs-status" role="status" aria-live="polite"></div>
+    <div class="kpis vs-kpis" id="vsKpis"></div>
+
+    <div class="vs-two-col">
+      <div class="card">
+        <h3 class="vs-panel-title">آمار روزانهٔ پلاک‌ها</h3>
+        <div class="table-wrap">
+          <table class="tight">
+            <thead><tr><th>تاریخ</th><th>پلاک‌های فعال (مجاز)</th><th>پلاک‌های واردشده</th><th>ورود</th><th>خروج</th><th>غیرمجاز / ثبت‌نشده</th></tr></thead>
+            <tbody id="vsDailyBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h3 class="vs-panel-title">بیشترین تردد مجاز ساکنان و واحدها</h3>
+        <div id="vsTopResidents" class="vs-top-list"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>آمار هر خودرو</h2>
+        <div class="head-actions">
+          <span id="vsVehiclesCount" class="chip muted"></span>
+          <button class="btn ghost sm" id="vsExport" type="button">↓ خروجی CSV</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="tight">
+          <thead><tr><th>رتبه</th><th>عکس خودرو</th><th>پلاک</th><th>ساکن / واحد</th><th>بازدید</th><th>ورود / خروج</th><th>میانگین توقف</th><th>آخرین تردد</th><th></th></tr></thead>
+          <tbody id="vsVehiclesBody"></tbody>
+        </table>
+      </div>
+      <div class="vs-table-note">رتبه‌بندی بر اساس ورودهای مجاز است. برای دیدن عکس و رخدادهای یک خودرو، روی «جزئیات» کلیک کنید.</div>
+    </div>
+
+    <div class="card vs-detail-card hidden" id="vsDetailCard">
+      <div class="card-head">
+        <h2 id="vsDetailTitle">جزئیات خودرو</h2>
+        <div class="head-actions"><button class="btn ghost sm" id="vsDetailClose" type="button">بستن جزئیات</button></div>
+      </div>
+      <div id="vsDetailSummary" class="vs-detail-summary"></div>
+      <div id="vsDetailPhoto" class="vs-detail-photo"></div>
+      <div class="vs-events-head"><h3>رخدادها و عکس‌های خودرو</h3><span id="vsEventsMeta"></span></div>
+      <div class="table-wrap">
+        <table class="tight">
+          <thead><tr><th>زمان</th><th>جهت / وضعیت</th><th>منبع و دوربین</th><th>مدت توقف</th><th>عکس خودرو</th><th>عکس پلاک</th></tr></thead>
+          <tbody id="vsEventsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
   <!-- ══════════ VIEW: SOUNDS ══════════ -->
   <section id="view-sounds" class="view">
     <div class="card">
@@ -657,5 +744,6 @@
 <script src="/js/core.js"></script>
 <script src="/js/about.js"></script>
 <script src="/js/dashboard.js"></script>
+<script src="/js/vehicle-stats.js"></script>
 </body>
 </html>
