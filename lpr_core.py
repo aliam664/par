@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time as _time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -102,6 +103,7 @@ class PlateResult:
     plate_conf: float = 0.0
     vehicle_box: tuple[int, int, int, int] | None = None
     vehicle_label: str | None = None
+    plate_type: str = "شخصی"         # شخصی / تاکسی / پلیس (فراجا) / دولتی / …
     crop: np.ndarray | None = None  # BGR crop of the plate
     crop_reasons: list[str] = field(default_factory=list)  # why unreadable
     error: str | None = None
@@ -114,6 +116,7 @@ class PlateResult:
             "vehicle": self.vehicle_label,
             "vehicle_box": self.vehicle_box,
             "plate_box": self.plate_box,
+            "plate_type": self.plate_type,
             "chars": [
                 {
                     "label": c.label,
@@ -150,6 +153,8 @@ _STRIP = [" ", ZWNJ, "\u200f", "\u200e", "\u0640", "-", "_", "."]
 
 def normalize_char(ch: str) -> str:
     ch = ch.strip()
+    if ch in ("الفـ", "الف‌", "الف\u200c") or ch == "الف":
+        return "الف"
     if ch.startswith("ژ"):          # "ژ (معلولین و جانبازان)" -> "ژ"
         return "ژ"
     if ch in _CHAR_FIXES:
@@ -226,94 +231,154 @@ class PlateReader:
     # ------------------------------ public API ----------------------------- #
     def read(self, image: np.ndarray, conf: float = 0.25) -> PlateResult:
         """Read the (largest/most confident) plate in a full vehicle image."""
-        out = PlateResult()
-        if image is None or image.size == 0:
-            out.error = "empty image"
-            return out
-
-        h_full, w_full = image.shape[:2]
-
-        # Stage 1: vehicle detector only narrows the search area.
-        # IMPORTANT: pick by *area*, not by confidence — a distant background car can
-        # score a hair higher than the big foreground car whose plate we actually want.
-        candidates: list[tuple[int, int, int, int]] = []
-        if self._vehicle is not None:
-            vres = self._vehicle.predict(image, conf=0.40, verbose=False, classes=VEHICLE_CLASS_IDS,
-                                          imgsz=self.plan["vehicle"])[0]
-            boxes = vres.boxes
-            if boxes is not None and len(boxes) > 0:
-                rows = []
-                for xyxy, c, cl in zip(boxes.xyxy.tolist(), boxes.conf.tolist(), boxes.cls.tolist()):
-                    x1, y1, x2, y2 = [int(v) for v in xyxy]
-                    rows.append((((x2 - x1) * (y2 - y1)), float(c), (x1, y1, x2, y2),
-                                 self._vehicle.names[int(cl)]))
-                rows.sort(key=lambda t: -t[0])          # largest area first
-                for area, c, (x1, y1, x2, y2), label in rows[:3]:
-                    pad = int(0.08 * max(x2 - x1, y2 - y1))
-                    box = (max(0, x1 - pad), max(0, y1 - pad),
-                           min(w_full, x2 + pad), min(h_full, y2 + pad))
-                    candidates.append(box)
-                out.vehicle_box = candidates[0] if candidates else None
-                out.vehicle_label = rows[0][3] if rows else None
-
-        # Stage 2: plate detector — try the largest vehicle crop first, then the others,
-        # then the whole frame as a last resort.
-        search_regions: list[tuple[tuple[int, int, int, int] | None, tuple[int, int]]] = \
-            [((x1, y1, x2, y2), (x1, y1)) for (x1, y1, x2, y2) in candidates] + [(None, (0, 0))]
-
-        pboxes = None
-        region_img = image
-        offset = (0, 0)
-        # pass 1: the configured size; pass 2 (accurate profile only): full size on
-        # the whole frame, to catch small/distant plates the cheap pass missed.
-        passes = [self.plan["plate"]]
-        if self.plan.get("retry"):
-            passes.append(640)
-        for psize in passes:
-            regions = search_regions if psize == passes[0] else [(None, (0, 0))]
-            for region, off in regions:
-                img_r = image if region is None else image[region[1]:region[3], region[0]:region[2]]
-                if img_r.size == 0:
-                    continue
-                r = self._plate.predict(img_r, conf=conf, verbose=False, imgsz=psize)[0]
-                if r.boxes is not None and len(r.boxes) > 0:
-                    pboxes, region_img, offset = r.boxes, img_r, off
-                    break
-            if pboxes is not None:
-                break
-
-        if pboxes is None:
+        results = self.read_all(image, conf=conf)
+        if not results:
+            out = PlateResult()
             out.error = "plate_not_found"
             out.crop_reasons.append("plate_not_found")
             return out
+        return results[0]
 
-        i = int(pboxes.conf.argmax().item())
-        px1, py1, px2, py2 = [int(v) for v in pboxes.xyxy[i].tolist()]
-        out.plate_conf = float(pboxes.conf[i].item())
-        out.plate_box = (px1 + offset[0], py1 + offset[1], px2 + offset[0], py2 + offset[1])
+    def _vehicle_candidates(self, image: np.ndarray, conf: float = 0.40):
+        """همهٔ خودروهای قابل‌مشاهده (مرتب از بزرگ به کوچک) برای محدودکردن جست‌وجو."""
+        h_full, w_full = image.shape[:2]
+        if self._vehicle is None:
+            return []
+        vres = self._vehicle.predict(image, conf=conf, verbose=False, classes=VEHICLE_CLASS_IDS,
+                                      imgsz=self.plan["vehicle"])[0]
+        boxes = vres.boxes
+        if boxes is None or len(boxes) == 0:
+            return []
+        rows = []
+        for xyxy, c, cl in zip(boxes.xyxy.tolist(), boxes.conf.tolist(), boxes.cls.tolist()):
+            x1, y1, x2, y2 = [int(v) for v in xyxy]
+            pad = int(0.08 * max(x2 - x1, y2 - y1))
+            box = (max(0, x1 - pad), max(0, y1 - pad), min(w_full, x2 + pad), min(h_full, y2 + pad))
+            rows.append((((x2 - x1) * (y2 - y1)), box, self._vehicle.names[int(cl)]))
+        rows.sort(key=lambda t: -t[0])
+        # v1.22.0: قبلاً فقط ۳ خودروی بزرگ بررسی می‌شد؛ حالا همهٔ خودروها (با سقف منطقی)
+        return [(box, label) for _area, box, label in rows[:12]]
 
-        # crop the plate out of the *same* image the box was predicted on
-        search_img = region_img
-        h, w = search_img.shape[:2]
-        m_x, m_y = int(0.06 * (px2 - px1)), int(0.12 * (py2 - py1))
-        crop = search_img[max(0, py1 - m_y): min(h, py2 + m_y), max(0, px1 - m_x): min(w, px2 + m_x)]
-        if crop.size == 0:
-            out.error = "empty_plate_crop"
+    def _detect_plate_boxes(self, img: np.ndarray, conf: float, imgsz: int,
+                            offset: tuple[int, int] = (0, 0), cap: int = 24):
+        """همهٔ جعبه‌های پلاک یک تصویر (نه فقط بهترین جعبه)."""
+        r = self._plate.predict(img, conf=conf, verbose=False, imgsz=imgsz)[0]
+        boxes = r.boxes
+        out = []
+        if boxes is None or len(boxes) == 0:
             return out
+        for xyxy, c in zip(boxes.xyxy.tolist(), boxes.conf.tolist()):
+            x1, y1, x2, y2 = [int(v) for v in xyxy]
+            x1 += offset[0]; x2 += offset[0]; y1 += offset[1]; y2 += offset[1]
+            if x2 - x1 < 8 or y2 - y1 < 4:
+                continue
+            out.append(((x1, y1, x2, y2), float(c)))
+        out.sort(key=lambda t: -t[1])
+        return out[:cap]
 
-        sub = self.read_plate_crop(crop)
-        sub.plate_box, sub.plate_conf = out.plate_box, out.plate_conf
-        sub.vehicle_box, sub.vehicle_label = out.vehicle_box, out.vehicle_label
-        if sub.error:
-            out.error = sub.error
-            out.crop_reasons.extend(sub.crop_reasons)
-            return out
-        out.chars = sub.chars
-        out.plate = sub.plate
-        out.canonical = sub.canonical
-        out.error = None
-        out.crop = sub.crop
-        return out
+    def read_all(self, image: np.ndarray, conf: float = 0.25, reuse=None,
+                 reuse_s: float = 2.0) -> list[PlateResult]:
+        """v1.22.0: خواندن *همهٔ* پلاک‌های تصویر (چند خودروی هم‌زمان).
+
+        ترتیب کار برای سرعت:
+          1. یک بار تشخیص پلاک روی کل تصویر (همهٔ پلاک‌ها با هم)
+          2. فقط برای خودروهایی که در کل تصویر پلاکی برایشان پیدا نشد، همان خودرو
+             جداگانه بررسی می‌شود (پلاک‌های دور/کوچک از دست نمی‌روند)
+          3. هر پلاک یک بار خوانده می‌شود؛ اگر همان خودرو در فریم قبلی (کمتر از
+             reuse_s ثانیه) خوانده شده باشد، نتیجهٔ قبلی دوباره استفاده می‌شود و
+             کاراکترها از نو پردازش نمی‌شوند (جلوگیری از پردازش تکراری).
+        """
+        if image is None or image.size == 0:
+            return []
+        h_full, w_full = image.shape[:2]
+        vehicles = self._vehicle_candidates(image)
+        vehicles.sort(key=lambda v: -(v[0][2] - v[0][0]) * (v[0][3] - v[0][1]))
+
+        pool: list[tuple[tuple[int, int, int, int], float, tuple | None, str | None]] = []
+        psize = self.plan["plate"]
+        for box, c in self._detect_plate_boxes(image, conf, psize):
+            pool.append((box, c, None, None))
+
+        def _inside(box, vbox) -> bool:
+            cx = (box[0] + box[2]) / 2.0
+            cy = (box[1] + box[3]) / 2.0
+            return vbox[0] <= cx <= vbox[2] and vbox[1] <= cy <= vbox[3]
+
+        # خودروهایی که از تصویر کامل پلاکشان پیدا نشد: برش خودرو با دقت بیشتر
+        frame_area = max(1, h_full * w_full)
+        for vbox, vlabel in vehicles[:6]:
+            if (vbox[2] - vbox[0]) * (vbox[3] - vbox[1]) < 0.04 * frame_area:
+                continue
+            if any(_inside(b, vbox) for b, _c, _v, _l in pool):
+                continue
+            crop = image[vbox[1]:vbox[3], vbox[0]:vbox[2]]
+            if crop.size == 0:
+                continue
+            for box, c in self._detect_plate_boxes(crop, conf, psize, offset=(vbox[0], vbox[1])):
+                pool.append((box, c, vbox, vlabel))
+
+        if not pool and self.plan.get("retry"):
+            for box, c in self._detect_plate_boxes(image, conf, max(640, psize)):
+                pool.append((box, c, None, None))
+        if not pool:
+            return []
+
+        # ادغام جعبه‌های هم‌پوشان (پلاک تکراری از کل تصویر و برش خودرو)
+        pool.sort(key=lambda t: -(t[1] * max(1.0, (t[0][2] - t[0][0]) * (t[0][3] - t[0][1]))))
+        keep = []
+        for item in pool:
+            if any(_iou(item[0], k[0]) > 0.45 for k in keep):
+                continue
+            keep.append(item)
+
+        reuse_list = [r for r in (reuse or []) if r is not None]
+        now = _time.time()
+        results: list[PlateResult] = []
+        for box, pc, vbox, vlabel in keep[:12]:
+            px1, py1 = max(0, box[0]), max(0, box[1])
+            px2, py2 = min(w_full, box[2]), min(h_full, box[3])
+            if px2 - px1 < 8 or py2 - py1 < 4:
+                continue
+            hit = None
+            for r in reuse_list:
+                rb = getattr(r, "plate_box", None)
+                if (rb and _iou(rb, box) >= 0.55
+                        and (now - getattr(r, "_seen_ts", 0.0)) <= reuse_s
+                        and not getattr(r, "error", None)
+                        and getattr(r, "canonical", "")):
+                    hit = r
+                    break
+            if hit is not None:
+                out = PlateResult(plate=hit.plate, canonical=hit.canonical, chars=list(hit.chars),
+                                  plate_box=(px1, py1, px2, py2), plate_conf=pc,
+                                  plate_type=getattr(hit, "plate_type", "شخصی"), crop=hit.crop)
+            else:
+                m_x, m_y = int(0.06 * (px2 - px1)), int(0.12 * (py2 - py1))
+                crop = image[max(0, py1 - m_y): min(h_full, py2 + m_y),
+                             max(0, px1 - m_x): min(w_full, px2 + m_x)]
+                if crop.size == 0:
+                    continue
+                sub = self.read_plate_crop(crop)
+                out = PlateResult(plate=sub.plate, canonical=sub.canonical, chars=sub.chars,
+                                  plate_box=(px1, py1, px2, py2), plate_conf=pc,
+                                  crop_reasons=list(sub.crop_reasons), error=sub.error,
+                                  plate_type=sub.plate_type, crop=sub.crop)
+            center = ((px1 + px2) / 2.0, (py1 + py2) / 2.0)
+            containing = [v for v in vehicles
+                          if v[0][0] <= center[0] <= v[0][2] and v[0][1] <= center[1] <= v[0][3]]
+            if containing:
+                vb, vl = min(containing, key=lambda v: (v[0][2] - v[0][0]) * (v[0][3] - v[0][1]))
+                out.vehicle_box, out.vehicle_label = vb, vl
+            elif vbox is not None:
+                out.vehicle_box, out.vehicle_label = vbox, vlabel
+            results.append(out)
+
+        def _score(r: PlateResult) -> float:
+            b = r.plate_box
+            area = max(1, (b[2] - b[0]) * (b[3] - b[1])) if b else 1
+            return (1.0 if r.canonical else 0.0) * 1e9 + r.plate_conf * area
+        results.sort(key=_score, reverse=True)
+        return results
 
     # kept for backwards compatibility: the public entry point is read()
     def read_plate_crop(self, crop: np.ndarray, conf: float = 0.25) -> PlateResult:
@@ -363,6 +428,7 @@ class PlateReader:
         chars = drop_overlapping_chars(chars)       # v1.9.2: یک کاراکتر، یک جعبه
         out.chars = chars
         out.plate, out.canonical = compose_plate(chars)
+        out.plate_type = detect_plate_type(chars)   # v1.22.0: نوع از روی حرف پلاک
         if not out.plate:
             out.error = "plate_incomplete"
         return out
@@ -453,7 +519,7 @@ _PLATE_LETTERS = set("ابپتثجچحخدذرزژسشصضطظعغفقکگلمن
 
 def _is_letter(ch: str) -> bool:
     ch = normalize_char(ch)
-    return len(ch) == 1 and ch in _PLATE_LETTERS
+    return (len(ch) == 1 and ch in _PLATE_LETTERS) or ch == "الف"
 
 
 # Latin look-alikes sometimes typed by people used to European plates.
@@ -500,6 +566,53 @@ def drop_overlapping_chars(chars: list[CharBox], overlap: float = 0.45) -> list[
             keep.append(c)
     keep.sort(key=lambda c: c.box[0])          # left -> right again
     return keep
+
+
+def _iou(a, b) -> float:
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+    inter = float(iw * ih)
+    if inter <= 0:
+        return 0.0
+    area_a = max(1.0, float(a[2] - a[0]) * float(a[3] - a[1]))
+    area_b = max(1.0, float(b[2] - b[0]) * float(b[3] - b[1]))
+    return inter / max(1.0, area_a + area_b - inter)
+
+
+# نوع پلاک از روی حرف آن (v1.22.0)
+#   «ت» → تاکسی (زرد)      «پ» → پلیس (سبز)      «الف/ا» → دولتی (قرمز)
+# برای جلوگیری از تشخیص اشتباه، حرف باید اطمینان کافی داشته باشد و اگر «نظر دوم»
+# (CharCNN) با اطمینان حرف دیگری بگوید، نوع ویژه اعلام نمی‌شود.
+_SPECIAL_TYPE_BY_LETTER = {
+    "ت": ("تاکسی", 0.50),
+    "پ": ("پلیس (فراجا)", 0.50),
+    "ا": ("دولتی", 0.62),
+    "الف": ("دولتی", 0.62),
+}
+
+
+def detect_plate_type(chars: list[CharBox]) -> str:
+    """نوع پلاک را از روی حرف با اطمینان کافی تعیین می‌کند؛ پیش‌فرض «شخصی»."""
+    if not chars:
+        return "شخصی"
+    letters = [c for c in chars if _is_letter(c.label)]
+    if not letters:
+        return "شخصی"
+    letters.sort(key=lambda c: -c.conf)
+    top = letters[0]
+    lab = normalize_char(top.label)
+    if lab not in _SPECIAL_TYPE_BY_LETTER:
+        return "شخصی"
+    ptype, need = _SPECIAL_TYPE_BY_LETTER[lab]
+    if top.conf < need:
+        return "شخصی"
+    cl = top.classifier_label
+    if cl is not None and (top.classifier_conf or 0.0) >= 0.6:
+        cln = normalize_char(cl)
+        if cln != lab and not (lab in ("ا", "الف") and cln in ("ا", "الف")):
+            return "شخصی"
+    return ptype
 
 
 def group_chars(chars: list[CharBox]) -> dict[str, str]:

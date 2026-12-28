@@ -240,8 +240,22 @@ input[type=file]::file-selector-button:hover { background: var(--surface-3); bor
   --pw-bg: linear-gradient(180deg, #159455, #055a30);
   --pw-ink: #fff; --pw-edge: #03351c; --pw-flag: #03351c; --pw-div: rgba(255, 255, 255, .45);
 }
+.plate-widget.type-blue {
+  --pw-bg: linear-gradient(180deg, #2a76e8, #0a3a96);
+  --pw-ink: #fff; --pw-edge: #062155; --pw-flag: #062155; --pw-div: rgba(255, 255, 255, .45);
+}
+/* v1.22.0: نوشتهٔ TAXI روی پلاک تاکسی، مشابه پلاک واقعی تاکسی‌های ایران */
+.plate-widget .pw-taxi {
+  position: absolute; top: .05em; left: 50%; transform: translateX(-50%);
+  font-size: .185em; font-weight: 900; letter-spacing: .14em; line-height: 1;
+  color: #1b1b1b; z-index: 2; pointer-events: none; white-space: nowrap;
+}
+/* v1.22.0: پلاک‌های دیگرِ همان تصویر (چند خودرو) */
+.plate-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 14px; margin-top: 10px; }
+.plate-more .plate-wrap { margin-top: 0; gap: 5px; }
+.plate-more .plate-caption { font-size: 10.5px; }
 .plate-widget.type-red .digits, .plate-widget.type-green .digits,
-.plate-widget.type-diplomatic .digits { text-shadow: 0 .02em .05em rgba(0, 0, 0, .4); }
+.plate-widget.type-diplomatic .digits, .plate-widget.type-blue .digits { text-shadow: 0 .02em .05em rgba(0, 0, 0, .4); }
 
 /* اندازه‌ها */
 .plate-widget.sm { --pw-fs: 27px; }

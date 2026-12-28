@@ -451,3 +451,6 @@ body.simple .ez-top :focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(1
   .ez-controls > .ez-hist-mini { border-inline-start: none; border-top: 1px solid var(--line, rgba(255, 255, 255, .1));
     padding: 8px 0 0; padding-inline-start: 0; margin-top: 4px; }
 }
+
+/* v1.22.0: کادر هوشمند دور پلاک روی تصویر زندهٔ وب‌کم */
+.ez-video .ez-boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }

@@ -190,6 +190,19 @@ function ezCamImgLive(img, camId, S) {
   };
 }
 
+/* v1.22.0: بوم کادرهای هوشمند روی تصویر زندهٔ وب‌کم (برای دوربین IP سرور خودش کادر می‌کشد) */
+function ezBoxesShow(slot, out, S) {
+  const box = $(slot === 'B' ? '#ezVideoBox2' : '#ezVideoBox');
+  if (!box) return;
+  let cv = box.querySelector('.ez-boxes');
+  const clear = () => { if (cv) cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); };
+  if (S && S.camId) { clear(); return; }
+  const media = $(slot === 'B' ? '#ezVideo2' : '#ezVideo');
+  if (!media || media.classList.contains('hidden')) { clear(); return; }
+  if (!cv) { cv = document.createElement('canvas'); cv.className = 'ez-boxes'; box.appendChild(cv); }
+  plateBoxesDraw(cv, media, out || {});
+}
+
 function ezShowCamImage(on) {
   if (!ez.camId) return;
   const box = $('#ezVideoBox');
@@ -274,6 +287,7 @@ async function ezStop(silent = false) {
     try { await api(`/api/cameras/${ez.camId}/stop`, { method: 'POST' }); } catch { /* */ }
   }
   clearInterval(ez._camImg);
+  ezBoxesShow('A', null, {});
   ezShowCamImage(false);
   const eV = $('#ezVideo');
   if (eV) { if (eV.srcObject) { try { eV.srcObject.getTracks().forEach((t) => t.stop()); } catch { /* */ } } eV.srcObject = null; eV.classList.add('hidden'); }
@@ -383,6 +397,7 @@ async function ezTick() {
     // منوی حالت کامل روی یک دوربین IP مانده بود، رخداد به نام اشتباه ثبت نشود.
     const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم این دستگاه', timeoutMs: 12000 });
     ez.backoff.errs = 0;
+    ezBoxesShow('A', out, ez);
     ezRender(out);
   } catch (e) {
     ez.backoff.errs += 1;
@@ -653,6 +668,7 @@ async function ez2Tick() {
     ez2._grabbedOnce = true; ez2._nulls = 0;
     const out = await sendFrame(b64, { mode: 'live', camera: 'وب‌کم دوم', session: ez2.session, timeoutMs: 12000 });
     ez2.backoff.errs = 0;
+    ezBoxesShow('B', out, ez2);
     ezRender(out, 'B');
   } catch (e) {
     ez2.backoff.errs += 1;
@@ -799,7 +815,7 @@ function ezRender(out, slot = 'A') {
     if (out.canonical || out.plate) {
       ezVerdict('idle', '◌', tr('در حال تأیید…'),
         trFill('پلاک: {p} — چند فریم دیگر لازم است', { p: out.plate || out.canonical }));
-      ezShowPlate(out.plate || out.canonical);
+      ezShowPlate(out.plate || out.canonical, out.plate_type || (out.grammar && out.grammar.type));
     } else {
       // کدهای داخلی سرور (مثل plate_not_found) هرگز به کاربر نشان داده نمی‌شوند
       const code = (read && (read.error || read.reason)) || '';
@@ -832,7 +848,7 @@ function ezRender(out, slot = 'A') {
   if (ez.holdCfg.showPlateCard === false) {
     $('#ezPlateWrap')?.classList.add('hidden');
   } else {
-    ezShowPlate(plate);
+    ezShowPlate(plate, out.plate_type || (out.grammar && out.grammar.type));
   }
   ezRenderWho(out);
   ezHoldStart(key);
@@ -854,15 +870,17 @@ function ezRender(out, slot = 'A') {
   }
 }
 
-function ezShowPlate(plateText) {
+function ezShowPlate(plateText, ptype) {
   const wrap = $('#ezPlateWrap'); if (!wrap) return;
   $('#ezGuide')?.classList.add('hidden');
   if (!plateText) { wrap.classList.add('hidden'); ez._psig = ''; return; }
-  if (ez._psig === plateText) { wrap.classList.remove('hidden'); return; }   // همان پلاک است
-  ez._psig = plateText;
+  const sig = plateText + '|' + (ptype || '');
+  if (ez._psig === sig) { wrap.classList.remove('hidden'); return; }   // همان پلاک است
+  ez._psig = sig;
   wrap.classList.remove('hidden');
-  $('#ezPlate').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(plateText, { size: '' })}
-    <div class="plate-caption">${esc(tr('پلاک خوانده‌شده'))}</div></div>`;
+  const ty = plateTypeFromLetter(plateText, ptype);
+  $('#ezPlate').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(plateText, { size: '', type: ty })}
+    <div class="plate-caption">${esc(ty ? tr(ty) : tr('پلاک خوانده‌شده'))}</div></div>`;
 }
 
 function ezPlayFor(status_) {

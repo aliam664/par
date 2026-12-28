@@ -46,7 +46,7 @@ from db import DB, seed_demo, STATUS_TEXT
 from error_log import ErrorLog
 from decision import PlateVoter
 from engine import AccessEngine, delivery_bridge
-from lpr_core import PlateReader, fa_digits, parse_canonical, canonical_from_parts, THREADS
+from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS
 from lpr_v26 import YOLO26Reader
 
 APP_VERSION = "1.19.0"
@@ -103,6 +103,9 @@ _active_lock = threading.Lock()
 _voters: Dict[str, PlateVoter] = {}
 _MAX_VOTERS = 512    # سقف نشست‌های رأی‌گیری: رشتهٔ نشست را هر کلاینتی می‌سازد؛ بدون سقف، حافظه آرام آرام پر می‌شد
 _voters_lock = threading.Lock()
+# v1.22.0: نتیجهٔ تازهٔ هر پلاک در هر نشست (برای جلوگیری از پردازش تکراری خودرو)
+_plate_cache: Dict[str, list] = {}
+_plate_cache_lock = threading.Lock()
 
 
 def get_reader():
@@ -280,21 +283,86 @@ def _public_event(e: dict) -> dict:
 # --------------------------------------------------------------------------- #
 # recognition                                                                 #
 # --------------------------------------------------------------------------- #
-def _reader_read(img: np.ndarray, background: bool):
-    """مدل تشخیص را زیر قفل سراسری استنتاج اجرا می‌کند.
+def _reader_read_all(img: np.ndarray, background: bool, session: Optional[str] = None):
+    """v1.22.0: خواندن همهٔ پلاک‌های تصویر زیر قفل سراسری استنتاج.
 
-    اجرای هم‌زمان YOLO روی یک نمونه امن نیست و کندی می‌آورد؛ پس استنتاج سریال می‌شود.
-    حالت پس‌زمینه (دوربین‌های IP) هرگز در صف نمی‌ماند: اگر قفل گرفته بود، None برمی‌گردد
-    و فراخواننده این نوبت را روی فریم تازهٔ بعدی رد می‌کند. درخواست دستی کاربر مسدودکننده است."""
+    خروجی: لیست PlateResult (برای هر خودرو یک نتیجه) یا None اگر پردازشگر مشغول بود
+    (حالت پس‌زمینه هرگز در صف نمی‌ماند). نتیجهٔ همین فریم برای نشست ذخیره می‌شود تا
+    خودرویی که چند فریم جلوی دوربین مانده دوباره کاراکترخوانی نشود.
+    """
     if background:
         if not _inference_lock.acquire(blocking=False):
             return None
-        try:
-            return get_reader().read(img)
-        finally:
-            _inference_lock.release()
-    with _inference_lock:
-        return get_reader().read(img)
+    else:
+        _inference_lock.acquire()
+    try:
+        rd = get_reader()
+        reuse = None
+        if session:
+            with _plate_cache_lock:
+                reuse = list(_plate_cache.get(session, ()))
+        if hasattr(rd, "read_all"):
+            try:
+                results = rd.read_all(img, reuse=reuse)
+            except TypeError:
+                results = rd.read_all(img)
+        else:                       # خوانندهٔ جایگزین در تست‌ها فقط read دارد
+            one = rd.read(img)
+            results = [one] if one is not None else []
+        results = [r for r in (results or []) if r is not None]
+        if session and results:
+            ts = time.time()
+            for r in results:
+                try:
+                    r._seen_ts = ts
+                except Exception:
+                    pass
+            with _plate_cache_lock:
+                _plate_cache[session] = results[:12]
+                if session in _plate_cache:
+                    _plate_cache[session] = _plate_cache.pop(session)
+                while len(_plate_cache) > _MAX_VOTERS:
+                    _plate_cache.pop(next(iter(_plate_cache)))
+        return results
+    finally:
+        _inference_lock.release()
+
+
+def _reader_read(img: np.ndarray, background: bool):
+    """سازگاری: بهترین نتیجهٔ تصویر (همان رفتار قبلی)."""
+    results = _reader_read_all(img, background)
+    if results is None:
+        return None
+    if not results:
+        out = PlateResult()
+        out.error = "plate_not_found"
+        out.crop_reasons.append("plate_not_found")
+        return out
+    return results[0]
+
+
+def _plate_confirmed(r: PlateResult) -> bool:
+    """قرائت کامل و با اطمینان کافی (همان شرط تک‌فریم)."""
+    try:
+        return bool(not r.error and r.canonical and len(r.chars) == 8
+                    and r.plate_conf >= 0.45 and all(c.conf >= 0.5 for c in r.chars))
+    except Exception:
+        return False
+
+
+def _detection_dict(r: PlateResult) -> Dict[str, Any]:
+    ok = _plate_confirmed(r)
+    return {
+        "plate": r.plate,
+        "canonical": r.canonical,
+        "plate_type": getattr(r, "plate_type", "") or "شخصی",
+        "conf": round(float(r.plate_conf or 0.0), 3),
+        "box": list(r.plate_box) if r.plate_box else None,
+        "vehicle_box": list(r.vehicle_box) if r.vehicle_box else None,
+        "confirmed": ok,
+        "status": "confirmed" if ok else "pending",
+        "error": r.error,
+    }
 
 
 def _run_pipeline(*args: Any, **kwargs: Any) -> Dict[str, Any]:
@@ -315,22 +383,31 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
                   min_conf: Optional[float] = None, background: bool = False) -> Dict[str, Any]:
     t0 = time.time()
     try:
-        res = _reader_read(img, background)
+        results = _reader_read_all(img, background, session)
     except Exception as exc:
         errlog.add("تشخیص", "خواندن تصویر ممکن نشد", str(exc), code="frame_read")
         raise HTTPException(500, "خواندن تصویر ممکن نشد — دوباره تلاش کنید")
-    if res is None:   # پس‌زمینه و پردازشگر مشغول بود ← این نوبت رد شود، بدون خطا و بدون صف
+    if results is None:   # پس‌زمینه و پردازشگر مشغول بود ← این نوبت رد شود، بدون خطا و بدون صف
         return {"read": {}, "plate": None, "canonical": "", "plate_conf": 0.0,
                 "elapsed_ms": 0, "crop_reasons": [], "error": "busy",
                 "car_photo": None, "owner_photo": None, "decision": None,
                 "skipped_busy": True}
+    if not results:
+        _empty = PlateResult()
+        _empty.error = "plate_not_found"
+        _empty.crop_reasons.append("plate_not_found")
+        results = [_empty]
+    res = results[0]
     # per-camera minimum plate confidence (set from the camera dialog). Below it the
     # frame is ignored, so a noisy camera does not accumulate low-quality votes.
-    if min_conf is not None and res.plate_conf < min_conf:
-        res.crop_reasons.append("below_camera_min_conf")
-        res.chars = []
-        res.canonical = ""
-        res.error = res.error or "low_plate_confidence"
+    if min_conf is not None:
+        for _r in results:
+            if _r.plate_conf < min_conf:
+                _r.crop_reasons.append("below_camera_min_conf")
+                _r.chars = []
+                _r.canonical = ""
+                _r.error = _r.error or "low_plate_confidence"
+    detections = [_detection_dict(_r) for _r in results]
     if single:
         # single-frame mode (uploaded photo): still needs a complete, confident,
         # grammar-valid read, but no cross-frame vote. The event is flagged so the
@@ -364,20 +441,79 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
         "elapsed_ms": int((time.time() - t0) * 1000),
         "crop_reasons": res.crop_reasons,
         "error": res.error,
+        "plate_type": getattr(res, "plate_type", "") or "شخصی",
+        "image_size": [int(img.shape[1]), int(img.shape[0])],
+        "plates": [
+            {
+                "plate": _r.plate,
+                "canonical": _r.canonical,
+                "plate_type": getattr(_r, "plate_type", "") or "شخصی",
+                "plate_conf": round(float(_r.plate_conf or 0.0), 3),
+                "plate_box": list(_r.plate_box) if _r.plate_box else None,
+                "confirmed": _plate_confirmed(_r),
+                "error": _r.error,
+            }
+            for _r in results
+        ],
+        "detections": detections,
+        "extra_plates": [],
         "car_photo": None,
         "owner_photo": None,
     }
     if len(read.candidates) > 1:
         out["ambiguous"] = read.candidates[:3]
 
+    def _extras_for() -> List[Dict[str, Any]]:
+        """v1.22.0: تصمیم برای خودروهای دیگرِ همان تصویر (هر پلاک مستقل رأی‌گیری می‌شود)."""
+        extra: List[Dict[str, Any]] = []
+        for _r in results:
+            if _r is res or not _r.canonical or _r.error:
+                continue
+            item: Dict[str, Any] = {
+                "plate": _r.plate, "canonical": _r.canonical,
+                "plate_type": getattr(_r, "plate_type", "") or "شخصی",
+                "plate_conf": round(float(_r.plate_conf or 0.0), 3),
+                "plate_box": list(_r.plate_box) if _r.plate_box else None,
+                "confirmed": False, "decision": None,
+            }
+            try:
+                if single:
+                    _v = PlateVoter(min_agree=1, min_score=float(db.settings().get("min_score", "0.62")))
+                    _rd = _v.add(_r)
+                    if _plate_confirmed(_r):
+                        from decision import ReadDecision
+                        _rd = ReadDecision(status="confirmed", key=_r.canonical, plate=_r.plate,
+                                           score=_v._score(_r), n_reads=1, reason="قرائت تک‌فریم",
+                                           best=_r, candidates=[(_r.canonical, 1, _v._score(_r))])
+                else:
+                    _v = get_voter(f"{session}#{_r.canonical}")
+                    _rd = _v.add(_r)
+                item["confirmed"] = _rd.status == "confirmed"
+                if _rd.status == "confirmed":
+                    if commit:
+                        _dd = engine.decide(_rd.key, _rd.plate or _r.plate, confidence=_rd.score,
+                                            camera=camera, source="auto-single" if single else "auto",
+                                            camera_id=camera_id)
+                        item["decision"] = _dd.to_dict()
+                        item["status"] = _dd.status
+                    if not single:
+                        _v.commit(_rd.key)
+            except Exception:
+                pass
+            extra.append(item)
+        return extra
+
     if read.status != "confirmed":
         # Fail closed: never authorise on an unconfirmed read.
         out["decision"] = None
+        if commit:
+            out["extra_plates"] = _extras_for()
         return out
 
     grammar = check_plate(read.key)
     out["grammar"] = {"ok": grammar.ok, "type": grammar.plate_type,
-                      "province": grammar.province, "errors": grammar.errors,
+                      "province": grammar.province, "code": grammar.parts.get("code", ""),
+                      "errors": grammar.errors,
                       "warnings": grammar.warnings}
 
     if not commit:
@@ -388,6 +524,7 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
         out["owner_photo"] = (d.resident or {}).get("photo") if d.status == 1 else None
         if not single:
             voter.commit(read.key)      # v1.9.2: the next different plate starts a fresh count
+        out["extra_plates"] = _extras_for()
         return out
 
     frame_name = plate_crop = None
@@ -434,6 +571,7 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
         out["single_frame"] = True
     else:
         voter.commit(read.key)          # v1.9.2: same car keeps counting, a new car starts fresh
+    out["extra_plates"] = _extras_for()
     # v1.9.2 — the vote buffer is NOT cleared here on purpose.
     # It used to be reset after every committed decision, so the very next frame
     # of the SAME car in front of the SAME camera started counting from zero:

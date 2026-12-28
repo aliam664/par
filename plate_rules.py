@@ -55,6 +55,7 @@ PERSONAL_LETTERS = {"ب", "ج", "د", "س", "ص", "ط", "ق", "ل", "م", "ن", 
 # special letters -> (plate type, colour, usually allowed in a residential garage?)
 SPECIAL_LETTERS: dict[str, tuple[str, str, bool]] = {
     "الف": ("دولتی", "قرمز", False),
+    "ا": ("دولتی", "قرمز", False),
     "ت": ("تاکسی", "زرد", False),
     "ع": ("عمومی / حمل بار و مسافر", "زرد", False),
     "پ": ("پلیس (فراجا)", "یشمی", False),
@@ -81,15 +82,21 @@ class PlateCheck:
     parts: dict[str, str] = field(default_factory=dict)
 
 
+# «الف» روی پلاک‌های دولتی ممکن است به شکل «ا» یا «الف» خوانده شود
+_ALEF_FORMS = {"ا", "الف", "الفـ"}
+
+
 def check(key: str, allowed_types: tuple[str, ...] = ("شخصی", "معلولین و جانبازان")) -> PlateCheck:
     """Validate a canonical key such as '28-ی-689-23' against the grammar."""
-    m = re.fullmatch(r"(\d{2})-([^\d\-])-(\d{3})-(\d{2})", (key or "").strip())
+    m = re.fullmatch(r"(\d{2})-([^\d\-]{1,4})-(\d{3})-(\d{2})", (key or "").strip())
     if not m:
         return PlateCheck(ok=False, canonical=key, errors=["قالب پلاک نامعتبر است"])
     a, letter, c, code = m.groups()
     res = PlateCheck(ok=True, canonical=key, parts={"a": a, "letter": letter, "c": c, "code": code})
 
-    if letter in PERSONAL_LETTERS:
+    if letter in _ALEF_FORMS:
+        res.plate_type = "دولتی"
+    elif letter in PERSONAL_LETTERS:
         res.plate_type = "شخصی"
     elif letter in SPECIAL_LETTERS:
         res.plate_type = SPECIAL_LETTERS[letter][0]

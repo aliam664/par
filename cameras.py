@@ -165,6 +165,10 @@ class CameraWorker:
         self._jpeg_cond = threading.Condition(self._lock)
         self._viewers = 0
         self._pipe_ema = None
+        # v1.22.0: کادرهای هوشمند پلاک که روی تصویر زنده کشیده می‌شوند
+        self._dets: list = []
+        self._dets_ts = 0.0
+        self._dets_size = (0, 0)
 
     # ---------------------------- lifecycle ---------------------------- #
     def start(self):
@@ -268,6 +272,18 @@ class CameraWorker:
         try:
             h, w = frame.shape[:2]
             small = cv2.resize(frame, (640, max(1, int(640 * h / max(1, w)))))
+            # v1.22.0: کادر قرمز (در حال خواندن) / سبز (پلاک خوانده شد) دور هر پلاک
+            dets = self._active_dets(now)
+            if dets:
+                sw, sh = self._dets_size
+                k = small.shape[1] / max(1.0, float(sw))
+                for d in dets:
+                    b = d.get("box")
+                    if not b:
+                        continue
+                    x1, y1, x2, y2 = [int(round(v * k)) for v in b]
+                    color = (34, 197, 94) if d.get("confirmed") else (68, 68, 239)
+                    cv2.rectangle(small, (x1, y1), (x2, y2), color, 2)
             okj, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if okj:
                 with self._jpeg_cond:
@@ -276,6 +292,24 @@ class CameraWorker:
                     self._jpeg_cond.notify_all()
         except Exception:      # dashboard preview must never stall recognition
             pass
+
+    # ---------------------------- smart boxes ---------------------------- #
+    def set_detections(self, dets, frame_shape=None) -> None:
+        with self._lock:
+            self._dets = [d for d in (dets or []) if d.get("box")]
+            self._dets_ts = time.time()
+            if self._dets and frame_shape is not None:
+                try:
+                    self._dets_size = (int(frame_shape[1]), int(frame_shape[0]))
+                except Exception:
+                    pass
+
+    def _active_dets(self, now: float | None = None) -> list:
+        now = time.time() if now is None else now
+        with self._lock:
+            if not self._dets or (now - self._dets_ts) > 3.5:
+                return []
+            return list(self._dets)
 
     # ------------------------------ loop ------------------------------- #
     def _run(self, stop_ev):
@@ -365,6 +399,7 @@ class CameraWorker:
 
                 # ---- cooldown: preview only, but never busy-spin ----
                 if time.time() < self._cooldown_until:
+                    self.set_detections([])
                     next_due = t_an0 + 0.2
                     continue
 
@@ -401,6 +436,10 @@ class CameraWorker:
                     self.status.busy_skips += 1
                     next_due = t_an0 + 0.25
                     continue
+                try:
+                    self.set_detections(out.get("detections"), frame.shape[:2])
+                except Exception:
+                    pass
                 _dur = time.time() - t_an0
                 self._pipe_ema = _dur if self._pipe_ema is None else 0.65 * self._pipe_ema + 0.35 * _dur
                 self._ana_n += 1

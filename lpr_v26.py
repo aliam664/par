@@ -23,6 +23,7 @@ lpr_v26.py — موتور دوم تشخیص پلاک با YOLO26 (end2end، بد
 from __future__ import annotations
 
 import os
+import time as _time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,7 +37,8 @@ except Exception as exc:  # pragma: no cover
     YOLO = None
     _YOLO_IMPORT_ERROR = exc
 
-from lpr_core import CharBox, PlateResult, _is_digit, _is_letter, compose_plate, normalize_char
+from lpr_core import (CharBox, PlateResult, _iou, _is_digit, _is_letter, compose_plate,
+                      detect_plate_type, normalize_char)
 
 MODELS = Path(__file__).resolve().parent / "models"
 V26_CARS = "ir_lpr_v26_cars.pt"
@@ -184,10 +186,21 @@ class YOLO26Reader:
     # ------------------------------ public API ------------------------------ #
     def read(self, image: np.ndarray, conf: float | None = None) -> PlateResult:
         """خواندن پلاک از تصویر کامل خودرو (همان قرارداد PlateReader.read)."""
-        out = PlateResult()
-        if image is None or image.size == 0:
-            out.error = "empty image"
+        results = self.read_all(image, conf=conf)
+        if not results:
+            out = PlateResult()
+            out.error = "plate_not_found"
+            out.crop_reasons.append("plate_not_found")
             return out
+        return results[0]
+
+    def read_all(self, image: np.ndarray, conf: float | None = None, reuse=None,
+                 reuse_s: float = 2.0) -> list[PlateResult]:
+        """v1.22.0: خواندن همهٔ پلاک‌های تصویر (چند خودروی هم‌زمان) + استفادهٔ مجدد
+        از نتیجهٔ تازهٔ همان خودرو برای جلوگیری از پردازش تکراری."""
+        results: list[PlateResult] = []
+        if image is None or image.size == 0:
+            return results
         h_full, w_full = image.shape[:2]
         pconf = self.plan["plate_conf"] if conf is None else conf
 
@@ -197,30 +210,54 @@ class YOLO26Reader:
             big = max(self.plan["cars"], 640) if self.plan["cars"] < 640 else 640
             plates = self._plate_boxes(image, pconf, big)
         if not plates:
-            out.error = "plate_not_found"
-            out.crop_reasons.append("plate_not_found")
-            return out
+            return results
 
-        # پلاکِ بزرگ‌تر و مطمئن‌تر: اولویت با اطمینان، سپس اندازه
-        plates.sort(key=lambda d: -(d.w * d.h) * d.conf)
-        p = plates[0]
-        px1, py1 = max(0, int(p.x1)), max(0, int(p.y1))
-        px2, py2 = min(w_full, int(p.x2)), min(h_full, int(p.y2))
-        if px2 - px1 < 8 or py2 - py1 < 4:
-            out.error = "empty_plate_crop"
-            return out
-        out.plate_box = (px1, py1, px2, py2)
-        out.plate_conf = float(p.conf)
+        # حذف جعبه‌های تکراری هم‌پوشان + مرتب‌سازی بر اساس اهمیت (اندازه × اطمینان)
+        raw = sorted(((d.x1, d.y1, d.x2, d.y2, d.conf) for d in plates), key=lambda b: -(b[4]))
+        kept_boxes = []
+        for b in raw:
+            if any(_iou(b[:4], k[:4]) > 0.55 for k in kept_boxes):
+                continue
+            kept_boxes.append(b)
+        kept_boxes.sort(key=lambda b: -((b[2] - b[0]) * (b[3] - b[1]) * b[4]))
 
-        crop = image[py1:py2, px1:px2]
-        sub = self.read_plate_crop(crop)
-        sub.plate_box, sub.plate_conf = out.plate_box, out.plate_conf
-        sub.vehicle_box, sub.vehicle_label = out.vehicle_box, out.vehicle_label
-        if sub.error:
-            out.error = sub.error
-            out.crop_reasons.extend(sub.crop_reasons)
-            return out
-        return sub
+        reuse_list = [r for r in (reuse or []) if r is not None]
+        now = _time.time()
+        for x1, y1, x2, y2, conf_ in kept_boxes[:12]:
+            px1, py1 = max(0, int(x1)), max(0, int(y1))
+            px2, py2 = min(w_full, int(x2)), min(h_full, int(y2))
+            if px2 - px1 < 8 or py2 - py1 < 4:
+                continue
+            box = (px1, py1, px2, py2)
+            hit = None
+            for r in reuse_list:
+                rb = getattr(r, "plate_box", None)
+                if (rb and _iou(rb, box) >= 0.55
+                        and (now - getattr(r, "_seen_ts", 0.0)) <= reuse_s
+                        and not getattr(r, "error", None)
+                        and getattr(r, "canonical", "")):
+                    hit = r
+                    break
+            if hit is not None:
+                out = PlateResult(plate=hit.plate, canonical=hit.canonical, chars=list(hit.chars),
+                                  plate_box=box, plate_conf=float(conf_),
+                                  plate_type=getattr(hit, "plate_type", "شخصی"), crop=hit.crop)
+                results.append(out)
+                continue
+            crop = image[py1:py2, px1:px2]
+            sub = self.read_plate_crop(crop)
+            sub.plate_box, sub.plate_conf = box, float(conf_)
+            if sub.error:
+                results.append(sub)
+                continue
+            results.append(sub)
+
+        def _score(r: PlateResult) -> float:
+            b = r.plate_box
+            area = max(1, (b[2] - b[0]) * (b[3] - b[1])) if b else 1
+            return (1.0 if r.canonical else 0.0) * 1e9 + r.plate_conf * area
+        results.sort(key=_score, reverse=True)
+        return results
 
     def read_plate_crop(self, crop: np.ndarray, conf: float | None = None) -> PlateResult:
         """خواندن کاراکترهای یک تصویر بریده‌شدهٔ پلاک."""
@@ -273,6 +310,7 @@ class YOLO26Reader:
         chars.sort(key=lambda cb: ((cb.box[0] + cb.box[2]) / 2.0, cb.box[1]))
         out.chars = chars
         out.plate, out.canonical = compose_plate(chars)
+        out.plate_type = detect_plate_type(chars)
         if not out.plate:
             out.error = "plate_incomplete"
         return out

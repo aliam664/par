@@ -668,3 +668,7 @@ body:not(.simple) .howto { display: none; }
 .barrier-ctl .barrier-sep { width: 1px; height: 22px; background: var(--line-2, rgba(255,255,255,.14)); margin: 0 4px; }
 .b-armed-state.ok { color: #9af0cd; }
 .barrier-card .b-port, .barrier-card .b-port-sel { width: 100%; margin-top: 6px; }
+
+/* v1.22.0: کادر هوشمند دور پلاک روی نمای زنده (وب‌کم / تصویر) */
+.video-box .scan-boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.video-box .live-dot, .video-box .corner { z-index: 5; }

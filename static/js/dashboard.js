@@ -534,10 +534,18 @@ function renderDecision(out) {
   }
 
   $('#charsWrap').classList.remove('hidden');
-  const ptype = (out.grammar && out.grammar.type) || '';
+  const ptype = plateTypeFromLetter(d.plate || out.plate || '', (out.grammar && out.grammar.type) || out.plate_type || '');
   const ptext = d.plate || out.plate || '';
+  let moreHtml = '';
+  const others = (out.plates || []).filter((p) => p && p.plate && p.canonical && p.canonical !== (d.key || out.canonical || ''));
+  if (others.length) {
+    moreHtml = `<div class="plate-more">${others.slice(0, 5).map((p) => {
+      const t = plateTypeFromLetter(p.plate, p.plate_type || '');
+      return `<div class="plate-wrap">${plateWidgetHtml(p.plate, { size: 'xs', type: t })}<div class="plate-caption">${esc(t || '')}</div></div>`;
+    }).join('')}</div>`;
+  }
   $('#plateWidget').innerHTML = `<div class="plate-wrap">${plateWidgetHtml(ptext, { type: ptype })}
-    <div class="plate-caption"><span class="dot" style="background:${meta.color || 'var(--muted)'}"></span>${esc(ptype || d.status_text || '')}${out.grammar && out.grammar.province ? ' · ' + esc(out.grammar.province) : ''}${out.grammar && out.grammar.code ? ' · کد ' + fa(out.grammar.code) : ''}</div></div>`;
+    <div class="plate-caption"><span class="dot" style="background:${meta.color || 'var(--muted)'}"></span>${esc(ptype || d.status_text || '')}${out.grammar && out.grammar.province ? ' · ' + esc(out.grammar.province) : ''}${out.grammar && out.grammar.code ? ' · کد ' + fa(out.grammar.code) : ''}</div></div>${moreHtml}`;
 
   const lat = $('#latencyTag');
   if (lat && out.elapsed_ms != null) lat.textContent = fa(out.elapsed_ms) + ' میلی‌ثانیه';
@@ -645,6 +653,7 @@ async function submitFile(file, isVideo = false) {
   try {
     const out = await api('/api/recognize', { method: 'POST', body: fd });
     if (out.decision) renderDecision(out); else renderPending(out.read, out.plate);
+    drawScanBoxes(out);
   } catch (e) { toast(e.message, 'err'); renderIdle('خواندن تصویر ممکن نشد', e.message); }
   finally { setLive('آماده'); }
 }
@@ -677,6 +686,19 @@ const grabFrame = () => {
   return c.toDataURL('image/jpeg', 0.9);
 };
 
+/* v1.22.0: کادر هوشمند دور پلاک‌ها روی نمای زنده (وب‌کم یا تصویر آپلودی) */
+function drawScanBoxes(out) {
+  const box = $('#videoBox');
+  if (!box) return;
+  let cv = $('#scanBoxes');
+  if (!cv) { cv = document.createElement('canvas'); cv.id = 'scanBoxes'; cv.className = 'scan-boxes'; box.appendChild(cv); }
+  const vid = $('#video'), still = $('#still');
+  const useVideo = vid && !vid.classList.contains('hidden') && vid.videoWidth;
+  const media = useVideo ? vid : (still && !still.classList.contains('hidden') ? still : null);
+  if (!media) { cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); return; }
+  plateBoxesDraw(cv, media, out || {});
+}
+
 /* Live webcam loop with back-pressure: never more than one frame in flight, and an
    adaptive interval (4 fps → down to ~1 fps) when the server/CPU is slow. Without this
    a slow machine queues frames faster than it can read them and the whole tab crawls. */
@@ -692,6 +714,7 @@ async function tick() {
   try {
     const out = await sendFrame(b64);
     _camBackoff.errs = 0;
+    drawScanBoxes(out);
     if (out.decision) renderDecision(out);
     else if (out.read) renderPending(out.read, out.plate);
   } catch (e) {
@@ -792,6 +815,7 @@ async function startCamFeed() {
 function stopCamFeed(silent = false) {
   state.webcamActive = false;
   clearInterval(state.camTimer); clearTimeout(state.camTimer); state.camTimer = null; _camBusy = false;
+  const _cv = $('#scanBoxes'); if (_cv) _cv.getContext('2d').clearRect(0, 0, _cv.width, _cv.height);
   const video = $('#video');
   if (video?.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
   if (video) { video.srcObject = null; video.classList.add('hidden'); }

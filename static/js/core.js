@@ -194,25 +194,44 @@ const FRAME_ERR_TEXT = {
 /* ---- پلاک ایران: تبدیل متن به قطعه‌های ویجت --------------------------------
    ورودی می‌تواند «۲۸ ی ۶۸۹ - ۲۳» یا «28-ی-689-23» باشد.                     */
 function plateParts(plateText) {
-  const t = String(plateText || '').replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+  const raw = String(plateText || '');
+  const t = raw.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
   const digits = (t.match(/\d/g) || []);
+  const alef = /الفـ?|الف/.test(t);
   const letters = (t.match(/[\u0600-\u06FFA-Za-z]/g) || []).filter((c) => c.trim());
-  if (digits.length < 7 || !letters.length) return null;
-  return { a: digits.slice(0, 2).join(''), letter: letters[0], c: digits.slice(2, 5).join(''), code: digits.slice(5, 7).join('') };
+  if (digits.length < 7 || (!letters.length && !alef)) return null;
+  let letter = letters[0] || '';
+  if (alef) letter = 'الف';
+  if (letter === 'ا') letter = 'الف';
+  return { a: digits.slice(0, 2).join(''), letter, c: digits.slice(2, 5).join(''), code: digits.slice(5, 7).join('') };
 }
 
 const PLATE_TYPE_CLASS = {
   'شخصی': '', 'تاکسی': 'type-taxi', 'دولتی': 'type-red', 'دیپلماتیک': 'type-diplomatic',
-  'معلولین و جانبازان': 'type-green', 'عمومی': 'type-yellow', 'کشاورزی': 'type-yellow',
-  'پلیس': 'type-green', 'نظامی': 'type-green', 'سپاه': 'type-green', 'سازمانی': 'type-green',
+  'معلولین و جانبازان': 'type-green', 'عمومی': 'type-yellow', 'عمومی / حمل بار و مسافر': 'type-yellow',
+  'کشاورزی': 'type-yellow', 'پلیس': 'type-green', 'پلیس (فراجا)': 'type-green', 'نظامی': 'type-green',
+  'سپاه': 'type-green', 'سازمانی': 'type-green', 'ارتش': 'type-blue', 'گذر موقت': '',
 };
+
+/* v1.22.0: نوع پلاک به‌صورت خودکار از روی حرف پلاک تعیین می‌شود
+   «ت» → تاکسی (زرد)   «پ» → پلیس (سبز)   «الف/ا» → دولتی (قرمز) */
+function plateTypeFromLetter(plateText, fallback) {
+  const p = plateParts(plateText);
+  const L = p ? String(p.letter || '') : '';
+  if (L === 'ت') return 'تاکسی';
+  if (L === 'پ') return 'پلیس (فراجا)';
+  if (L === 'الف' || L === 'ا') return 'دولتی';
+  return fallback || '';
+}
 
 function plateWidgetHtml(plateText, opts = {}) {
   const p = plateParts(plateText);
-  const cls = ['plate-widget', opts.size || '', PLATE_TYPE_CLASS[opts.type] || '', opts.plain ? 'plain' : ''].filter(Boolean).join(' ');
+  const ptype = plateTypeFromLetter(plateText, opts.type);
+  const cls = ['plate-widget', opts.size || '', PLATE_TYPE_CLASS[ptype] || '', opts.plain ? 'plain' : ''].filter(Boolean).join(' ');
   if (!p) return `<div class="${cls}"><div class="digits">${esc(plateText || '—')}</div></div>`;
   const d = (x) => fa(x);
-  return `<div class="${cls}" title="${esc(plateText)}" dir="ltr">
+  const taxi = ptype === 'تاکسی' ? '<span class="pw-taxi">TAXI</span>' : '';
+  return `<div class="${cls}" title="${esc(plateText)}" dir="ltr">${taxi}
     <div class="pw-flag"><i></i><span>I.R.<br>IRAN</span></div>
     <div class="digits">${d(p.a)}</div>
     <div class="letter">${esc(p.letter)}</div>
@@ -323,4 +342,52 @@ function closeFrameLightbox() {
   const b = document.getElementById('frameLightbox');
   if (b) b.remove();
   document.removeEventListener('keydown', _frameLightboxKey);
+}
+
+/* ───────────────── v1.22.0: کادر هوشمند دور پلاک روی تصویر زنده ─────────────────
+   قرمز = پلاک دیده شد ولی هنوز کامل خوانده/تأیید نشده، سبز = پلاک خوانده شد.
+   مختصات جعبه‌ها از سرور در مقیاس تصویر پردازش‌شده برمی‌گردد و اینجا با
+   object-fit: contain روی همان تصویر نمایش‌داده‌شده منطبق می‌شود. */
+function plateBoxesDraw(canvas, media, out) {
+  if (!canvas || !media) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const cr = canvas.getBoundingClientRect();
+  const cw = Math.max(1, Math.round(cr.width)), ch = Math.max(1, Math.round(cr.height));
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  ctx.clearRect(0, 0, cw, ch);
+  const dets = (out && out.detections) || [];
+  if (!dets.length) return;
+  const mw = media.videoWidth || media.naturalWidth || 0;
+  const mh = media.videoHeight || media.naturalHeight || 0;
+  const isz = (out && out.image_size) || [];
+  const iw = Number(isz[0]) || mw, ih = Number(isz[1]) || mh;
+  if (!mw || !mh || !iw || !ih) return;
+  const scale = Math.min(cw / mw, ch / mh);
+  const dw = mw * scale, dh = mh * scale;
+  const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
+  for (const d of dets) {
+    const b = d.box;
+    if (!b || b.length < 4) continue;
+    const x = ox + (b[0] / iw) * dw, y = oy + (b[1] / ih) * dh;
+    const w = ((b[2] - b[0]) / iw) * dw, h = ((b[3] - b[1]) / ih) * dh;
+    const ok = !!d.confirmed;
+    ctx.lineWidth = Math.max(2, Math.round(cw / 220));
+    ctx.strokeStyle = ok ? '#22c55e' : '#ef4444';
+    ctx.shadowColor = 'rgba(0, 0, 0, .55)';
+    ctx.shadowBlur = 4;
+    ctx.strokeRect(x, y, w, h);
+    ctx.shadowBlur = 0;
+    if (d.plate) {
+      const label = String(d.plate);
+      ctx.font = `600 ${Math.max(11, Math.round(cw / 46))}px Vazirmatn, "Segoe UI", sans-serif`;
+      const tw = ctx.measureText(label).width + 10;
+      const ty = Math.max(0, y - 22);
+      ctx.fillStyle = ok ? 'rgba(21, 128, 61, .92)' : 'rgba(185, 28, 28, .92)';
+      ctx.fillRect(x, ty, tw, 21);
+      ctx.fillStyle = '#fff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + 5, ty + 11);
+    }
+  }
 }
