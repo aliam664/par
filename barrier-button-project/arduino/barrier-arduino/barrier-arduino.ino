@@ -14,6 +14,8 @@
  *   PC → "TESTOFF"       → فقط در STEP_MODE: فوراً پایهٔ 12 را رها کن (INPUT) و همهٔ پالس‌ها را قطع کن
  *   PC → "STATE"      → پاسخ "STATE <green> <red>"   (از ورودی‌های فلاشر)
  *   PC → "PING"       → پاسخ "PONG"
+ *   PC → "INFO"       → پاسخ "INFO FW=<نسخه> STEP_MODE=<0/1> TEST=<0/1>" (برای برنامهٔ تشخیص)
+ *   پاسخ "BUSY" یعنی پالس/تست قبلی هنوز در جریان است؛ کامپیوتر باید چند لحظه صبر و دوباره تلاش کند.
  *
  * سیم‌کشی (همهٔ خروجی‌ها کنتاکت خشک‌اند؛ به ترمینال‌های برد هیچ ولتاژی ندهید):
  *   رلهٔ OPEN : COM ← GND برد بین ← NO
@@ -73,6 +75,7 @@ const uint8_t PIN_STEP_RETURN = 13;  // سرِ دوم اتصال: در setup خ�
 // این را false کنید (سیم‌کشی و منطق نرم‌افزار عوض نمی‌شود).
 const bool RELAY_ACTIVE_LOW = true;
 
+const char* const FW_VERSION = "2.3.0";   // نسخهٔ فریمور — برنامهٔ کامپیوتر با فرمان INFO می‌خواندش
 const unsigned long BAUD = 115200;
 const unsigned long DEFAULT_PULSE_MS = 700;
 const unsigned long MAX_PULSE_MS = 5000;
@@ -105,12 +108,13 @@ uint8_t autoStage = 0;                 // وضعیت توالی خودکار (ا
 
 void releaseStepPin() { pinMode(PIN_STEP, INPUT); }   // آزاد: بایاس خود ماژول رله را خاموش نگه می‌دارد
 
-void startTestPulse(uint8_t level, unsigned long ms) {
-  if (testStage != 0 || autoStage != 0) return;   // تست/توالی قبلی تمام نشده؛ جدید را رد کن
+bool startTestPulse(uint8_t level, unsigned long ms) {
+  if (testStage != 0 || autoStage != 0) return false;   // تست/توالی قبلی تمام نشده؛ رد می‌شود (پاسخ BUSY)
   pinMode(PIN_STEP, OUTPUT);
   digitalWrite(PIN_STEP, level);       // LOW = مثل IN به GND/13 ، HIGH = مثل IN به 5V
   testStage = 1;
   testUntil = millis() + ms;
+  return true;
 }
 
 void updateTestPulse() {
@@ -125,13 +129,14 @@ void updateTestPulse() {
 unsigned long autoUntil = 0;           // autoStage بالا تعریف شده؛ 0 بیکار، 1 پالس LOW، 2 فاصله، 3 پالس HIGH
 unsigned long autoPulseMs = DEFAULT_PULSE_MS;
 
-void startAutoPulse(unsigned long ms) {
-  if (autoStage != 0 || testStage != 0) return;   // توالی/تست قبلی تمام نشده؛ پالس تکراری نگیر
+bool startAutoPulse(unsigned long ms) {
+  if (autoStage != 0 || testStage != 0) return false;   // توالی/تست قبلی تمام نشده؛ پالس تکراری نگیر (پاسخ BUSY)
   autoPulseMs = ms;
   pinMode(PIN_STEP, OUTPUT);
   digitalWrite(PIN_STEP, LOW);         // تلاش اول: مثل وصل‌کردن IN به GND/D13 (اکتیو‌لو)
   autoStage = 1;
   autoUntil = millis() + autoPulseMs;
+  return true;
 }
 
 void updateAutoPulse() {
@@ -187,20 +192,26 @@ void handleLine(String line) {
 
   if (cmd == "PING") {
     Serial.println("PONG");
+  } else if (cmd == "INFO") {
+    // اطلاعات فریمور برای برنامهٔ تشخیص: نسخه + روشن/خاموش بودن STEP_MODE و پشتیبانی تست
+    Serial.print("INFO FW=");
+    Serial.print(FW_VERSION);
+    Serial.print(" STEP_MODE=");
+    Serial.print(STEP_MODE ? 1 : 0);
+    Serial.print(" TEST=");
+    Serial.print(STEP_MODE ? 1 : 0);
+    Serial.println();
   } else if (STEP_MODE && (cmd == "STEP" || cmd == "OPEN" || cmd == "CLOSE" || cmd == "STOP" || cmd == "LINK")) {
     // همین‌جا «وصل‌شدن ۱۲ به ۱۳» اتفاق می‌افتد: D12 پالس می‌خورد و چون D13 ثابت LOW است،
     // ورودی رله بین D12 و D13 وصل می‌شود. تست خودکار هر دو حالت (LOW سپس HIGH) یعنی
     // با هر نوع ماژول رله‌ای خودکار کار می‌کند، بدون تست دستی سیم و بدون تنظیم اکتیو.
-    startAutoPulse(parseMs(arg));
-    Serial.println("OK");
+    Serial.println(startAutoPulse(parseMs(arg)) ? "OK" : "BUSY");   // BUSY = توالی قبلی تمام نشده
   } else if (STEP_MODE && cmd == "TESTLOW") {
     // تشخیص نوع رله: ۱۲ فقط LOW (مثل وصل‌کردن دستی IN به GND/13) به مدت arg میلی‌ثانیه
-    startTestPulse(LOW, parseMs(arg));
-    Serial.println("OK");
+    Serial.println(startTestPulse(LOW, parseMs(arg)) ? "OK" : "BUSY");
   } else if (STEP_MODE && cmd == "TESTHIGH") {
     // تشخیص نوع رله: ۱۲ فقط HIGH (مثل وصل‌کردن دستی IN به 5V) به مدت arg میلی‌ثانیه
-    startTestPulse(HIGH, parseMs(arg));
-    Serial.println("OK");
+    Serial.println(startTestPulse(HIGH, parseMs(arg)) ? "OK" : "BUSY");
   } else if (STEP_MODE && cmd == "TESTOFF") {
     autoStage = 0;      // هر توالی در حال اجرا را قطع و پایه را آزاد کن
     testStage = 0;

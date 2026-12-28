@@ -172,6 +172,9 @@ def send_open(port=PORT):
     if reply.startswith("OK"):
         log_event(f"[{port}] فرمان {COMMAND} {PULSE_MS} ارسال شد (OK)")
         return True, "فرمان بازشدن ارسال شد (آردوینو پاسخ OK داد)"
+    if reply.startswith("BUSY"):
+        log_event(f"[{port}] پاسخ BUSY به {COMMAND} — فرمان قبلی هنوز تمام نشده")
+        return False, "آردوینو هنوز در حال انجام فرمان قبلی است — چند لحظه صبر کنید و دوباره دکمه را بزنید"
     if "ERR" in reply.upper():
         log_event(f"[{port}] پاسخ ERR به {COMMAND} — STEP_MODE روی برد روشن نیست")
         return False, ("آردوینو جواب داد ولی فرمان را قبول نکرد (ERR) — روی برد باید فریمور "
