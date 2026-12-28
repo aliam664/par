@@ -1018,9 +1018,29 @@ function bindEasy() {
     if (k === 'a') { EZAppearance.open(); return; }
     if (k === 'l') { EZAppearance.toggleLang(); return; }
     if (k === 't') { EZAppearance.cycleTheme(); return; }
+    if (k === 'm') { ezToggleLayout(); return; }
     if (k === 'c') { ezCopyLastPlate(); return; }
   });
   $('#ezHist')?.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-ezframe]');
+    if (!row) return;
+    const f = row.dataset.ezframe;
+    if (f) showFrame(frameUrl(f));
+  });
+  // v1.24.0 — جست‌وجوی سریع پلاک در تاریخچه + جابه‌جایی بین حالت اول و دوم
+  $('#ezLayoutBtn')?.addEventListener('click', ezToggleLayout);
+  $('#ezHistSearchBtn')?.addEventListener('click', ezSearchOpen);
+  $('#ezSearchClose')?.addEventListener('click', ezSearchClose);
+  $('#ezSearchScrim')?.addEventListener('click', ezSearchClose);
+  $('#ezSearchGo')?.addEventListener('click', ezSearchRun);
+  $('#ezSearchInput')?.addEventListener('input', () => {
+    clearTimeout(ezSearchTimer);
+    ezSearchTimer = setTimeout(ezSearchRun, 350);
+  });
+  $('#ezSearchInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { clearTimeout(ezSearchTimer); ezSearchRun(); }
+  });
+  $('#ezSearchResults')?.addEventListener('click', (e) => {
     const row = e.target.closest('[data-ezframe]');
     if (!row) return;
     const f = row.dataset.ezframe;
@@ -1232,6 +1252,7 @@ async function ezBoot() {
   bindEasy();
   ezSyncMute();
   EZAppearance.syncLangBtn();
+  ezSyncLayoutBtn();
   $('#ezAppearanceBtn')?.addEventListener('click', () => EZAppearance.open());
   $('#ezHelpBtn')?.addEventListener('click', () => EZAppearance.help());
   $('#ezAboutBtn')?.addEventListener('click', ezAboutOpen);
@@ -1260,6 +1281,7 @@ async function ezBoot() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('#ezSndDlg')?.classList.contains('hidden')) ezSndClose();
+    ezSearchClose();
     ezAboutClose();
     EZAppearance.close();
     EZAppearance.helpClose();
@@ -1395,8 +1417,10 @@ function ezRelang() {
   ezHealthTick();
   ezStatsTick();
   if (ez._tickClock) ez._tickClock();
+  ezSyncLayoutBtn();
   if (!$('#ezSndDlg')?.classList.contains('hidden')) ezSndOpen();
   if (!$('#apAboutDlg')?.classList.contains('hidden')) ezAboutRender();
+  if (!$('#ezSearchDlg')?.classList.contains('hidden')) ezSearchRun();
   if (ez.lastOut) {
     ezHoldClear();
     ez._vsig = ''; ez._rsig = ''; ez._psig = '';
@@ -1435,6 +1459,92 @@ function ezAboutClose() {
   $('#apAboutScrim')?.classList.add('hidden');
   AboutContacts.cleanup(dialog);
   if (wasOpen) $('#ezAboutBtn')?.focus();
+}
+
+/* ───────────────── v1.24.0: جست‌وجوی سریع پلاک در تاریخچه (کامل و جزئی) ───────────────── */
+let ezSearchTimer = null;
+
+function ezSearchOpen() {
+  $('#ezSearchDlg')?.classList.remove('hidden');
+  $('#ezSearchScrim')?.classList.remove('hidden');
+  setTimeout(() => $('#ezSearchInput')?.focus(), 60);
+}
+function ezSearchClose() {
+  $('#ezSearchDlg')?.classList.add('hidden');
+  $('#ezSearchScrim')?.classList.add('hidden');
+}
+function ezSearchPermit(e) {
+  const ps = e.permit_status || '';
+  const kind = e.permit_kind || '';
+  if (!ps) return '—';
+  return kind ? `${tr(ps)} (${tr(kind)})` : tr(ps);
+}
+function ezSearchRowHtml(e) {
+  const tagCls = e.status === 1 ? 'ok' : e.status === 0 ? 'bad' : 'warn';
+  const icon = e.status === 1 ? '✓' : e.status === 0 ? '✕' : '!';
+  const dir = e.direction === 'exit' ? tr('خروج') : e.direction === 'entry' ? tr('ورود') : '—';
+  const when = String(ezFmtTime(e.ts));
+  const parts = when.split('·');
+  const date = (parts[0] || '').trim();
+  const time = (parts[1] || '').trim();
+  const frame = e.frame || '';
+  const plate = e.plate_display || e.plate_key || '—';
+  const owner = e.owner_name || '—';
+  const unit = e.unit || '—';
+  const permit = ezSearchPermit(e);
+  return `<div class="ez-sres" data-ezframe="${esc(frame)}">
+    ${frame ? `<img class="ez-sres-thumb" src="${esc(frameUrl(frame))}" alt="" loading="lazy">` : '<div class="ez-sres-thumb ez-sres-noimg">—</div>'}
+    <div class="ez-sres-main">
+      <div class="ez-sres-top">
+        <b class="ez-sres-plate">${esc(plate)}</b>
+        <span class="ez-tag ${tagCls}">${icon} ${esc(ezStatusLabel(e.status))}</span>
+        <span class="ez-sres-dir ${e.direction === 'exit' ? 'out' : 'in'}">${esc(dir)}</span>
+      </div>
+      <div class="ez-sres-meta"><span>${esc(date)}</span><span>${esc(time)}</span></div>
+      <div class="ez-sres-info"><span>${esc(tr('نام مالک'))}: <b>${esc(owner)}</b></span><span>${esc(tr('شماره واحد'))}: <b>${esc(unit)}</b></span></div>
+      <div class="ez-sres-info"><span>${esc(tr('وضعیت مجوز'))}: <b>${esc(permit)}</b></span></div>
+    </div>
+  </div>`;
+}
+async function ezSearchRun() {
+  const q = ($('#ezSearchInput')?.value || '').trim();
+  const hint = $('#ezSearchHint');
+  const box = $('#ezSearchResults');
+  if (!hint || !box) return;
+  if (q.length < 2) {
+    box.innerHTML = '';
+    hint.textContent = tr('حداقل ۲ رقم یا حرف از پلاک را وارد کنید');
+    return;
+  }
+  hint.textContent = tr('در حال جست‌وجو…');
+  try {
+    const rows = await api('/api/events?limit=100&plate=' + encodeURIComponent(en(q)));
+    hint.textContent = rows.length
+      ? trFill('{n} سابقه پیدا شد', { n: ezNum(rows.length) })
+      : tr('سابقه‌ای پیدا نشد');
+    box.innerHTML = rows.length ? rows.map((e) => ezSearchRowHtml(e)).join('') : '';
+  } catch {
+    hint.textContent = tr('جست‌وجو ممکن نشد');
+  }
+}
+
+/* ───────────────── v1.24.0: جابه‌جایی بین حالت اول (کلاسیک) و حالت دوم (مدرن) ───────────────── */
+function ezSyncLayoutBtn() {
+  const b = $('#ezLayoutBtn');
+  if (!b) return;
+  const modern = document.body.classList.contains('ez-modern');
+  b.textContent = modern ? tr('حالت اول') : tr('حالت دوم');
+  b.title = modern ? tr('بازگشت به نمای کلاسیک') : tr('نمای مدرن و حرفه‌ای');
+}
+function ezToggleLayout() {
+  const u = window.EZAppearance;
+  if (!u) return;
+  u.state.layout = u.state.layout === 'modern' ? 'classic' : 'modern';
+  u.save();
+  u.apply();
+  ezSyncLayoutBtn();
+  if (u.renderPanel && !$('#apDlg')?.classList.contains('hidden')) u.renderPanel();
+  toast(u.state.layout === 'modern' ? tr('حالت دوم فعال شد') : tr('حالت اول فعال شد'), 'ok');
 }
 
 document.addEventListener('DOMContentLoaded', ezBoot);

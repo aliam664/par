@@ -1317,15 +1317,19 @@ async function loadLog() {
     const rows = await api('/api/events?' + p.toString());
     state.logRows = rows;
     const body = $('#logBody');
-    if (!rows.length) { body.innerHTML = '<tr><td colspan="10" class="empty">رخدادی یافت نشد</td></tr>'; return; }
+    if (!rows.length) { body.innerHTML = '<tr><td colspan="13" class="empty">رخدادی یافت نشد</td></tr>'; return; }
     body.innerHTML = rows.map((e) => {
       const stt = STATUS[e.status] || { cls: 'muted', label: e.status_text || '—' };
       const src = e.decision_source === 'manual' ? 'دستی' : e.decision_source === 'auto-single' ? 'تک‌فریم' : 'خودکار';
+      const permit = e.permit_status ? (e.permit_kind ? `${e.permit_status} (${e.permit_kind})` : e.permit_status) : '—';
       return `<tr>
         <td class="small mono" style="white-space:nowrap">${fmtTime(e.ts)}</td>
         <td>${plateInlineHtml(e.plate_display || e.plate_key || '—', { size: 'xs' })}</td>
         <td>${dirLabel(e.direction)}</td>
         <td><span class="chip ${stt.cls}">${esc(stt.label)}</span></td>
+        <td class="small">${esc(e.owner_name || '—')}</td>
+        <td class="small">${esc(e.unit || '—')}</td>
+        <td class="small">${esc(permit)}</td>
         <td><span class="chip muted">${src}</span></td>
         <td class="num">${e.confidence != null ? fmtNum(e.confidence) : '—'}</td>
         <td class="small wrap" style="max-width:300px">${esc(e.reason || '—')}</td>
@@ -1340,9 +1344,10 @@ async function loadLog() {
 function exportLogCsv() {
   const rows = state.logRows || [];
   if (!rows.length) return toast('داده‌ای برای خروجی نیست', 'err');
-  const head = ['زمان', 'پلاک', 'جهت', 'وضعیت', 'منبع', 'اطمینان', 'توضیح', 'دوربین', 'مدت توقف'];
+  const head = ['زمان', 'پلاک', 'جهت', 'وضعیت', 'مالک', 'واحد', 'وضعیت مجوز', 'منبع', 'اطمینان', 'توضیح', 'دوربین', 'مدت توقف'];
   const lines = [head.join(',')].concat(rows.map((e) => [
     e.ts, e.plate_display || e.plate_key || '', dirLabel(e.direction), STATUS[e.status]?.label || e.status_text || '',
+    e.owner_name || '', e.unit || '', e.permit_status ? (e.permit_kind ? `${e.permit_status} (${e.permit_kind})` : e.permit_status) : '',
     e.decision_source || '', e.confidence ?? '', (e.reason || '').replace(/,/g, ' '), e.camera || '', e.duration_minutes ?? '',
   ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')));
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -1816,7 +1821,9 @@ function bind() {
   $('#btnManualApprove')?.addEventListener('click', () => manualDecision(true));
   $('#btnManualDeny')?.addEventListener('click', () => manualDecision(false));
   $('#btnRefreshLog')?.addEventListener('click', loadLog);
+  let logSearchTimer = null;
   $('#fPlate')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLog(); });
+  $('#fPlate')?.addEventListener('input', () => { clearTimeout(logSearchTimer); logSearchTimer = setTimeout(loadLog, 350); });
   ['fStatus', 'fDir', 'fDays'].forEach((id) => $('#' + id)?.addEventListener('change', loadLog));
   $('#btnExportLog')?.addEventListener('click', exportLogCsv);
   $('#btnAddResident')?.addEventListener('click', () => openResidentModal());

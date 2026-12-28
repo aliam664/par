@@ -133,6 +133,15 @@ STATUS_TEXT = {
     STATUS_UNREGISTERED: "ثبت‌نشده",
 }
 
+_DIGIT_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _norm_plate(s: Any) -> str:
+    """Normalise a plate or a search query: Latin digits, no separators."""
+    t = str(s or "").translate(_DIGIT_MAP)
+    t = t.replace("ي", "ی").replace("ك", "ک").replace("أ", "ا").replace("إ", "ا")
+    return "".join(ch for ch in t.lower() if ch.isalnum())
+
 DEFAULT_SETTINGS = {
     "site_name": "پارکینگ مجتمع",
     "capacity": "40",
@@ -512,29 +521,96 @@ class DB:
     def events(self, limit: int = 100, status: int | None = None, plate: str | None = None,
                since: str | None = None, direction: str | None = None,
                after_id: int | None = None) -> list[dict]:
+        """Event list, newest first.
+
+        v1.24.0: `plate` is a *normalised partial* search (Persian/Latin digits,
+        without dashes/spaces) and every row is enriched with the owner, unit and
+        current permit status so the history search can show them.
+        """
         q = "SELECT * FROM access_events WHERE 1=1"
         args: list[Any] = []
         if after_id:
-            # «فقط رخدادهای تازه‌تر از N» — بدون این فیلتر، هر پولینگ همان رخداد
-            # آخر را برمی‌گرداند و کلاینت هر بار نتیجه را از نو روی صفحه می‌آورد.
             q += " AND id > ?"
             args.append(int(after_id))
         if status is not None:
             q += " AND status=?"
             args.append(status)
-        if plate:
-            q += " AND (plate_key LIKE ? OR plate_display LIKE ?)"
-            args += [f"%{plate}%", f"%{plate}%"]
         if since:
             q += " AND ts >= ?"
             args.append(since)
         if direction:
             q += " AND direction=?"
             args.append(direction)
-        q += " ORDER BY id DESC LIMIT ?"
-        args.append(limit)
+        q += " ORDER BY id DESC"
+        needle = _norm_plate(plate) if plate else ""
+        if needle:
+            q += " LIMIT 20000"
+        else:
+            q += " LIMIT ?"
+            args.append(limit)
         with self.conn() as c:
-            return [dict(r) for r in c.execute(q, args)]
+            rows = [dict(r) for r in c.execute(q, args)]
+            if needle:
+                def _hit(v):
+                    n = _norm_plate(v)
+                    return needle in n or needle in "".join(ch for ch in n if ch.isdigit())
+                rows = [r for r in rows
+                        if _hit(r.get("plate_key") or "") or _hit(r.get("plate_display") or "")]
+                rows = rows[:limit]
+            return self._enrich_events(c, rows)
+
+    def _enrich_events(self, c, rows: list[dict]) -> list[dict]:
+        """Attach owner name, unit, plate type and current permit state."""
+        keys = {r.get("plate_key") for r in rows if r.get("plate_key")}
+        if not keys:
+            return rows
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        info: dict[str, dict] = {}
+        for k in keys:
+            v = c.execute(
+                "SELECT v.id, v.resident_id, v.plate_type, v.blocked, v.block_reason, "
+                "r.full_name, r.unit, r.photo FROM vehicles v "
+                "LEFT JOIN residents r ON r.id = v.resident_id WHERE v.plate_key=?",
+                (k,)).fetchone()
+            if not v:
+                info[k] = {"owner_name": "", "unit": "", "plate_type": "",
+                           "permit_status": "ثبت‌نشده", "permit_kind": "",
+                           "resident_photo": "", "blocked": 0}
+                continue
+            d = dict(v)
+            ps, pk = "", ""
+            if d.get("blocked"):
+                ps = "مسدود"
+            else:
+                perms = [dict(x) for x in c.execute(
+                    "SELECT kind, valid_from, valid_to, max_entries, entries_used, allowed "
+                    "FROM permits WHERE vehicle_id=? ORDER BY id DESC", (d["id"],))]
+                active = None
+                for p in perms:
+                    if not p.get("allowed"):
+                        continue
+                    vt = p.get("valid_to")
+                    if vt and str(vt) < now:
+                        continue
+                    me = p.get("max_entries")
+                    if me is not None and int(p.get("entries_used") or 0) >= int(me):
+                        continue
+                    active = p
+                    break
+                if active:
+                    ps, pk = "فعال", active.get("kind") or ""
+                elif perms:
+                    ps = "منقضی" if any(x.get("allowed") for x in perms) else "غیرفعال"
+                else:
+                    ps = "بدون مجوز"
+            info[k] = {"owner_name": d.get("full_name") or "", "unit": d.get("unit") or "",
+                       "plate_type": d.get("plate_type") or "", "permit_status": ps,
+                       "permit_kind": pk, "resident_photo": d.get("photo") or "",
+                       "blocked": int(d.get("blocked") or 0)}
+        for r in rows:
+            for kk, vv in (info.get(r.get("plate_key")) or {}).items():
+                r[kk] = vv
+        return rows
 
     def last_event(self, plate_key: str, status: int | None = None) -> dict | None:
         """Most recent logged event for a plate.

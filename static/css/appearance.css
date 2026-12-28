@@ -266,3 +266,148 @@ html[dir="rtl"] .ap-switch input:checked + i::after { transform: translateX(-20p
 @media (max-width: 420px) {
   .ez-cards { grid-template-columns: 1fr; }
 }
+/* ═══════════════════════════════════════════════════════════════════════════
+   v1.24.0 — تم‌های آمادهٔ کاملاً متفاوت + شخصی‌سازی گسترده
+   skin (تم آماده) · radius (شکل گوشه‌ها) · pattern (طرح پس‌زمینه)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── پیش‌نمایش تم‌ها در پنجرهٔ ظاهر ── */
+.ap-skins .ap-skin-dot { width: 18px; height: 18px; border-radius: 50%; flex: none; display: block;
+  border: 1px solid rgba(255, 255, 255, .35); }
+.ap-skin-dot.skin-classic { background: linear-gradient(135deg, #6c8cff, #3b5bdb); }
+.ap-skin-dot.skin-ocean { background: linear-gradient(135deg, #22d3ee, #0c4a6e); }
+.ap-skin-dot.skin-sunset { background: linear-gradient(135deg, #fb923c, #be185d); }
+.ap-skin-dot.skin-emerald { background: linear-gradient(135deg, #34d399, #065f46); }
+.ap-skin-dot.skin-neon { background: linear-gradient(135deg, #f0abfc, #22d3ee); }
+.ap-skin-dot.skin-glass { background: linear-gradient(135deg, rgba(148, 163, 184, .55), rgba(59, 130, 246, .65)); }
+.ap-skin-dot.skin-paper { background: linear-gradient(135deg, #f5efe2, #b45309); }
+.ap-color-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 8px; font-size: .82rem; color: var(--txt-2); font-weight: 600; }
+.ap-color-row input[type=color] { width: 52px; height: 38px; padding: 2px; border-radius: 10px;
+  border: 1px solid var(--line-2); background: var(--surface-2); cursor: pointer; }
+html[dir="rtl"] .ap-color-row input[type=color] { direction: ltr; }
+
+/* ── تم ۱: اقیانوس (آبی عمیق و فیروزه‌ای) ── */
+body.simple[data-ez-skin="ocean"] {
+  --ez-bg: #031621; --ez-bg-2: #05263a; --ez-panel: #062033; --ez-panel-2: #0a3149;
+  --bg: #031621; --bg-2: #05263a;
+  --surface: rgba(56, 189, 248, .07); --surface-2: rgba(56, 189, 248, .11); --surface-3: rgba(56, 189, 248, .17);
+  --line: rgba(125, 211, 252, .15); --line-2: rgba(125, 211, 252, .28);
+  --txt: #e0f2fe; --txt-2: #bae6fd; --muted: #8ec9e6; --faint: #4f88a8;
+  color-scheme: dark;
+}
+body.simple[data-ez-skin="ocean"] .ez-side,
+body.simple[data-ez-skin="ocean"] .ez-top { background-image: linear-gradient(180deg, rgba(34, 211, 238, .05), transparent); }
+
+/* ── تم ۲: غروب (ارغوانی و نارنجی گرم) ── */
+body.simple[data-ez-skin="sunset"] {
+  --ez-bg: #170d12; --ez-bg-2: #241018; --ez-panel: #211018; --ez-panel-2: #2f1622;
+  --bg: #170d12; --bg-2: #241018;
+  --surface: rgba(251, 146, 60, .07); --surface-2: rgba(251, 146, 60, .11); --surface-3: rgba(251, 146, 60, .17);
+  --line: rgba(253, 186, 116, .15); --line-2: rgba(253, 186, 116, .28);
+  --txt: #fff1e6; --txt-2: #fed7aa; --muted: #d8a48f; --faint: #8a5a55;
+  color-scheme: dark;
+}
+body.simple[data-ez-skin="sunset"] .ez-top { background-image: linear-gradient(90deg, rgba(251, 146, 60, .08), rgba(190, 24, 93, .08)); }
+
+/* ── تم ۳: زمرد (سبز جنگلی) ── */
+body.simple[data-ez-skin="emerald"] {
+  --ez-bg: #04140e; --ez-bg-2: #072018; --ez-panel: #072018; --ez-panel-2: #0b2f22;
+  --bg: #04140e; --bg-2: #072018;
+  --surface: rgba(52, 211, 153, .07); --surface-2: rgba(52, 211, 153, .11); --surface-3: rgba(52, 211, 153, .17);
+  --line: rgba(110, 231, 183, .15); --line-2: rgba(110, 231, 183, .28);
+  --txt: #e6fff4; --txt-2: #bbf7d0; --muted: #86c9a8; --faint: #4c7d66;
+  color-scheme: dark;
+}
+
+/* ── تم ۴: نئون (مشکی با درخشش سرخابی/فیروزه‌ای) ── */
+body.simple[data-ez-skin="neon"] {
+  --ez-bg: #030308; --ez-bg-2: #0a0618; --ez-panel: #080414; --ez-panel-2: #130a2a;
+  --bg: #030308; --bg-2: #0a0618;
+  --surface: rgba(240, 171, 252, .07); --surface-2: rgba(240, 171, 252, .12); --surface-3: rgba(240, 171, 252, .18);
+  --line: rgba(240, 171, 252, .22); --line-2: rgba(34, 211, 238, .38);
+  --txt: #fdf4ff; --txt-2: #f5d0fe; --muted: #c4a4e0; --faint: #7b5a9c;
+  color-scheme: dark;
+}
+body.simple[data-ez-skin="neon"] .ez-top,
+body.simple[data-ez-skin="neon"] .ez-cams,
+body.simple[data-ez-skin="neon"] .ez-side { border-color: color-mix(in srgb, #f0abfc 35%, transparent); }
+body.simple[data-ez-skin="neon"] .ez-logo { box-shadow: 0 0 18px rgba(240, 171, 252, .55), 0 0 38px rgba(34, 211, 238, .35); }
+body.simple[data-ez-skin="neon"] .ez-verdict.allowed .ez-icon { box-shadow: 0 0 18px rgba(52, 211, 153, .6), 0 0 40px rgba(34, 211, 238, .35); }
+body.simple[data-ez-skin="neon"] .ez-verdict.denied .ez-icon { box-shadow: 0 0 18px rgba(244, 63, 94, .65), 0 0 40px rgba(240, 171, 252, .35); }
+
+/* ── تم ۵: شیشه‌ای (پنل‌های مات و نیمه‌شفاف) ── */
+body.simple[data-ez-skin="glass"] {
+  --ez-bg: #060913; --ez-bg-2: #0b1226; --ez-panel: rgba(16, 26, 48, .58); --ez-panel-2: rgba(32, 48, 84, .45);
+  --bg: #060913; --bg-2: #0b1226;
+  --surface: rgba(148, 163, 184, .08); --surface-2: rgba(148, 163, 184, .13); --surface-3: rgba(148, 163, 184, .2);
+  --line: rgba(203, 213, 225, .16); --line-2: rgba(203, 213, 225, .3);
+  --txt: #f1f5f9; --txt-2: #cbd5e1; --muted: #94a3b8; --faint: #64748b;
+  color-scheme: dark;
+}
+body.simple[data-ez-skin="glass"] .ez-top,
+body.simple[data-ez-skin="glass"] .ez-side,
+body.simple[data-ez-skin="glass"] .ez-cams,
+body.simple[data-ez-skin="glass"] .ez-controls,
+body.simple[data-ez-skin="glass"] .ap-dlg,
+body.simple[data-ez-skin="glass"] .ez-snd-dlg {
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* ── تم ۶: کاغذی (روشن، کرم و آرام) ── */
+body.simple[data-ez-skin="paper"] {
+  --ez-bg: #f3ecdc; --ez-bg-2: #eae0c8; --ez-panel: #fbf6ea; --ez-panel-2: #f2e8d5;
+  --bg: #f3ecdc; --bg-2: #eae0c8;
+  --surface: rgba(80, 60, 30, .05); --surface-2: rgba(80, 60, 30, .09); --surface-3: rgba(80, 60, 30, .14);
+  --line: rgba(80, 60, 30, .16); --line-2: rgba(80, 60, 30, .28);
+  --txt: #2a2118; --txt-2: #4a3a28; --muted: #7a6850; --faint: #a08d72;
+  color-scheme: light;
+}
+body.simple[data-ez-skin="paper"] .ez-top { background-image: linear-gradient(180deg, rgba(180, 83, 9, .06), transparent); }
+
+/* ── شکل گوشه‌ها ── */
+body.simple[data-ez-radius="sharp"] { --ez-mod-r: 8px; }
+body.simple[data-ez-radius="soft"] { --ez-mod-r: 22px; }
+body.simple[data-ez-radius="round"] { --ez-mod-r: 32px; }
+body.simple[data-ez-radius="sharp"] .btn,
+body.simple[data-ez-radius="sharp"] .ez-select,
+body.simple[data-ez-radius="sharp"] .ez-card,
+body.simple[data-ez-radius="sharp"] .ez-lastcard,
+body.simple[data-ez-radius="sharp"] .ez-hrow,
+body.simple[data-ez-radius="sharp"] .ez-verdict,
+body.simple[data-ez-radius="sharp"] .ez-owner-frame,
+body.simple[data-ez-radius="sharp"] .ap-dlg,
+body.simple[data-ez-radius="sharp"] .ez-snd-dlg { border-radius: 7px; }
+body.simple[data-ez-radius="round"] .btn,
+body.simple[data-ez-radius="round"] .ez-select,
+body.simple[data-ez-radius="round"] .ez-card,
+body.simple[data-ez-radius="round"] .ez-lastcard,
+body.simple[data-ez-radius="round"] .ez-hrow,
+body.simple[data-ez-radius="round"] .ez-verdict,
+body.simple[data-ez-radius="round"] .ez-owner-frame,
+body.simple[data-ez-radius="round"] .ap-dlg,
+body.simple[data-ez-radius="round"] .ez-snd-dlg { border-radius: 24px; }
+body.simple[data-ez-radius="round"] .btn.huge,
+body.simple[data-ez-radius="round"] .ez-select { border-radius: 999px; }
+
+/* ── طرح پس‌زمینه ── */
+body.simple[data-ez-pattern="grid"] {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--brand) 9%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--brand) 9%, transparent) 1px, transparent 1px);
+  background-size: 42px 42px;
+  background-attachment: fixed;
+}
+body.simple[data-ez-pattern="dots"] {
+  background-image:
+    radial-gradient(color-mix(in srgb, var(--brand) 24%, transparent) 1.2px, transparent 1.3px);
+  background-size: 26px 26px;
+  background-attachment: fixed;
+}
+body.simple[data-ez-pattern="glow"] {
+  background-image:
+    radial-gradient(900px 600px at 15% 8%, color-mix(in srgb, var(--brand) 30%, transparent), transparent 65%),
+    radial-gradient(820px 620px at 90% 92%, color-mix(in srgb, var(--brand-2, var(--brand)) 28%, transparent), transparent 65%);
+  background-attachment: fixed;
+}

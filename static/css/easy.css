@@ -454,3 +454,137 @@ body.simple .ez-top :focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(1
 
 /* v1.22.0: کادر هوشمند دور پلاک روی تصویر زندهٔ وب‌کم */
 .ez-video .ez-boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+/* ═══════════════════════════════════════════════════════════════════════════
+   v1.24.0 — جست‌وجوی سریع پلاک + حالت دوم (نمای مدرن)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── پنجرهٔ جست‌وجوی سریع پلاک در تاریخچه ── */
+.ez-search-dlg { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
+  display: flex; flex-direction: column; gap: 10px; }
+.ez-search-dlg.hidden { display: none !important; }
+.ez-search-bar { display: flex; gap: 8px; }
+.ez-search-bar input { flex: 1 1 auto; min-height: 46px; }
+.ez-search-bar .btn { flex: none; min-height: 46px; padding-inline: 18px; }
+.ez-search-hint { font-size: .84rem; color: var(--muted); min-height: 1.2em; }
+.ez-search-results { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; }
+.ez-sres { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: center;
+  padding: 8px; border-radius: 14px; background: var(--ez-panel); border: 1px solid var(--line); cursor: pointer;
+  transition: border-color .2s var(--ease, ease), transform .2s var(--ease, ease); }
+.ez-sres:hover { border-color: var(--brand); transform: translateY(-1px); }
+.ez-sres-thumb { width: 74px; height: 56px; border-radius: 10px; object-fit: cover; background: #0a0f1c;
+  display: grid; place-items: center; color: var(--muted); }
+.ez-sres-noimg { border: 1px dashed var(--line-2); }
+.ez-sres-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ez-sres-top { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.ez-sres-plate { font-size: 1rem; font-weight: 800; color: var(--txt); white-space: nowrap; }
+.ez-sres-dir { font-size: .74rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line-2); }
+.ez-sres-dir.in { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
+.ez-sres-dir.out { color: var(--info, #38bdf8); border-color: color-mix(in srgb, var(--info, #38bdf8) 55%, transparent); }
+.ez-sres-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .78rem; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.ez-sres-info { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: .8rem; color: var(--txt-2); }
+.ez-sres-info b { color: var(--txt); font-weight: 700; }
+.ez-search-results::-webkit-scrollbar { width: 6px; }
+.ez-search-results::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: 999px; }
+body.simple .ez-hist-mini .ez-hist-head .btn { padding: 3px 9px; font-size: .7rem; min-height: 0; }
+body.simple .ez-hist-mini .ez-hist-head { gap: 6px; flex-wrap: wrap; }
+
+/* ── حالت دوم: نمای مدرن (چیدمان شبکه‌ای کاملاً تفکیک‌شده، بدون هم‌پوشانی) ── */
+body.simple.ez-modern .ez-top {
+  background: color-mix(in srgb, var(--ez-panel) 84%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+body.simple.ez-modern .ez-layout { display: contents; }
+body.simple.ez-modern .ez-main {
+  display: grid; gap: 14px; padding: 14px; overflow: hidden;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 27vw, 400px);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "cams side" "ctrl side";
+}
+body.simple.ez-modern .ez-cams {
+  grid-area: cams; padding: 12px; gap: 12px; border-radius: var(--ez-mod-r, 22px);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--ez-panel) 94%, transparent),
+    color-mix(in srgb, var(--ez-panel-2, var(--ez-panel)) 88%, transparent));
+  border: 1px solid var(--line); box-shadow: var(--shadow-1);
+  align-items: center; justify-content: center;
+}
+body.simple.ez-modern .ez-tile {
+  border-radius: 16px; border: 1px solid var(--line-2);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .35);
+  transition: transform .4s var(--ease, ease), box-shadow .4s var(--ease, ease);
+}
+body.simple.ez-modern .ez-side {
+  grid-area: side; width: auto; min-height: 0; overflow-y: auto; align-items: center;
+  padding: 14px; gap: 12px; border-radius: var(--ez-mod-r, 22px);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ez-panel) 94%, transparent),
+    color-mix(in srgb, var(--ez-panel-2, var(--ez-panel)) 92%, transparent));
+  border: 1px solid var(--line); border-inline-end: 1px solid var(--line); box-shadow: var(--shadow-1);
+}
+body.simple.ez-modern .ez-controls {
+  grid-area: ctrl; display: flex; flex-direction: column; align-items: stretch; gap: 10px;
+  padding: 12px 14px; border-radius: var(--ez-mod-r, 22px);
+  background: color-mix(in srgb, var(--ez-panel) 92%, transparent);
+  border: 1px solid var(--line); border-top: 1px solid var(--line); box-shadow: var(--shadow-1);
+}
+body.simple.ez-modern .ez-controls > .ez-hist-mini {
+  grid-column: auto; grid-row: auto; border-inline-start: none; border-top: 1px solid var(--line);
+  padding: 8px 0 0; padding-inline-start: 0; margin-top: 0; align-self: stretch;
+}
+body.simple.ez-modern .ez-barrier { grid-column: 1 / -1; }
+
+/* تفکیک کامل بخش‌ها در ستون کنار */
+body.simple.ez-modern .ez-side .ez-verdict { border-radius: 18px; }
+body.simple.ez-modern #ezPlateWrap {
+  width: 100%; padding: 12px; border-radius: 18px;
+  background: var(--ez-panel-2); border: 1px solid var(--line);
+}
+body.simple.ez-modern #ezLastCard { border-radius: 18px; }
+body.simple.ez-modern .ez-owner {
+  padding: 10px; border-radius: 18px; background: var(--ez-panel-2); border: 1px solid var(--line);
+}
+body.simple.ez-modern .ez-owner-frame { max-width: 100%; }
+body.simple.ez-modern .ez-owner-frame img,
+body.simple.ez-modern .ez-owner-frame .ez-owner-ph { max-height: 34vh; }
+
+/* انیمیشن‌های حالت دوم */
+@keyframes ezModIn { from { opacity: 0; transform: translateY(18px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes ezModScan { from { transform: translateY(-100%); } to { transform: translateY(100%); } }
+@keyframes ezModPulse {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 26px color-mix(in srgb, var(--brand) 30%, transparent); }
+}
+body.simple.ez-modern .ez-cams,
+body.simple.ez-modern .ez-side,
+body.simple.ez-modern .ez-controls {
+  animation: ezModIn .55s cubic-bezier(.22, .8, .26, 1) both;
+}
+body.simple.ez-modern .ez-side { animation-delay: .09s; }
+body.simple.ez-modern .ez-controls { animation-delay: .17s; }
+body.simple.ez-modern .ez-video::after {
+  content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: .5;
+  background: linear-gradient(180deg, transparent 44%,
+    color-mix(in srgb, var(--brand) 22%, transparent) 50%, transparent 56%);
+  animation: ezModScan 5.5s linear infinite;
+}
+body.simple.ez-modern .ez-side .ez-card {
+  transition: transform .3s var(--ease, ease), border-color .3s var(--ease, ease);
+}
+body.simple.ez-modern .ez-side .ez-verdict.allowed { animation: ezModPulse 2.6s ease-in-out infinite; }
+@media (hover: hover) {
+  body.simple.ez-modern .ez-tile:hover { transform: translateY(-3px); box-shadow: 0 22px 46px rgba(0, 0, 0, .42); }
+  body.simple.ez-modern .ez-side .ez-card:hover { transform: translateY(-2px); border-color: var(--brand); }
+  body.simple.ez-modern .ez-hrow:hover { transform: translateY(-2px); }
+}
+
+@media (max-width: 900px) {
+  body.simple.ez-modern { height: auto; min-height: 100dvh; overflow: visible; }
+  body.simple.ez-modern .ez-main {
+    display: flex; flex-direction: column; gap: 12px; padding: 10px; overflow: visible;
+  }
+  body.simple.ez-modern .ez-side { order: 1; width: 100%; overflow: visible; }
+  body.simple.ez-modern .ez-cams {
+    order: 2; container-type: normal; flex-direction: column; padding: 8px; border-radius: 18px;
+  }
+  body.simple.ez-modern .ez-controls { order: 3; display: flex; }
+  body.simple.ez-modern .ez-barrier { order: 4; }
+}

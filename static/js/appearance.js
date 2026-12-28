@@ -25,8 +25,23 @@ const EZ_BGS = {
   warm:    { fa: 'گرم', en: 'Warm' },
   rose:    { fa: 'صورتی', en: 'Rose' },
 };
+/* v1.24.0 — تم‌های آمادهٔ کاملاً متفاوت + شخصی‌سازی گسترده + حالت نمایش دوم */
+const EZ_SKINS = {
+  classic: { fa: 'کلاسیک', en: 'Classic', dark: null, accent: '' },
+  ocean:   { fa: 'اقیانوس', en: 'Ocean', dark: true, accent: 'teal' },
+  sunset:  { fa: 'غروب', en: 'Sunset', dark: true, accent: 'orange' },
+  emerald: { fa: 'زمرد', en: 'Emerald', dark: true, accent: 'green' },
+  neon:    { fa: 'نئون', en: 'Neon', dark: true, accent: 'purple' },
+  glass:   { fa: 'شیشه‌ای', en: 'Glass', dark: true, accent: 'blue' },
+  paper:   { fa: 'کاغذی', en: 'Paper', dark: false, accent: 'orange' },
+};
+const EZ_RADII = { sharp: { fa: 'تیز', en: 'Sharp' }, soft: { fa: 'نرم', en: 'Soft' }, round: { fa: 'گرد', en: 'Round' } };
+const EZ_PATTERNS = { none: { fa: 'ساده', en: 'Plain' }, grid: { fa: 'شبکه', en: 'Grid' }, dots: { fa: 'نقطه‌ای', en: 'Dots' }, glow: { fa: 'درخشش', en: 'Glow' } };
+const EZ_HEX = /^#[0-9a-fA-F]{6}$/;
 const EZ_AP_DEFAULTS = { theme: 'dark', accent: 'blue', bg: 'default', lang: 'fa',
-                         font: 'md', anim: true, opacity: 100 };
+                         font: 'md', anim: true, opacity: 100,
+                         skin: 'classic', radius: 'soft', pattern: 'none',
+                         layout: 'classic', customAccent: '' };
 
 function ezApLoad() {
   const d = { ...EZ_AP_DEFAULTS };
@@ -36,8 +51,13 @@ function ezApLoad() {
       if (Object.prototype.hasOwnProperty.call(raw, k)) d[k] = raw[k];
     }
   } catch { /* مقادیر پیش‌فرض */ }
-  if (!EZ_ACCENTS[d.accent]) d.accent = 'blue';
+  if (!EZ_ACCENTS[d.accent] && d.accent !== 'custom') d.accent = 'blue';
   if (!EZ_BGS[d.bg]) d.bg = 'default';
+  if (!EZ_SKINS[d.skin]) d.skin = 'classic';
+  if (!EZ_RADII[d.radius]) d.radius = 'soft';
+  if (!EZ_PATTERNS[d.pattern]) d.pattern = 'none';
+  if (!['classic', 'modern'].includes(d.layout)) d.layout = 'classic';
+  if (!EZ_HEX.test(d.customAccent || '')) d.customAccent = '';
   if (!['light', 'dark', 'auto'].includes(d.theme)) d.theme = 'dark';
   if (!['fa', 'en'].includes(d.lang)) d.lang = 'fa';
   if (!['sm', 'md', 'lg'].includes(d.font)) d.font = 'md';
@@ -287,6 +307,61 @@ const AP_EN = {
   'تغییر تم': 'Change theme',
   'کپی آخرین پلاک': 'Copy last plate',
   'نسخهٔ نرم‌افزار': 'Software version',
+
+  /* v1.24.0 — تم‌های آماده، شخصی‌سازی و حالت دوم */
+  'کلاسیک': 'Classic',
+  'مدرن': 'Modern',
+  'حالت نمایش': 'Display mode',
+  'تم آماده': 'Preset theme',
+  'اقیانوس': 'Ocean',
+  'غروب': 'Sunset',
+  'زمرد': 'Emerald',
+  'نئون': 'Neon',
+  'شیشه‌ای': 'Glass',
+  'کاغذی': 'Paper',
+  'رنگ سفارشی': 'Custom color',
+  'انتخاب رنگ دلخواه': 'Pick a custom color',
+  'شکل گوشه‌ها': 'Corner shape',
+  'تیز': 'Sharp',
+  'نرم': 'Soft',
+  'گرد': 'Round',
+  'طرح پس‌زمینه': 'Background pattern',
+  'ساده': 'Plain',
+  'شبکه': 'Grid',
+  'نقطه‌ای': 'Dots',
+  'درخشش': 'Glow',
+  'حالت اول': 'Mode 1',
+  'حالت دوم': 'Mode 2',
+  'حالت اول فعال شد': 'Mode 1 is on',
+  'حالت دوم فعال شد': 'Mode 2 is on',
+  'نمای مدرن و حرفه‌ای': 'Modern professional view',
+  'بازگشت به نمای کلاسیک': 'Back to classic view',
+  'تغییر حالت نمایش': 'Switch display mode',
+
+  /* v1.24.0 — جست‌وجوی سریع پلاک در تاریخچه */
+  'جست‌وجوی پلاک': 'Plate search',
+  'جست‌وجوی سریع پلاک': 'Quick plate search',
+  'بخشی از پلاک را بنویسید…': 'Type part of the plate…',
+  'جست‌وجو': 'Search',
+  'حداقل ۲ رقم یا حرف از پلاک را وارد کنید': 'Enter at least 2 digits or letters of the plate',
+  'در حال جست‌وجو…': 'Searching…',
+  'سابقه‌ای پیدا نشد': 'No records found',
+  '{n} سابقه پیدا شد': '{n} records found',
+  'جست‌وجو ممکن نشد': 'Search failed',
+  'مالک': 'Owner',
+  'واحد': 'Unit',
+  'نام مالک': 'Owner name',
+  'شماره واحد': 'Unit number',
+  'وضعیت مجوز': 'Permit status',
+  'ورود': 'Entry',
+  'خروج': 'Exit',
+  'منقضی': 'Expired',
+  'مسدود': 'Blocked',
+  'بدون مجوز': 'No permit',
+  'ساکن': 'Resident',
+  'مهمان': 'Guest',
+  'خدماتی': 'Service',
+  'موقت': 'Temporary',
 };
 
 /* tr('متن فارسی') → انگلیسی وقتی زبان انگلیسی است */
@@ -341,16 +416,33 @@ function ezApResolvedTheme() {
   return ezApState.theme;
 }
 
+function ezApShade(hex, f) {
+  try {
+    const n = parseInt(hex.slice(1), 16);
+    const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.max(0, Math.min(255, Math.round(v * f))));
+    return '#' + ch.map((v) => v.toString(16).padStart(2, '0')).join('');
+  } catch { return hex; }
+}
+
 function ezApApply() {
   const body = document.body;
   if (!body || !body.classList.contains('simple')) return;
   const root = document.documentElement;
-  body.dataset.ezTheme = ezApResolvedTheme();
+  const skin = EZ_SKINS[ezApState.skin] || EZ_SKINS.classic;
+  body.dataset.ezTheme = skin.dark === true ? 'dark' : skin.dark === false ? 'light' : ezApResolvedTheme();
+  body.dataset.ezSkin = ezApState.skin;
   body.dataset.ezBg = ezApState.bg;
+  body.dataset.ezRadius = ezApState.radius;
+  body.dataset.ezPattern = ezApState.pattern;
+  body.dataset.ezLayout = ezApState.layout;
+  body.classList.toggle('ez-modern', ezApState.layout === 'modern');
   body.dataset.ezAnim = ezApState.anim ? 'on' : 'off';
   root.dataset.ezFont = ezApState.font;
   root.style.fontSize = ezApState.font === 'sm' ? '14px' : ezApState.font === 'lg' ? '18px' : '16px';
-  const acc = EZ_ACCENTS[ezApState.accent] || EZ_ACCENTS.blue;
+  const custom = ezApState.accent === 'custom' && EZ_HEX.test(ezApState.customAccent || '');
+  const acc = custom
+    ? { c: ezApState.customAccent, c2: ezApShade(ezApState.customAccent, 0.72) }
+    : (EZ_ACCENTS[ezApState.accent] || EZ_ACCENTS.blue);
   body.style.setProperty('--brand', acc.c);
   body.style.setProperty('--brand-2', acc.c2);
   const op = Math.min(100, Math.max(60, Number(ezApState.opacity) || 100));
@@ -429,10 +521,18 @@ function ezApRenderPanel() {
   const accItems = Object.entries(EZ_ACCENTS).map(([k, v]) =>
     `<button type="button" data-ap-val="${k}" class="${k === s.accent ? 'on' : ''}"><i style="background:${v.c}"></i>${esc(en ? v.en : v.fa)}</button>`).join('');
   const bgItems = Object.entries(EZ_BGS).map(([k, v]) => [k, en ? v.en : v.fa]);
+  const skinItems = Object.entries(EZ_SKINS).map(([k, v]) =>
+    `<button type="button" data-ap-val="${k}" class="ap-skin ${k === s.skin ? 'on' : ''}"><i class="ap-skin-dot skin-${k}"></i>${esc(en ? v.en : v.fa)}</button>`).join('');
+  const curCustom = EZ_HEX.test(s.customAccent || '') ? s.customAccent : '#6c8cff';
   body.innerHTML = `
+    <div class="ap-field"><label>${esc(tr('تم آماده'))}</label><div class="ap-swatches ap-skins" data-ap-group="skin">${skinItems}</div></div>
+    <div class="ap-field"><label>${esc(tr('حالت نمایش'))}</label>${ezApSeg('layout', [['classic', tr('کلاسیک')], ['modern', tr('مدرن')]], s.layout)}</div>
     <div class="ap-field"><label>${esc(tr('تم'))}</label>${ezApSeg('theme', [['light', tr('روشن')], ['dark', tr('تیره')], ['auto', tr('خودکار')]], s.theme)}</div>
-    <div class="ap-field"><label>${esc(tr('رنگ اصلی'))}</label><div class="ap-swatches" data-ap-group="accent">${accItems}</div></div>
+    <div class="ap-field"><label>${esc(tr('رنگ اصلی'))}</label><div class="ap-swatches" data-ap-group="accent">${accItems}<button type="button" data-ap-val="custom" class="${s.accent === 'custom' ? 'on' : ''}"><i style="background:${curCustom}"></i>${esc(tr('رنگ سفارشی'))}</button></div>
+      <div class="ap-color-row"><label for="apAccentCustom">${esc(tr('انتخاب رنگ دلخواه'))}</label><input type="color" id="apAccentCustom" value="${esc(curCustom)}"></div></div>
     <div class="ap-field"><label>${esc(tr('رنگ پس‌زمینه'))}</label>${ezApSeg('bg', bgItems, s.bg)}</div>
+    <div class="ap-field"><label>${esc(tr('طرح پس‌زمینه'))}</label>${ezApSeg('pattern', Object.entries(EZ_PATTERNS).map(([k, v]) => [k, en ? v.en : v.fa]), s.pattern)}</div>
+    <div class="ap-field"><label>${esc(tr('شکل گوشه‌ها'))}</label>${ezApSeg('radius', Object.entries(EZ_RADII).map(([k, v]) => [k, en ? v.en : v.fa]), s.radius)}</div>
     <div class="ap-field"><label>${esc(tr('زبان'))}</label>${ezApSeg('lang', [['fa', 'فارسی'], ['en', 'English']], s.lang)}</div>
     <div class="ap-field"><label>${esc(tr('اندازهٔ فونت'))}</label>${ezApSeg('font', [['sm', tr('کوچک')], ['md', tr('متوسط')], ['lg', tr('بزرگ')]], s.font)}</div>
     <div class="ap-field ap-row"><label>${esc(tr('انیمیشن‌ها'))}</label><label class="ap-switch"><input type="checkbox" id="apAnim" ${s.anim ? 'checked' : ''}><i></i></label></div>
@@ -463,9 +563,16 @@ function ezApClick(e) {
   if (!grp) return;
   const group = grp.dataset.apGroup;
   const val = btn.dataset.apVal;
-  const key = ['theme', 'accent', 'bg', 'lang', 'font'].includes(group) ? group : '';
+  const key = ['theme', 'accent', 'bg', 'lang', 'font', 'skin', 'radius', 'pattern', 'layout'].includes(group) ? group : '';
   if (!key) return;
   ezApState[key] = val;
+  if (key === 'skin') {
+    const sk = EZ_SKINS[val];
+    if (sk && sk.accent) ezApState.accent = sk.accent;
+  }
+  if (key === 'accent' && val === 'custom' && !EZ_HEX.test(ezApState.customAccent || '')) {
+    ezApState.customAccent = '#6c8cff';
+  }
   ezApSave();
   ezApApply();
   ezApRenderPanel();
@@ -488,6 +595,13 @@ function ezApInput(e) {
     if (v) v.textContent = ezNum(ezApState.opacity) + '%';
     ezApSave(); ezApApply();
     ezApNotify('opacity');
+  } else if (t.id === 'apAccentCustom') {
+    if (!EZ_HEX.test(t.value || '')) return;
+    ezApState.customAccent = String(t.value).toLowerCase();
+    ezApState.accent = 'custom';
+    ezApSave(); ezApApply();
+    ezApSetMsg(tr('تنظیمات ظاهری ذخیره شد'));
+    ezApNotify('accent');
   }
 }
 
@@ -518,7 +632,7 @@ function ezApHelpOpen() {
         <li>${esc(tr('پاک‌سازی نمایش فقط صفحه را پاک می‌کند و اطلاعات دیتابیس حذف نمی‌شود.'))}</li>
       </ul>
       <h3>${esc(tr('میانبرهای صفحه‌کلید'))}</h3>
-      <p><kbd>F</kbd> ${esc(tr('تمام‌صفحه'))} · <kbd>H</kbd> ${esc(tr('راهنما'))} · <kbd>A</kbd> ${esc(tr('ظاهر و ترجیحات'))} · <kbd>L</kbd> ${esc(tr('تغییر زبان'))} · <kbd>T</kbd> ${esc(tr('تغییر تم'))} · <kbd>C</kbd> ${esc(tr('کپی آخرین پلاک'))}</p>
+      <p><kbd>F</kbd> ${esc(tr('تمام‌صفحه'))} · <kbd>H</kbd> ${esc(tr('راهنما'))} · <kbd>A</kbd> ${esc(tr('ظاهر و ترجیحات'))} · <kbd>L</kbd> ${esc(tr('تغییر زبان'))} · <kbd>T</kbd> ${esc(tr('تغییر تم'))} · <kbd>M</kbd> ${esc(tr('تغییر حالت نمایش'))} · <kbd>C</kbd> ${esc(tr('کپی آخرین پلاک'))}</p>
       <h3>${esc(tr('نسخهٔ نرم‌افزار'))}</h3>
       <p id="apHelpVer">—</p>`;
     const ver = $('#apHelpVer');

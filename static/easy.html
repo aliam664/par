@@ -24,6 +24,7 @@
     <button class="btn ghost sm ez-top-btn" id="ezLangBtn" type="button" title="تغییر زبان">EN</button>
     <button class="btn ghost sm ez-top-btn" id="ezAppearanceBtn" type="button" data-i18n="ظاهر" data-i18n-title="ظاهر و ترجیحات" title="ظاهر و ترجیحات">ظاهر</button>
     <button class="btn ghost sm ez-top-btn" id="ezHelpBtn" type="button" data-i18n="راهنما" title="راهنما">راهنما</button>
+    <button class="btn ghost sm ez-top-btn" id="ezLayoutBtn" type="button" data-i18n-title="حالت نمایش" title="حالت نمایش">حالت دوم</button>
     <button class="btn ghost sm ez-top-btn" id="ezAboutBtn" type="button" data-i18n="درباره ما" data-i18n-title="درباره ما" title="درباره ما">درباره ما</button>
     <span class="ez-ver-chip" id="ezVersion" title="نسخهٔ نرم‌افزار">—</span>
     <a class="btn ghost sm ez-top-btn" id="ezExit" href="/?full=1" title="نمایش همهٔ بخش‌ها و تنظیمات"><span class="ez-btn-lbl" data-i18n="حالت کامل">حالت کامل</span></a>
@@ -132,6 +133,7 @@
       <div class="ez-hist-head" id="ezHistHead">
         <h3 class="ez-h" data-i18n="تاریخچه پلاک‌ها">تاریخچه پلاک‌ها</h3>
         <span class="ez-count" id="ezHistCount">۰</span>
+        <button class="btn ghost sm" id="ezHistSearchBtn" type="button" data-i18n="جست‌وجوی پلاک" title="جست‌وجوی سریع پلاک در تاریخچه">جست‌وجوی پلاک</button>
         <button class="btn ghost sm" id="ezArchive" type="button" data-i18n="بایگانی ↧" data-i18n-title="ساخت فایل اکسل و پوشه‌های عکس" title="ساخت فایل اکسل و پوشه‌های عکس">بایگانی ↧</button>
       </div>
       <div class="ez-hist-list" id="ezHist"><div class="ez-empty" data-i18n="فعلاً ترددی ثبت نشده است">فعلاً ترددی ثبت نشده است</div></div>
@@ -150,6 +152,21 @@
   <div id="ezSndRows"></div>
   <div class="ez-form-msg" id="ezSndMsg"></div>
 </div>
+
+<!-- ═══ v1.24.0: پنجرهٔ جست‌وجوی سریع پلاک در تاریخچه ═══ -->
+<div class="ap-scrim hidden" id="ezSearchScrim"></div>
+<section class="ap-dlg ez-search-dlg hidden" id="ezSearchDlg" role="dialog" aria-modal="true" aria-labelledby="ezSearchTitle">
+  <div class="ap-head">
+    <div class="ap-title" id="ezSearchTitle" data-i18n="جست‌وجوی سریع پلاک">جست‌وجوی سریع پلاک</div>
+    <button class="ap-close" id="ezSearchClose" type="button" data-i18n-aria="بستن" aria-label="بستن">✕</button>
+  </div>
+  <div class="ez-search-bar">
+    <input id="ezSearchInput" type="text" autocomplete="off" spellcheck="false" placeholder="بخشی از پلاک را بنویسید…" data-i18n-ph="بخشی از پلاک را بنویسید…">
+    <button class="btn primary" id="ezSearchGo" type="button" data-i18n="جست‌وجو">جست‌وجو</button>
+  </div>
+  <div class="ez-search-hint" id="ezSearchHint" data-i18n="حداقل ۲ رقم یا حرف از پلاک را وارد کنید">حداقل ۲ رقم یا حرف از پلاک را وارد کنید</div>
+  <div class="ez-search-results" id="ezSearchResults"></div>
+</section>
 
 <div id="modalRoot"></div>
 <div class="toast-wrap" id="toastWrap"></div>
