@@ -9,6 +9,9 @@
  *   PC → "STOP 700"   → رلهٔ STOP به مدت ms روشن (کنتاکت NC باز = توقف)، پاسخ "OK"
  *   PC → "STEP 700"   → فقط در STEP_MODE: رلهٔ پله‌ای (D12) به مدت ms روشن، پاسخ "OK"
  *                       (هر پالس = یک مرحلهٔ باز←توقف←بسته؛ تعداد پالس را نرم‌افزار می‌شمارد)
+ *   PC → "TESTLOW 3000"  → فقط در STEP_MODE: پایهٔ 12 دقیقاً ms میلی‌ثانیه LOW (۰ ولت)، بعد رها — برای تشخیص نوع رله
+ *   PC → "TESTHIGH 3000" → فقط در STEP_MODE: پایهٔ 12 دقیقاً ms میلی‌ثانیه HIGH (۵ ولت)، بعد رها
+ *   PC → "TESTOFF"       → فقط در STEP_MODE: فوراً پایهٔ 12 را رها کن (INPUT) و همهٔ پالس‌ها را قطع کن
  *   PC → "STATE"      → پاسخ "STATE <green> <red>"   (از ورودی‌های فلاشر)
  *   PC → "PING"       → پاسخ "PONG"
  *
@@ -93,14 +96,37 @@ void startPulse(Pulse &p, unsigned long ms) {
   p.until = millis() + ms;
 }
 
+// ── فرمان‌های تشخیص دستی (برای فایل diagnose-relay.py) ──────────────────────────
+// پایهٔ 12 را برای مدت مشخص فقط LOW یا فقط HIGH نگه می‌دارد تا معلوم شود ماژول با
+// کدام روشن می‌شود (کاربر چراغ/صدای رله را می‌بیند/می‌شنود). بعد از پالس: رها (INPUT).
+uint8_t testStage = 0;                 // 0 بیکار، 1 در حال پالس تست
+unsigned long testUntil = 0;
+uint8_t autoStage = 0;                 // وضعیت توالی خودکار (این‌جا تعریف شده تا تست و خودکار همدیگر را ببینند)
+
+void releaseStepPin() { pinMode(PIN_STEP, INPUT); }   // آزاد: بایاس خود ماژول رله را خاموش نگه می‌دارد
+
+void startTestPulse(uint8_t level, unsigned long ms) {
+  if (testStage != 0 || autoStage != 0) return;   // تست/توالی قبلی تمام نشده؛ جدید را رد کن
+  pinMode(PIN_STEP, OUTPUT);
+  digitalWrite(PIN_STEP, level);       // LOW = مثل IN به GND/13 ، HIGH = مثل IN به 5V
+  testStage = 1;
+  testUntil = millis() + ms;
+}
+
+void updateTestPulse() {
+  if (testStage != 0 && (long)(millis() - testUntil) >= 0) {
+    releaseStepPin();
+    testStage = 0;
+  }
+}
+
 // ── تست خودکار دو حالت برای رلهٔ پله‌ای (بدون نیاز به تست دستی سیم) ──────────────
 // SL1: LOW (اکتیو‌لو) → رها (INPUT) → SL2: HIGH (اکتیو‌-های) → رها. فقط یکی تق می‌زند.
-uint8_t autoStage = 0;                 // 0 بیکار، 1 پالس LOW، 2 فاصله، 3 پالس HIGH
-unsigned long autoUntil = 0;
+unsigned long autoUntil = 0;           // autoStage بالا تعریف شده؛ 0 بیکار، 1 پالس LOW، 2 فاصله، 3 پالس HIGH
 unsigned long autoPulseMs = DEFAULT_PULSE_MS;
 
 void startAutoPulse(unsigned long ms) {
-  if (autoStage != 0) return;          // توالی قبلی تمام نشده؛ پالس تکراری نگیر
+  if (autoStage != 0 || testStage != 0) return;   // توالی/تست قبلی تمام نشده؛ پالس تکراری نگیر
   autoPulseMs = ms;
   pinMode(PIN_STEP, OUTPUT);
   digitalWrite(PIN_STEP, LOW);         // تلاش اول: مثل وصل‌کردن IN به GND/D13 (اکتیو‌لو)
@@ -139,6 +165,7 @@ void updatePulses() {
   if (STEP_MODE) {
     updateOne(stepPulse);
     updateAutoPulse();
+    updateTestPulse();
   }
 }
 
@@ -165,6 +192,19 @@ void handleLine(String line) {
     // ورودی رله بین D12 و D13 وصل می‌شود. تست خودکار هر دو حالت (LOW سپس HIGH) یعنی
     // با هر نوع ماژول رله‌ای خودکار کار می‌کند، بدون تست دستی سیم و بدون تنظیم اکتیو.
     startAutoPulse(parseMs(arg));
+    Serial.println("OK");
+  } else if (STEP_MODE && cmd == "TESTLOW") {
+    // تشخیص نوع رله: ۱۲ فقط LOW (مثل وصل‌کردن دستی IN به GND/13) به مدت arg میلی‌ثانیه
+    startTestPulse(LOW, parseMs(arg));
+    Serial.println("OK");
+  } else if (STEP_MODE && cmd == "TESTHIGH") {
+    // تشخیص نوع رله: ۱۲ فقط HIGH (مثل وصل‌کردن دستی IN به 5V) به مدت arg میلی‌ثانیه
+    startTestPulse(HIGH, parseMs(arg));
+    Serial.println("OK");
+  } else if (STEP_MODE && cmd == "TESTOFF") {
+    autoStage = 0;      // هر توالی در حال اجرا را قطع و پایه را آزاد کن
+    testStage = 0;
+    releaseStepPin();
     Serial.println("OK");
   } else if (cmd == "OPEN") {
     startPulse(pulses[0], parseMs(arg));
