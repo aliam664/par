@@ -1,0 +1,434 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   About Us — dark editorial contact experience
+   Scoped to the two existing About renderers; no other view is styled here.
+   ═══════════════════════════════════════════════════════════════════════════ */
+#view-about.active {
+  display: block;
+  padding: clamp(12px, 2.4vw, 28px) 0 0;
+  animation: none;
+}
+
+.about-experience {
+  width: min(100%, 1180px);
+  min-width: 0;
+  margin-inline: auto;
+  color: var(--txt);
+  font-family: 'Vazirmatn', system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif;
+  text-rendering: optimizeLegibility;
+}
+
+/* Hero: a quiet editorial stage with a restrained technical drawing. */
+.about-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(240px, .7fr);
+  gap: 20px;
+  min-height: 340px;
+  padding: clamp(28px, 4.5vw, 56px);
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 32px;
+  background-color: var(--bg-2);
+  background-image:
+    radial-gradient(620px 360px at 100% 0%, rgba(108, 140, 255, .19), transparent 68%),
+    radial-gradient(480px 320px at 0% 100%, rgba(139, 92, 246, .13), transparent 72%),
+    linear-gradient(135deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018));
+  box-shadow: var(--shadow-2), 0 0 70px rgba(108, 140, 255, .07);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+}
+.about-hero::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  opacity: .32;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, .045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, .045) 1px, transparent 1px);
+  background-size: 34px 34px;
+  mask-image: linear-gradient(125deg, rgba(0, 0, 0, .85), transparent 72%);
+  -webkit-mask-image: linear-gradient(125deg, rgba(0, 0, 0, .85), transparent 72%);
+}
+.about-hero::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset-inline: 12%;
+  bottom: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(174, 190, 255, .65), transparent);
+}
+.about-hero-glow {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 100% 0%, rgba(108, 140, 255, .24), rgba(139, 92, 246, .07) 38%, transparent 68%);
+}
+.about-hero-copy {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+  min-width: 0;
+}
+.about-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #b3c0eb;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.about-eyebrow > span {
+  width: 28px;
+  height: 1px;
+  flex: none;
+  background: linear-gradient(90deg, var(--brand), var(--brand-2));
+  box-shadow: 0 0 12px rgba(108, 140, 255, .45);
+}
+.about-title {
+  max-width: 18ch;
+  margin-top: 16px;
+  color: #f5f7ff;
+  font-size: clamp(2rem, 4.2vw, 3.5rem);
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+  text-shadow: 0 8px 30px rgba(108, 140, 255, .13);
+}
+.about-description {
+  max-width: 52ch;
+  margin: 18px 0 0;
+  color: var(--txt-2);
+  font-size: clamp(.9rem, 1.4vw, 1.05rem);
+  font-weight: 400;
+  line-height: 1.95;
+}
+.about-hero-channels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 26px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+.about-hero-channels i {
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand);
+  opacity: .75;
+}
+.about-hero-art {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 360px);
+  aspect-ratio: 6 / 5;
+  color: var(--brand);
+  opacity: .82;
+  pointer-events: none;
+}
+.about-hero-art svg { width: 100%; height: auto; overflow: hidden; }
+.about-orbit { stroke: currentColor; stroke-width: 1; opacity: .22; }
+.about-orbit-a { stroke-dasharray: 2 10; opacity: .42; }
+.about-orbit-b { stroke: var(--brand-2); opacity: .28; }
+.about-orbit-c { stroke: #c4ceff; opacity: .18; }
+.about-orbit-line { stroke: rgba(255, 255, 255, .16); stroke-width: 1; stroke-dasharray: 2 8; }
+.about-orbit-path { stroke: rgba(139, 92, 246, .34); stroke-width: 1; }
+.about-art-node { fill: #d5dcff; filter: drop-shadow(0 0 8px rgba(108, 140, 255, .65)); }
+.about-art-center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 54px;
+  height: 54px;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(190, 202, 255, .35);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(196, 206, 255, .32), rgba(108, 140, 255, .08) 48%, transparent 72%);
+  box-shadow: 0 0 34px rgba(108, 140, 255, .2), inset 0 0 18px rgba(255, 255, 255, .06);
+}
+.about-art-spark { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #c4ceff; box-shadow: 0 0 14px rgba(108, 140, 255, .8); }
+.about-art-spark-a { top: 19%; left: 24%; }
+.about-art-spark-b { right: 17%; bottom: 22%; width: 3px; height: 3px; background: var(--brand-2); }
+
+/* Contact area: the email card is intentionally the editorial anchor. */
+.about-contact-section { min-width: 0; margin-top: 28px; }
+.about-contact-head { display: flex; align-items: center; gap: 16px; margin: 0 4px 16px; }
+.about-contact-head h3 { flex: none; color: var(--txt); font-size: 15px; font-weight: 700; line-height: 1.5; }
+.about-contact-head > span { height: 1px; flex: 1; background: linear-gradient(90deg, var(--line-2), transparent); }
+.about-contact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.about-contact-card {
+  --about-accent: var(--brand);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 22px;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, .022));
+  box-shadow: var(--shadow-1);
+  transition: transform var(--t) var(--ease), border-color var(--t), box-shadow var(--t), background var(--t);
+}
+.about-contact-card::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  opacity: .55;
+  background: radial-gradient(300px 180px at 100% 0%, color-mix(in srgb, var(--about-accent) 12%, transparent), transparent 72%);
+}
+.about-contact-card::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  inset-inline: 22px;
+  height: 1px;
+  pointer-events: none;
+  opacity: .5;
+  background: linear-gradient(90deg, transparent, var(--about-accent), transparent);
+}
+.about-contact-card > * { position: relative; z-index: 1; }
+.about-contact-email { grid-row: span 2; --about-accent: #91a4ff; padding: 28px; }
+.about-contact-phone { --about-accent: #34d399; }
+.about-contact-telegram { --about-accent: #38bdf8; }
+.about-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.about-channel-icon {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--about-accent);
+  border: 1px solid rgba(174, 190, 255, .22);
+  border-radius: 15px;
+  background: rgba(108, 140, 255, .1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09);
+  transition: transform var(--t) var(--ease), box-shadow var(--t);
+}
+.about-contact-phone .about-channel-icon { border-color: rgba(52, 211, 153, .25); background: rgba(52, 211, 153, .09); }
+.about-contact-telegram .about-channel-icon { border-color: rgba(56, 189, 248, .25); background: rgba(56, 189, 248, .09); }
+.about-channel-icon svg { width: 22px; height: 22px; }
+.about-channel-label { min-width: 0; color: var(--txt-2); font-size: 13px; font-weight: 600; line-height: 1.5; }
+.about-card-number { margin-inline-start: auto; color: var(--faint); font-size: 11px; font-weight: 500; letter-spacing: .12em; }
+.about-contact-link {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px;
+  min-width: 0;
+  padding: 24px 0 20px;
+  color: var(--txt);
+  border-radius: 12px;
+}
+.about-contact-value {
+  display: block;
+  max-width: 100%;
+  color: #f4f6ff;
+  font-size: clamp(1rem, 1.8vw, 1.3rem);
+  font-weight: 700;
+  line-height: 1.65;
+  letter-spacing: .015em;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+  text-align: left;
+  transition: color var(--t-fast);
+}
+.about-contact-email .about-contact-value { font-size: clamp(1.25rem, 2.4vw, 1.75rem); line-height: 1.55; }
+.about-contact-open { display: inline-flex; align-items: center; gap: 8px; color: var(--about-accent); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.about-contact-open svg { width: 17px; height: 17px; flex: none; transition: transform var(--t) var(--ease); }
+.about-card-footer { display: flex; align-items: center; gap: 12px; margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); }
+.about-card-rule { height: 1px; flex: 1; background: linear-gradient(90deg, var(--line), transparent); }
+.about-copy-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 7px 12px;
+  flex: none;
+  color: var(--txt-2);
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease), color var(--t-fast), background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
+}
+.about-copy-icon { display: inline-flex; width: 16px; height: 16px; flex: none; }
+.about-copy-icon svg { width: 16px; height: 16px; }
+.about-copy-button:hover { color: var(--txt); border-color: rgba(174, 190, 255, .48); background: rgba(108, 140, 255, .1); transform: translateY(-1px); }
+.about-copy-button:active { transform: translateY(0) scale(.98); }
+.about-copy-button.is-copied { color: #a7f3d0; border-color: rgba(52, 211, 153, .5); background: rgba(52, 211, 153, .12); box-shadow: 0 0 20px rgba(52, 211, 153, .09); }
+.about-copy-button.is-error { color: #fecdd3; border-color: rgba(251, 113, 133, .5); background: rgba(251, 113, 133, .1); }
+.about-copy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.about-contact-link:focus-visible,
+.about-copy-button:focus-visible,
+.about-dialog-close:focus-visible { outline: 2px solid #c4ceff; outline-offset: 4px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .about-contact-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(174, 190, 255, .5);
+    background: linear-gradient(145deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .03));
+    box-shadow: var(--shadow-2), 0 0 34px rgba(108, 140, 255, .09);
+  }
+  .about-contact-card:hover .about-channel-icon { transform: translateY(-2px) scale(1.05); box-shadow: 0 10px 24px rgba(0, 0, 0, .22), 0 0 20px rgba(108, 140, 255, .12); }
+  .about-contact-card:hover .about-contact-open svg { transform: translateX(-3px); }
+  .about-contact-card:hover .about-contact-value { color: #fff; }
+}
+
+/* Entrance is applied only when the relevant renderer becomes visible. */
+#view-about.active .about-hero-copy > *,
+#view-about.active .about-hero-art,
+#view-about.active .about-contact-head,
+#view-about.active .about-contact-card,
+#apAboutDlg:not(.hidden) .about-hero-copy > *,
+#apAboutDlg:not(.hidden) .about-hero-art,
+#apAboutDlg:not(.hidden) .about-contact-head,
+#apAboutDlg:not(.hidden) .about-contact-card { animation: aboutEnter .58s var(--ease) backwards; }
+#view-about.active .about-hero-copy > *:nth-child(2),
+#apAboutDlg:not(.hidden) .about-hero-copy > *:nth-child(2) { animation-delay: .07s; }
+#view-about.active .about-hero-copy > *:nth-child(3),
+#apAboutDlg:not(.hidden) .about-hero-copy > *:nth-child(3) { animation-delay: .14s; }
+#view-about.active .about-hero-copy > *:nth-child(4),
+#apAboutDlg:not(.hidden) .about-hero-copy > *:nth-child(4) { animation-delay: .21s; }
+#view-about.active .about-hero-art,
+#apAboutDlg:not(.hidden) .about-hero-art { animation-delay: .12s; }
+#view-about.active .about-contact-head,
+#apAboutDlg:not(.hidden) .about-contact-head { animation-delay: .24s; }
+#view-about.active .about-contact-card:nth-child(1),
+#apAboutDlg:not(.hidden) .about-contact-card:nth-child(1) { animation-delay: .28s; }
+#view-about.active .about-contact-card:nth-child(2),
+#apAboutDlg:not(.hidden) .about-contact-card:nth-child(2) { animation-delay: .36s; }
+#view-about.active .about-contact-card:nth-child(3),
+#apAboutDlg:not(.hidden) .about-contact-card:nth-child(3) { animation-delay: .44s; }
+@keyframes aboutEnter { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Simple mode keeps the existing modal positioning, with an internal scroller. */
+#apAboutDlg {
+  inset-inline: 12px;
+  top: 50%;
+  width: min(880px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin-inline: auto;
+  padding: 0;
+  overflow: hidden;
+  transform: translateY(-50%);
+  border: 1px solid var(--line-2);
+  border-radius: 28px;
+  background-color: var(--bg-2);
+  background-image: linear-gradient(145deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .012));
+  box-shadow: var(--shadow-2), 0 0 70px rgba(108, 140, 255, .08);
+  backdrop-filter: blur(24px) saturate(135%);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
+}
+#apAboutDlg:not(.hidden) { animation: aboutDialogIn .42s var(--ease) backwards; }
+#apAboutScrim:not(.hidden) { animation: aboutScrimIn .25s ease backwards; }
+@keyframes aboutDialogIn { from { opacity: 0; transform: translateY(calc(-50% + 14px)) scale(.985); } to { opacity: 1; transform: translateY(-50%) scale(1); } }
+@keyframes aboutScrimIn { from { opacity: 0; } to { opacity: 1; } }
+.about-dialog-body { max-height: calc(100dvh - 24px); padding: clamp(12px, 2.5vw, 22px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+#apAboutDlg .about-hero { border-radius: 24px; }
+#apAboutDlg .about-contact-section { margin-top: 20px; }
+#apAboutDlg .about-contact-card { padding: 18px; }
+#apAboutDlg .about-contact-email { padding: 22px; }
+.about-dialog-close {
+  position: absolute;
+  z-index: 5;
+  top: 16px;
+  inset-inline-end: 16px;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  color: var(--txt);
+  background: rgba(11, 16, 32, .82);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  transition: transform var(--t) var(--ease), background var(--t), border-color var(--t), box-shadow var(--t);
+}
+.about-dialog-close:hover { transform: scale(1.05); background: var(--surface-3); border-color: rgba(174, 190, 255, .55); box-shadow: 0 0 0 4px rgba(108, 140, 255, .1); }
+
+/* Laptop and tablet: retain the composition without squeezing the hero copy. */
+@media (max-width: 1100px) {
+  .about-hero { grid-template-columns: minmax(0, 1fr); min-height: 320px; }
+  .about-hero-art { position: absolute; inset-inline-end: 0; bottom: 0; width: min(300px, 55%); opacity: .38; }
+  .about-hero-copy { max-width: 100%; }
+}
+@media (max-width: 700px) {
+  /* Keep the existing top bar usable on narrow screens only while About is open. */
+  html:has(#view-about.active),
+  body:has(#view-about.active),
+  html:has(#apAboutDlg:not(.hidden)),
+  body:has(#apAboutDlg:not(.hidden)) { overflow-x: clip; }
+  body:has(#view-about.active) .topbar { height: auto; min-height: var(--top-h); flex-wrap: wrap; padding-block: 10px; }
+  body:has(#view-about.active) .topbar-right { flex-wrap: wrap; }
+  body:has(#view-about.active) #pageTitle { white-space: nowrap; }
+  #view-about.active { padding-top: 8px; }
+  .about-hero { min-height: 0; padding: 26px 20px; border-radius: 24px; }
+  .about-title { max-width: 100%; font-size: clamp(1.75rem, 7vw, 2.4rem); }
+  .about-description { margin-top: 14px; font-size: .9rem; line-height: 1.85; }
+  .about-hero-channels { margin-top: 20px; }
+  .about-hero-art { width: min(230px, 70%); inset-inline-end: 0; bottom: 0; opacity: .18; }
+  .about-contact-section { margin-top: 22px; }
+  .about-contact-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .about-contact-email { grid-row: auto; }
+  .about-contact-card, .about-contact-email { padding: 18px; border-radius: 20px; }
+  .about-contact-link { gap: 14px; padding: 20px 0 16px; }
+  .about-contact-value { font-size: clamp(.95rem, 4vw, 1.1rem); }
+  .about-contact-email .about-contact-value { font-size: clamp(1.05rem, 5vw, 1.35rem); }
+  #apAboutDlg .about-dialog-body { padding: 10px; }
+  #apAboutDlg .about-hero { padding-top: 64px; }
+}
+@media (max-width: 380px) {
+  .about-hero { padding: 22px 15px; }
+  .about-contact-card, .about-contact-email { padding: 15px; }
+  .about-card-head { gap: 9px; }
+  .about-channel-icon { width: 42px; height: 42px; }
+  .about-copy-button { padding: 7px 10px; }
+}
+
+/* Motion is optional; all content and actions remain immediately available. */
+@media (prefers-reduced-motion: reduce) {
+  #view-about .about-experience,
+  #view-about .about-experience *,
+  #view-about .about-experience *::before,
+  #view-about .about-experience *::after,
+  #apAboutDlg,
+  #apAboutDlg *,
+  #apAboutDlg *::before,
+  #apAboutDlg *::after,
+  #apAboutScrim { animation: none !important; transition: none !important; }
+}

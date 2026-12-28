@@ -2,8 +2,8 @@
 static_js.py — «سامانهٔ بررسی ایستای جاوااسکریپت» (بدون نیاز به مرورگر)
 
 از v1.15.0 فرانت دو صفحهٔ مستقل دارد و این تست هر دو را بررسی می‌کند:
-  • داشبورد:   static/index.html + js/core.js + js/dashboard.js
-  • حالت ساده: static/easy.html  + js/core.js + js/easy.js
+  • داشبورد:   static/index.html + js/core.js + js/about.js + js/dashboard.js
+  • حالت ساده: static/easy.html  + js/core.js + js/appearance.js + js/about.js + js/easy.js
 
 برای هر صفحه:
   • فراخوانی تابعی که در باندل همان صفحه تعریف نشده (بعد از حذف رشته/کامنت
@@ -27,9 +27,9 @@ SERVER = ROOT / "server.py"
 
 PAGES = [
     ("dashboard", ROOT / "static" / "index.html",
-     [ROOT / "static" / "js" / "core.js", ROOT / "static" / "js" / "dashboard.js"]),
+     [ROOT / "static" / "js" / "core.js", ROOT / "static" / "js" / "about.js", ROOT / "static" / "js" / "dashboard.js"]),
     ("easy", ROOT / "static" / "easy.html",
-     [ROOT / "static" / "js" / "core.js", ROOT / "static" / "js" / "appearance.js", ROOT / "static" / "js" / "easy.js"]),
+     [ROOT / "static" / "js" / "core.js", ROOT / "static" / "js" / "appearance.js", ROOT / "static" / "js" / "about.js", ROOT / "static" / "js" / "easy.js"]),
 ]
 
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "function", "new",
