@@ -33,8 +33,9 @@
 
 ## راه ب — دکمه روی صفحهٔ کامپیوتر
 
-1. فایل `arduino/barrier-arduino/barrier-arduino.ino` را باز کنید، `STEP_MODE` را `true`
-   کنید و Upload کنید. (اگر ماژول رله‌تان اکتیو‌-های است، `RELAY_ACTIVE_LOW` را هم `false` کنید.)
+1. فایل `arduino/barrier-arduino/barrier-arduino.ino` را باز کنید و Upload کنید
+   (`STEP_MODE` در این بسته از اول `true` تنظیم شده است). اگر ماژول رله‌تان اکتیو‌-های
+   است، فقط `RELAY_ACTIVE_LOW` را `false` کنید.
 2. یک بار این دستور را بزنید: `pip install pyserial`
 3. فایل `pc/run.bat` را اجرا کنید (یا `python pc/open-barrier-button.py`).
 4. پورت آردوینو معمولاً خودش پیدا و انتخاب می‌شود؛ اگر نشد از فهرست انتخابش کنید.
