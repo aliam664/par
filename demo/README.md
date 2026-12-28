@@ -4,6 +4,9 @@
 - **فایل منبع صفحه:** `demo/barrier-dashboard-demo.html`
 - **انتشار خودکار:** فایل `.github/workflows/pages.yml` — با هر `push` به شاخهٔ `main`
   (و فعلاً `arena/528f799d-par`)، این فایل به‌عنوان `index.html` روی GitHub Pages منتشر می‌شود.
+- **فعال‌سازی اولیه (فقط یک بار):** در تنظیمات مخزن، مسیر `Settings → Pages` و در بخش
+  «Build and deployment» گزینهٔ منبع روی **GitHub Actions** تنظیم شود:
+  https://github.com/aliam664/par/settings/pages — بعد از آن انتشار روی هر Push خودکار است.
 
 ## چطور آپدیتش کنم؟
 
