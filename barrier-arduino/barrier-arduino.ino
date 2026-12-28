@@ -29,6 +29,10 @@
  * «وصل‌شدن ۱۲ و ۱۳» در کد: پایهٔ 13 در setup خروجی LOW می‌شود (سرِ برگشت ورودی رله).
  * هنگام فرمان STEP، پایهٔ 12 برای مدت پالس به LOW می‌رود؛ یعنی از طریق ورودی ماژول رله،
  * D12 به D13 وصل شده است — دقیقاً مثل جامپر دستی قبلی، ولی نرم‌افزاری و زمان‌دار.
+ * تست خودکار هر دو حالت (LOW سپس HIGH): چون معلوم نیست ماژول اکتیو‌لو است یا اکتیو‌-های،
+ * فریمور در هر فرمان STEP اول پایهٔ 12 را LOW و بعد با فاصله HIGH می‌کند؛ دقیقاً یکی از
+ * آن دو رله را می‌زند و دیگری رله را خاموش نگه می‌دارد، پس در هر کلیک فقط یک پالس واقعی
+ * به راهبند می‌رسد. (برای تست دستی هم لازم نیست سیم IN را به GND/5V بزنی.)
  * نرم‌افزار در حالت step فرمان "STEP <ms>" می‌فرستد و تعداد پالس لازم (۱ یا ۲) را
  * خودش حساب می‌کند؛ برای سازگاری، OPEN/CLOSE/STOP/LINK هم در این حالت همان کار را می‌کنند.
  * ⚠️ سیم GND تغذیهٔ ماژول رله روی پایهٔ GND آردوینو بماند (نه D13) تا جریان بوبین رله
@@ -89,6 +93,40 @@ void startPulse(Pulse &p, unsigned long ms) {
   p.until = millis() + ms;
 }
 
+// ── تست خودکار دو حالت برای رلهٔ پله‌ای (بدون نیاز به تست دستی سیم) ──────────────
+// SL1: LOW (اکتیو‌لو) → رها (INPUT) → SL2: HIGH (اکتیو‌-های) → رها. فقط یکی تق می‌زند.
+uint8_t autoStage = 0;                 // 0 بیکار، 1 پالس LOW، 2 فاصله، 3 پالس HIGH
+unsigned long autoUntil = 0;
+unsigned long autoPulseMs = DEFAULT_PULSE_MS;
+
+void startAutoPulse(unsigned long ms) {
+  if (autoStage != 0) return;          // توالی قبلی تمام نشده؛ پالس تکراری نگیر
+  autoPulseMs = ms;
+  pinMode(PIN_STEP, OUTPUT);
+  digitalWrite(PIN_STEP, LOW);         // تلاش اول: مثل وصل‌کردن IN به GND/D13 (اکتیو‌لو)
+  autoStage = 1;
+  autoUntil = millis() + autoPulseMs;
+}
+
+void updateAutoPulse() {
+  if (autoStage == 0) return;
+  unsigned long now = millis();
+  if ((long)(now - autoUntil) < 0) return;
+  if (autoStage == 1) {
+    pinMode(PIN_STEP, INPUT);          // رها: بایاس خود ماژول رله را خاموش نگه می‌دارد
+    autoStage = 2;
+    autoUntil = now + 300;
+  } else if (autoStage == 2) {
+    pinMode(PIN_STEP, OUTPUT);
+    digitalWrite(PIN_STEP, HIGH);      // تلاش دوم: مثل وصل‌کردن IN به 5V (اکتیو‌-های)
+    autoStage = 3;
+    autoUntil = now + autoPulseMs;
+  } else {
+    pinMode(PIN_STEP, INPUT);          // پایان: آزاد و بدون فرمان
+    autoStage = 0;
+  }
+}
+
 void updateOne(Pulse &p) {
   if (p.active && (long)(millis() - p.until) >= 0) {
     relayWrite(p.pin, false);
@@ -98,7 +136,10 @@ void updateOne(Pulse &p) {
 
 void updatePulses() {
   for (Pulse &p : pulses) updateOne(p);
-  if (STEP_MODE) updateOne(stepPulse);
+  if (STEP_MODE) {
+    updateOne(stepPulse);
+    updateAutoPulse();
+  }
 }
 
 unsigned long parseMs(const String &arg) {
@@ -120,9 +161,10 @@ void handleLine(String line) {
   if (cmd == "PING") {
     Serial.println("PONG");
   } else if (STEP_MODE && (cmd == "STEP" || cmd == "OPEN" || cmd == "CLOSE" || cmd == "STOP" || cmd == "LINK")) {
-    // همین‌جا «وصل‌شدن ۱۲ به ۱۳» اتفاق می‌افتد: پالس روی D12 می‌رود و چون D13 ثابت LOW است،
-    // ورودی رله بین D12 و D13 وصل می‌شود (در حالت اکتیو‌لو هر دو LOW می‌شوند).
-    startPulse(stepPulse, parseMs(arg));
+    // همین‌جا «وصل‌شدن ۱۲ به ۱۳» اتفاق می‌افتد: D12 پالس می‌خورد و چون D13 ثابت LOW است،
+    // ورودی رله بین D12 و D13 وصل می‌شود. تست خودکار هر دو حالت (LOW سپس HIGH) یعنی
+    // با هر نوع ماژول رله‌ای خودکار کار می‌کند، بدون تست دستی سیم و بدون تنظیم اکتیو.
+    startAutoPulse(parseMs(arg));
     Serial.println("OK");
   } else if (cmd == "OPEN") {
     startPulse(pulses[0], parseMs(arg));
@@ -153,8 +195,7 @@ void setup() {
   if (STEP_MODE) {
     pinMode(PIN_STEP_RETURN, OUTPUT);
     digitalWrite(PIN_STEP_RETURN, LOW);   // پایهٔ 13 = سرِ برگشت؛ وصل‌شدن 12 به 13 از همین‌جا آماده است
-    pinMode(PIN_STEP, OUTPUT);
-    relayWrite(PIN_STEP, false);   // رلهٔ پله‌ای خاموش = کنتاکت START باز = بدون فرمان حرکت
+    pinMode(PIN_STEP, INPUT);   // آزاد: بایاس خود ماژول رله را خاموش نگه می‌دارد (هر دو نوع ماژول)
   }
   relayWrite(PIN_OPEN, false);
   relayWrite(PIN_CLOSE, false);
