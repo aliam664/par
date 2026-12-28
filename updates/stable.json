@@ -1,6 +1,6 @@
 {
-  "version": "1.19.0",
-  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.19.0.zip",
-  "sha256": "c763362c7f6201d4b5693a8c6244ab25190c51b408b1b579a7ffa2403fa07071",
-  "notes": "رفع اتصال راهبند (COM5/COM6): دست‌دادن PING/PONG، نصب خودکار pyserial و نمایش دلیل دقیق خطا"
+  "version": "1.24.0",
+  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.24.0.zip",
+  "sha256": "a07d4a55e4b64402fa99b7edf3fd23b49be02796f15a59059a8cb00b96b79512",
+  "notes": "بستهٔ تجمیعی آمار تردد و تغییرات هسته از نسخهٔ ۱.۱۶.۰ تا ۱.۲۴.۰"
 }

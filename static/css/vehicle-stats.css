@@ -1,0 +1,142 @@
+/* Independent vehicle/resident statistics view.  All selectors are vs-prefixed
+   so the existing scan, log, residents and settings views keep their styles. */
+.vs-filter-card { margin-top: 22px; }
+.vs-filters {
+  display: grid;
+  grid-template-columns: minmax(240px, 2fr) repeat(2, minmax(145px, 1fr)) minmax(135px, .8fr) auto auto;
+  gap: 12px;
+  align-items: end;
+}
+.vs-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.vs-filters input, .vs-filters select { width: 100%; min-width: 0; }
+.vs-filters input[type="date"] { direction: ltr; text-align: right; }
+.vs-filters .btn { white-space: nowrap; }
+.vs-filter-note { margin-top: 12px; }
+.vs-matches { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+.vs-match {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: rgba(108, 140, 255, .08);
+  color: var(--txt);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: start;
+}
+.vs-match:hover { background: rgba(108, 140, 255, .17); border-color: var(--brand); }
+.vs-match small { color: var(--muted); font-size: 11px; }
+.vs-status { min-height: 20px; margin: 10px 2px 0; color: var(--muted); font-size: 12px; }
+.vs-status.err { color: #ffa4b1; }
+.vs-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: 18px; }
+.vs-kpis .kpi .n { font-size: 26px; }
+.vs-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, .65fr);
+  gap: 18px;
+  align-items: start;
+  margin-bottom: 18px;
+}
+.vs-two-col > .card { min-width: 0; }
+.vs-panel-title { margin: 0 0 12px; font-size: 14px; }
+.vs-day-bar {
+  display: inline-block;
+  width: 76px;
+  height: 7px;
+  margin-inline-end: 8px;
+  overflow: hidden;
+  vertical-align: middle;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .09);
+}
+.vs-day-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--brand), var(--brand-2)); }
+.vs-rank { color: var(--muted); font-variant-numeric: tabular-nums; }
+.vs-top-list { display: flex; flex-direction: column; gap: 8px; }
+.vs-top-item {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .025);
+  color: var(--txt);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.vs-top-item:hover { border-color: var(--brand); background: rgba(108, 140, 255, .09); }
+.vs-top-item b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-top-item small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+.vs-top-item .vs-top-number { color: var(--brand-2); font-size: 20px; font-weight: 800; }
+.vs-photo-button {
+  display: inline-grid;
+  place-items: center;
+  width: 66px;
+  height: 46px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: #05070e;
+  cursor: zoom-in;
+  vertical-align: middle;
+}
+.vs-photo-button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vs-photo-large {
+  display: grid;
+  place-items: center;
+  width: min(100%, 420px);
+  min-height: 180px;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: #05070e;
+}
+.vs-photo-large img { width: 100%; max-height: 330px; object-fit: contain; display: block; }
+.vs-photo-large.vs-photo-missing, .vs-photo-button.vs-photo-missing { display: none; }
+.vs-no-photo { color: var(--faint); font-size: 11.5px; white-space: normal; }
+.vs-detail-card { margin-top: 18px; }
+.vs-detail-summary { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-bottom: 16px; }
+.vs-detail-person { min-width: 170px; }
+.vs-detail-person b { display: block; font-size: 15px; }
+.vs-detail-person small { display: block; margin-top: 4px; color: var(--muted); }
+.vs-detail-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.vs-detail-stat { padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .025); font-size: 12px; color: var(--muted); }
+.vs-detail-stat b { color: var(--txt); font-size: 15px; margin-inline-start: 5px; }
+.vs-detail-photo { margin-bottom: 16px; }
+.vs-events-head { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+.vs-events-head h3 { margin: 0; font-size: 14px; }
+.vs-events-head span { margin-inline-start: auto; color: var(--muted); font-size: 11.5px; }
+.vs-empty { padding: 18px 8px; color: var(--faint); text-align: center; font-size: 12.5px; }
+.vs-table-note { margin-top: 10px; color: var(--faint); font-size: 11px; }
+
+@media (max-width: 1250px) {
+  .vs-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .vs-filters .vs-search { grid-column: span 2; }
+  .vs-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .vs-two-col { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .vs-filters { grid-template-columns: 1fr; }
+  .vs-filters .vs-search { grid-column: auto; }
+  .vs-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .vs-kpis .kpi { padding: 13px; }
+  .vs-kpis .kpi .n { font-size: 23px; }
+  .vs-detail-summary { align-items: flex-start; }
+  .vs-photo-large { width: 100%; min-height: 140px; }
+  .vs-events-head { align-items: flex-start; flex-wrap: wrap; }
+  .vs-events-head span { width: 100%; margin-inline-start: 0; }
+}

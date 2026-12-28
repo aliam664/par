@@ -51,7 +51,7 @@ function setSimple(on) {
   try { localStorage.setItem(LS_SIMPLE, state.simple ? '1' : '0'); } catch { /* ignore */ }
   if (state.simple) { location.href = '/easy.html'; return; }   // v1.15.0: حالت ساده صفحهٔ مستقل دارد
   applySeniorMode();
-  if (!['scan', 'cameras', 'residents', 'log', 'errors'].includes(state.view)) switchView('scan');
+  if (!['scan', 'cameras', 'residents', 'log', 'vehicleStats', 'errors'].includes(state.view)) switchView('scan');
 }
 
 function setBig(on) {
@@ -96,7 +96,7 @@ function simpleHelpModal() {
 /* ───────────────────────────── views ───────────────────────────── */
 const TITLES = {
   scan: 'تردد و تشخیص', cameras: 'دوربین‌ها', residents: 'ساکنان و خودروها',
-  log: 'سوابق تردد', sounds: 'صداها', settings: 'تنظیمات', errors: 'خطاهای سامانه',
+  log: 'سوابق تردد', vehicleStats: 'آمار تردد', sounds: 'صداها', settings: 'تنظیمات', errors: 'خطاهای سامانه',
   about: 'درباره ما',
 };
 
@@ -111,6 +111,7 @@ function switchView(name) {
   if (name === 'cameras') loadCamerasTable();
   if (name === 'residents') { loadResidents(); loadVehicles(); loadUnregistered(); }
   if (name === 'log') loadLog();
+  if (name === 'vehicleStats') loadVehicleStats();
   if (name === 'sounds') loadSoundsPage();
   if (name === 'settings') loadSettings();
   if (name === 'errors') loadErrors();
