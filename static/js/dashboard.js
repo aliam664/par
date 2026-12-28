@@ -1500,7 +1500,7 @@ function barrierRowHtml(b, i) {
   const manualSel = !!curPort && curPort.toUpperCase() !== 'SIM'
     && !(_barrierPorts || []).some((p) => p.port === curPort);
   const name = b.name || ('راهبند ' + (i + 1));
-  return `<div class="barrier-row barrier-card" data-bid="${esc(b.id || '')}" data-state="unknown">
+  return `<div class="barrier-row barrier-card" data-bid="${esc(b.id || '')}" data-state="unknown" data-step="${b.step ? '1' : '0'}" data-open-direction="${esc(b.open_direction || 'both')}">
     <div class="barrier-head">
       <span class="barrier-idx">${fa(i + 1)}</span>
       <b class="b-title">${esc(name)}</b>
@@ -1521,16 +1521,9 @@ function barrierRowHtml(b, i) {
       <div><label>سرعت ارتباط</label><select class="b-baud">${baudOpts}</select></div>
       <div><label class="chk"><input type="checkbox" class="b-feedback"${b.feedback === false ? '' : ' checked'}> بازخورد فلاشر وصل است</label>
         <div class="hint">اگر سیم بازخورد (چراغ‌های فلاشر) وصل نیست، تیک را بردارید؛ بوم با زمان‌سنج کنترل می‌شود.</div></div>
-      <div><label class="chk"><input type="checkbox" class="b-step"${b.step ? ' checked' : ''}> راهبند تک‌شستی (حالت پله‌ای)</label>
-        <div class="hint">برای بردهایی با یک کنتاکت START: یک رله روی D12 آردوینو؛ هر پالس یک مرحله (باز ← توقف ← بسته). فریمور باید <span dir="ltr">STEP_MODE=true</span> باشد.</div></div>
       <div style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="b-armed"${b.armed ? ' checked' : ''}> تأیید پروتکل و سیم‌کشی — کنترل واقعی فعال باشد</label>
         <div class="hint">تا این گزینه روشن و ذخیره نشود، هیچ فرمان باز/بسته/توقفی به برد واقعی ارسال نمی‌شود. اتصال، تست ارتباط و خواندن وضعیت بی‌خطرند و بوم را حرکت نمی‌دهند.</div></div>
-      <div><label>جهت بازشدن خودکار</label><select class="b-open-dir">
-        <option value="both"${(b.open_direction || 'both') === 'both' ? ' selected' : ''}>هر دو جهت (ورود و خروج)</option>
-        <option value="entry"${b.open_direction === 'entry' ? ' selected' : ''}>فقط ورود</option>
-        <option value="exit"${b.open_direction === 'exit' ? ' selected' : ''}>فقط خروج</option></select>
-        <div class="hint">بازشدن خودکار فقط وقتی پلاک مجاز در همین جهت خوانده شود.</div></div>
-      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (بازشدن خودکار فقط برای پلاک مجاز همین دوربین‌ها؛ اگر هیچ‌کدام تیک نخورده باشد، بازشدن خودکار انجام نمی‌شود)</label><div class="chk-row">${camChks}</div></div>
+      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (بازشدن خودکار فقط برای پلاک مجاز همین دوربین‌ها)</label><div class="chk-row">${camChks}</div></div>
     </div>
     <div class="toolbar barrier-ctl">
       <button class="btn sm" type="button" data-bact="connect">اتصال</button>
@@ -1624,9 +1617,9 @@ function collectBarrierRows() {
       baud: Number(row.querySelector('.b-baud')?.value || 115200),
       cameras: [...row.querySelectorAll('.b-cam:checked')].map((x) => Number(x.value)),
       feedback: !!row.querySelector('.b-feedback')?.checked,
-      step: !!row.querySelector('.b-step')?.checked,
+      step: row.dataset.step === '1' || row.dataset.step === 'true',
       armed: !!row.querySelector('.b-armed')?.checked,
-      open_direction: row.querySelector('.b-open-dir')?.value || 'both',
+      open_direction: row.dataset.openDirection || 'both',
     };
   }).filter((b) => b.port);
 }
@@ -1672,10 +1665,7 @@ async function barrierPollTick() {
                       conn ? 'on' : 'off');
       barrierSetBadge(stEl, BSTATE_FA[b.state] || b.state || 'نامشخص', b.state || 'unknown');
       if (armEl) {
-        const dirFa = { entry: 'فقط ورود', exit: 'فقط خروج', both: 'هر دو جهت' }[b.open_direction || 'both'] || 'هر دو جهت';
-        armEl.textContent = ((b.sim || b.armed) ? 'کنترل واقعی: فعال' : 'کنترل واقعی: غیرفعال (تأیید پروتکل/سیم‌کشی لازم است)')
-          + (b.step ? ' • حالت پله‌ای (تک‌شستی، رله روی D12)' : '')
-          + ' • جهت بازشدن خودکار: ' + dirFa;
+        armEl.textContent = (b.sim || b.armed) ? 'کنترل واقعی: فعال' : 'کنترل واقعی: غیرفعال (تأیید پروتکل/سیم‌کشی لازم است)';
         armEl.classList.toggle('ok', !!(b.sim || b.armed));
       }
       if (okEl) okEl.textContent = 'آخرین ارتباط موفق: ' + (b.last_ok || '—');
