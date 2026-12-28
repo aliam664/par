@@ -68,8 +68,23 @@ def get_serial(port):
     return _ser
 
 
+def close_serial():
+    """اتصال سریال را می‌بندد تا پورت آزاد شود (مثلاً برای Upload با Arduino IDE)."""
+    global _ser
+    if _ser is not None:
+        try:
+            _ser.close()
+        except Exception:
+            pass
+        _ser = None
+
+
 def send_open(port=PORT):
-    """یک پالس بازشدن از طریق سریال می‌فرستد. برمی‌گرداند: (موفق؟, پیام)"""
+    """یک پالس بازشدن از طریق سریال می‌فرستد و پورت را آزاد می‌کند.
+
+    برمی‌گرداند: (موفق؟, پیام) — بستن پورت بعد از هر کلیک یعنی برنامه‌های دیگر
+    (مثل Arduino IDE هنگام آپلود) هیچ‌وقت با «Access is denied» گیر نمی‌کنند.
+    """
     try:
         ser = get_serial(port)
     except ImportError:
@@ -78,15 +93,18 @@ def send_open(port=PORT):
         return False, f"پورت {port} باز نشد ({exc}) — کابل USB و شمارهٔ COM را بررسی کنید"
 
     try:
-        ser.write(f"{COMMAND} {PULSE_MS}\n".encode("ascii"))
-        ser.flush()
-    except Exception as exc:
-        return False, f"ارسال فرمان ناموفق بود: {exc}"
+        try:
+            ser.write(f"{COMMAND} {PULSE_MS}\n".encode("ascii"))
+            ser.flush()
+        except Exception as exc:
+            return False, f"ارسال فرمان ناموفق بود: {exc}"
+        try:
+            reply = ser.readline().decode("ascii", "ignore").strip()
+        except Exception:
+            reply = ""
+    finally:
+        close_serial()
 
-    try:
-        reply = ser.readline().decode("ascii", "ignore").strip()
-    except Exception:
-        reply = ""
     if reply.startswith("OK"):
         return True, "فرمان بازشدن ارسال شد (آردوینو پاسخ OK داد)"
     return False, (f"پاسخ آردوینو: «{reply or 'بدون پاسخ'}» — مطمئن شوید فریمور "
