@@ -1,17 +1,16 @@
-# انتشار خودکار سایت نمونهٔ راهبند روی GitHub Pages
-# -----------------------------------------------
-# با هر Push به شاخهٔ main (و فعلاً شاخهٔ arena/528f799d-par)،
-# فایل demo/barrier-dashboard-demo.html به‌عنوان صفحهٔ اصلی سایت
+# انتشار خودکار سایت استاتیک اپلیکیشن روی GitHub Pages
+# ---------------------------------------------------
+# با هر Push به main یا شاخهٔ کاری Arena، پوشهٔ static/ به‌عنوان سایت
 # در https://aliam664.github.io/par/ منتشر می‌شود.
-# برای به‌روزکردن سایت کافی است همین فایل را در گیت‌هاب ویرایش و Push کنید.
+# static/index.html صفحهٔ اصلی است و easy.html حالت ساده را ارائه می‌دهد.
 
-name: Deploy Barrier Demo to GitHub Pages
+name: Deploy App to GitHub Pages
 
 on:
   push:
     branches:
       - main
-      - arena/528f799d-par
+      - arena/fc12866b-par
   workflow_dispatch:
 
 permissions:
@@ -35,16 +34,55 @@ jobs:
         with:
           enablement: true
 
-      - name: Build static site (demo as index)
+      - name: Build static app
         run: |
           mkdir -p _site
-          cp demo/barrier-dashboard-demo.html _site/index.html
+          cp -R static/. _site/
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("_site")
+
+          # GitHub Pages project sites live below /<repository>/.
+          # Rewrite URLs only in the deployed copy; source files stay unchanged.
+          for path in root.glob("*.html"):
+              text = path.read_text(encoding="utf-8")
+              text = text.replace('href="/', 'href="./')
+              text = text.replace("href='/", "href='./")
+              text = text.replace('src="/', 'src="./')
+              text = text.replace("src='/", "src='./")
+              path.write_text(text, encoding="utf-8")
+
+          # CSS is one directory below the site root.
+          for path in (root / "css").glob("*.css"):
+              text = path.read_text(encoding="utf-8")
+              text = text.replace("url('/", "url('../")
+              text = text.replace('url("/', 'url("../')
+              path.write_text(text, encoding="utf-8")
+
+          # Keep navigation and static assets inside the project site too.
+          for path in (root / "js").glob("*.js"):
+              text = path.read_text(encoding="utf-8")
+              for folder in ("api", "frames", "photos", "sounds"):
+                  text = text.replace(f"'/{folder}/", f"'./{folder}/")
+                  text = text.replace(f'"/{folder}/', f'"./{folder}/')
+                  text = text.replace(f"`/{folder}/", f"`./{folder}/")
+              text = text.replace("'/easy.html'", "'./easy.html'")
+              text = text.replace('"/easy.html"', '"./easy.html"')
+              text = text.replace("'/?full=1'", "'./?full=1'")
+              text = text.replace('"/?full=1"', '"./?full=1"')
+              path.write_text(text, encoding="utf-8")
+
+          (root / ".nojekyll").touch()
+          PY
           ls -lh _site
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
 
   deploy:
+    # Production deploys are intentionally limited to main.
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
