@@ -76,6 +76,18 @@ def main():
     check("sanitize step default False", rows[1]["step"] is False, rows)
     check("sanitize step_mode alias", rows[2]["step"] is True, rows)
 
+    # ── sanitize: جهت بازشدن خودکار (entry/exit/both) ──
+    rows_d = sanitize_barriers(json.dumps([
+        {"id": "d1", "port": "SIM", "open_direction": "entry"},
+        {"id": "d2", "port": "SIM", "open_direction": "exit"},
+        {"id": "d3", "port": "SIM", "open_direction": "weird"},
+        {"id": "d4", "port": "SIM"},
+    ]))
+    check("sanitize open_direction=entry", rows_d[0]["open_direction"] == "entry", rows_d)
+    check("sanitize open_direction=exit", rows_d[1]["open_direction"] == "exit", rows_d)
+    check("sanitize open_direction نامعتبر → both", rows_d[2]["open_direction"] == "both", rows_d)
+    check("sanitize open_direction پیش‌فرض both", rows_d[3]["open_direction"] == "both", rows_d)
+
     # ── چرخهٔ اصلی: بسته → باز → بسته با یک پالس در هر مرحله ──
     ctl, _ = make_ctl()
     ok = wait_state(ctl, "closed", timeout=4)
@@ -151,6 +163,25 @@ def main():
     ok = wait_state(ctl, "open", timeout=9)
     check("step no-feedback: اولین OPEN از فرض بسته حرکت می‌کند", ok, ctl.status())
     ctl.shutdown()
+
+    # ── فیلتر جهت در on_decision: راهبندِ فقط‌ورود، خوانش خروج را باز نمی‌کند ──
+    class _FakeCtl:
+        def __init__(self, od):
+            self.open_direction = od
+            self.calls = []
+
+        def request_open(self, source=""):
+            self.calls.append(source)
+
+    mgr = bmod.BarrierManager(None, FakeErrLog())
+    entry_ctl, both_ctl = _FakeCtl("entry"), _FakeCtl("both")
+    mgr._by_camera = {1: entry_ctl, 2: both_ctl}
+    mgr.on_decision(1, "exit", True, "PLATE-X")     # جهت مخالف: نباید باز کند
+    mgr.on_decision(1, "entry", True, "PLATE-1")    # جهت درست: باز کند
+    mgr.on_decision(2, "exit", True, "PLATE-2")     # هر دو جهت: باز کند
+    mgr.on_decision(2, "entry", False, "PLATE-3")   # غیرمجاز: هرگز باز نکند
+    check("direction: فقط‌ورود، خروج را رد می‌کند", entry_ctl.calls == ["plate:PLATE-1"], entry_ctl.calls)
+    check("direction: هر دو جهت، خروج را می‌پذیرد", both_ctl.calls == ["plate:PLATE-2"], both_ctl.calls)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

@@ -126,9 +126,12 @@ def sanitize_barriers(raw) -> list[dict]:
         # (باز ← توقف ← بسته ← توقف …). فریمور آردوینو باید STEP_MODE=true و رله روی D12 باشد.
         step_raw = b.get("step", b.get("step_mode", False))
         step = step_raw if isinstance(step_raw, bool) else str(step_raw).lower() in ("1", "true", "yes", "on")
+        # جهت بازشدن خودکار: فقط ورود / فقط خروج / هر دو (پیش‌فرض: هر دو = رفتار قبلی)
+        dir_raw = str(b.get("open_direction") or "both").strip().lower()
+        open_direction = dir_raw if dir_raw in ("entry", "exit") else "both"
         out.append({"id": bid, "name": name, "port": port, "baud": baud,
                     "cameras": cams, "feedback": bool(feedback), "armed": bool(armed),
-                    "step": bool(step)})
+                    "step": bool(step), "open_direction": open_direction})
     return out
 
 
@@ -383,6 +386,8 @@ class BarrierController:
         self.cameras = list(cfg.get("cameras") or [])
         self.feedback_enabled = bool(cfg.get("feedback", True))
         self.step_mode = bool(cfg.get("step", False))   # تک‌شستی پله‌ای: یک رله، هر پالس یک مرحله
+        _od = str(cfg.get("open_direction") or "both").strip().lower()
+        self.open_direction = _od if _od in ("entry", "exit") else "both"   # جهت بازشدن خودکار
         self._step_initial_sync = True   # اولین همگام‌سازی وضعیت (قرمزِ تنها = بسته) فقط در شروع کار
         self.pulse_ms = int(common.get("pulse_ms", 700))
         self.close_delay_s = float(common.get("close_delay_s", 10))
@@ -461,13 +466,14 @@ class BarrierController:
         s.update({"id": self.id, "name": self.name, "cameras": list(self.cameras),
                   "feedback": self.feedback_enabled, "port": self.cfg.get("port"),
                   "armed": bool(self.armed), "step": bool(self.step_mode),
+                  "open_direction": self.open_direction,
                   "manual_hold": bool(self._manual_hold)})
         return s
 
     def signature(self) -> tuple:
         return (self.cfg.get("port"), self.cfg.get("baud"), tuple(self.cameras),
                 self.feedback_enabled, self.pulse_ms, self.close_delay_s,
-                self.travel_timeout_s, self.name, self.step_mode)
+                self.travel_timeout_s, self.name, self.step_mode, self.open_direction)
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -1061,7 +1067,7 @@ class BarrierManager:
             for cfg in desired:
                 sig_new = (cfg["port"], cfg["baud"], tuple(cfg["cameras"]), cfg["feedback"],
                            common["pulse_ms"], common["close_delay_s"], common["travel_timeout_s"], cfg["name"],
-                           bool(cfg.get("step", False)))
+                           bool(cfg.get("step", False)), str(cfg.get("open_direction") or "both"))
                 old = self._controllers.get(cfg["id"])
                 if old is not None and old.signature() == sig_new:
                     old.armed = bool(cfg.get("armed", False))   # v1.21.0 — بدون قطع اتصال
@@ -1092,6 +1098,12 @@ class BarrierManager:
         with self._lock:
             ctl = self._by_camera.get(cid)
         if ctl is not None:
+            # جهت بازشدن: اگر راهبند روی فقط ورود/فقط خروج تنظیم شده، خوانش جهت مخالف را باز نمی‌کند.
+            # جهت نامشخص یا both (دوربین دوجهته با جهت نامعلوم) مثل قبل باز می‌کند.
+            want = str(getattr(ctl, "open_direction", "both") or "both").strip().lower()
+            got = str(direction or "").strip().lower()
+            if want in ("entry", "exit") and got in ("entry", "exit") and got != want:
+                return
             ctl.request_open(f"plate:{plate}" if plate else "decision")
 
     def manual(self, barrier_id: str, action: str) -> dict:
