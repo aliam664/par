@@ -183,6 +183,51 @@ def main():
     check("direction: فقط‌ورود، خروج را رد می‌کند", entry_ctl.calls == ["plate:PLATE-1"], entry_ctl.calls)
     check("direction: هر دو جهت، خروج را می‌پذیرد", both_ctl.calls == ["plate:PLATE-2"], both_ctl.calls)
 
+    # ── فاصلهٔ بین دو پالس باید کل توالی خودکار فریمور را پوشش دهد (BUSY نشود) ──
+    ctl_w, _ = make_ctl()             # pulse_ms=120 در make_ctl
+    _sleeps = []
+    _orig_sleep = bmod.time.sleep
+    bmod.time.sleep = _sleeps.append
+    try:
+        ctl_w._last_pulse_ts = time.time()
+        ctl_w._step_wait_release()
+    finally:
+        bmod.time.sleep = _orig_sleep
+    ctl_w.shutdown()
+    # انتظار: ۲×۰٫۱۲ + ۰٫۳ + ۰٫۴ ≈ ۰٫۹۴ ثانیه (نه فقط pulse+۰٫۴=۰٫۵۲)
+    check("step: فاصلهٔ بین دو پالس >= توالی کامل فریمور",
+          bool(_sleeps) and 0.85 < _sleeps[0] < 1.05, _sleeps)
+
+    # ── تغییر جهت بازشدن بدون قطع اتصال (همان کنترلر می‌ماند، جهت زنده عوض می‌شود) ──
+    class _FakeDB:
+        def __init__(self, st):
+            self._st = st
+
+        def settings(self):
+            return dict(self._st)
+
+    def _dir_settings(direction):
+        return {"barrier_enabled": "1",
+                "barriers_json": json.dumps([{
+                    "id": "ld", "name": "جهت زنده", "port": "SIM", "baud": 115200,
+                    "cameras": [5], "feedback": False, "armed": True, "step": True,
+                    "open_direction": direction}], ensure_ascii=False)}
+
+    st_dir = _dir_settings("entry")
+    mgr2 = bmod.BarrierManager(_FakeDB(st_dir), FakeErrLog())
+    mgr2.apply_settings()
+    ctl_d = mgr2._controllers.get("ld")
+    check("direction live: بار اول entry ساخته شد", ctl_d is not None and ctl_d.open_direction == "entry",
+          None if ctl_d is None else ctl_d.status())
+    st_dir.update(_dir_settings("exit"))
+    mgr2.apply_settings()
+    ctl_d2 = mgr2._controllers.get("ld")
+    check("direction live: تغییر جهت بدون ری‌استارت کنترلر",
+          ctl_d2 is ctl_d and ctl_d2.open_direction == "exit",
+          None if ctl_d2 is None else ctl_d2.status())
+    for _c in list(mgr2._controllers.values()):
+        _c.shutdown()
+
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
         print("FAILED:", ", ".join(FAIL))

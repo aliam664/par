@@ -253,6 +253,17 @@ class _SerialTransport:
 
     def pulse(self, action: str, pulse_ms: int) -> bool:
         rep = self._cmd(f"{action} {int(pulse_ms)}")
+        # فریمور در حالت پله‌ای هنگام مشغول‌بودن توالی قبلی BUSY می‌دهد (پالس شروع نشده است)؛
+        # تا پایان توالی قبلی صبر و دوباره تلاش کن تا پالس دومِ توقف+معکوس گم نشود.
+        waited = 0.0
+        limit = (2.0 * int(pulse_ms) / 1000.0) + 1.5
+        while rep and rep.startswith("BUSY") and waited < limit:
+            time.sleep(0.35)
+            waited += 0.35
+            rep = self._cmd(f"{action} {int(pulse_ms)}", tries=1)
+        if rep and rep.startswith("BUSY"):
+            self.last_error = "رابط راهبند مشغول است (BUSY) — فرمان ارسال نشد؛ دوباره تلاش کنید"
+            return False
         return bool(rep and rep.startswith("OK"))
 
     def feedback(self) -> Optional[tuple[bool, bool]]:
@@ -473,7 +484,7 @@ class BarrierController:
     def signature(self) -> tuple:
         return (self.cfg.get("port"), self.cfg.get("baud"), tuple(self.cameras),
                 self.feedback_enabled, self.pulse_ms, self.close_delay_s,
-                self.travel_timeout_s, self.name, self.step_mode, self.open_direction)
+                self.travel_timeout_s, self.name, self.step_mode)   # جهت بازشدن زنده به‌روز می‌شود (نیازی به ری‌استارت اتصال نیست)
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -571,8 +582,13 @@ class BarrierController:
     #   ساکن (باز/بسته) → STOP: هیچ پالس (پالس اضافه در حالت پله‌ای حرکت را شروع می‌کند!)
     #   وضعیت نامشخص/خطا → هیچ پالس (فرمان نسبی بدون دانستن وضعیت خطرناک است؛ اول همگام‌سازی)
     def _step_wait_release(self) -> None:
-        """صبر تا کنتاکت رلهٔ پالس قبلی آزاد شده باشد (دو فشار پشت‌سرهم یکی حساب نشوند)."""
-        wait = (self._last_pulse_ts + self.pulse_ms / 1000.0 + 0.4) - time.time()
+        """صبر تا توالی خودکار قبلی در فریمور کاملاً تمام شده باشد.
+
+        فریمور برای هر STEP به مدت 2×pulse + 300ms بین دو تلاش مشغول است و وسط آن
+        پاسخ BUSY می‌دهد؛ پس فاصلهٔ بین دو پالس باید کل این مدت + حاشیه باشد،
+        وگرنه پالس دومِ توالیِ توقف+معکوس با BUSY رد می‌شد."""
+        busy_s = (2.0 * self.pulse_ms / 1000.0) + 0.3
+        wait = (self._last_pulse_ts + busy_s + 0.4) - time.time()
         if wait > 0:
             time.sleep(wait)
 
@@ -1067,10 +1083,11 @@ class BarrierManager:
             for cfg in desired:
                 sig_new = (cfg["port"], cfg["baud"], tuple(cfg["cameras"]), cfg["feedback"],
                            common["pulse_ms"], common["close_delay_s"], common["travel_timeout_s"], cfg["name"],
-                           bool(cfg.get("step", False)), str(cfg.get("open_direction") or "both"))
+                           bool(cfg.get("step", False)))   # open_direction: به‌روزرسانی زنده، خارج از امضا
                 old = self._controllers.get(cfg["id"])
                 if old is not None and old.signature() == sig_new:
                     old.armed = bool(cfg.get("armed", False))   # v1.21.0 — بدون قطع اتصال
+                    old.open_direction = str(cfg.get("open_direction") or "both")   # جهت: زنده، بدون ری‌استارت
                     keep[cfg["id"]] = old
                     continue
                 if old is not None:
