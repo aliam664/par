@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.25.2"
+APP_VERSION = "1.25.3"
 from plate_rules import check as check_plate
 import archive as archive_mod
 from vehicle_stats import VehicleStatsService
@@ -385,10 +385,15 @@ def _reader_read(img: np.ndarray, background: bool):
 
 
 def _plate_confirmed(r: PlateResult) -> bool:
-    """قرائت کامل و با اطمینان کافی (همان شرط تک‌فریم)."""
+    """قرائت کامل و با اطمینان کافی — همان آستانه‌های پیش‌فرض رأی‌گیر.
+
+    v1.25.2: آستانهٔ کاراکتر از ۰٫۵ به ۰٫۵۵ رسید تا با `PlateVoter.min_char_conf`
+    و مسیر تک‌فریم یکی باشد؛ قبلاً یک عکس می‌توانست برای پلاک اصلی سخت‌گیرتر از
+    پلاک دومِ همان تصویر باشد.
+    """
     try:
         return bool(not r.error and r.canonical and len(r.chars) == 8
-                    and r.plate_conf >= 0.45 and all(c.conf >= 0.5 for c in r.chars))
+                    and r.plate_conf >= 0.45 and all(c.conf >= 0.55 for c in r.chars))
     except Exception:
         return False
 
@@ -457,13 +462,8 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
     per_result: list[tuple[PlateResult, Any, Optional[PlateVoter]]] = []
     primary_voter: Optional[PlateVoter] = None
     voter = None
-    if single:
-        # single-frame mode (uploaded photo): still needs a complete, confident,
-        # grammar-valid read, but no cross-frame vote. The event is flagged so the
-        # audit log shows it was not multi-frame confirmed.
-        voter = PlateVoter(min_agree=1, min_score=float(db.settings().get("min_score", "0.62")))
-        per_result = [(res, None, voter)]
-    else:
+    read = None
+    if not single:
         for _r in results:
             _rd = None
             _v = None
@@ -482,21 +482,16 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
         else:
             res, read, primary_voter = per_result[0]
     if single:
-        # one-photo mode: a complete, confident read counts as one agreeing frame
-        ok = (not res.error and res.canonical and len(res.chars) == 8
-              and res.plate_conf >= 0.45 and all(c.conf >= 0.55 for c in res.chars))
-        voter.min_agree = 1
+        # v1.25.2 — «تک‌فریم» یعنی همان قاعده‌های چندفریمی با یک قرائت، نه یک مسیر
+        # آسان‌گیرِ جدا. قبلاً این‌جا نتیجهٔ رأی‌گیر با شرط سخت‌کدشده‌ای (پلاک ≥ ۰٫۴۵ و
+        # کاراکترها ≥ ۰٫۵۵) به confirmed ارتقا می‌یافت، حتی وقتی امتیاز از `min_score`
+        # تنظیم‌شده پایین‌تر بود؛ یعنی «حداقل اطمینان تصمیم» برای عکس آپلودی داشبورد
+        # عملاً بی‌اثر بود (خلاف README). حالا فقط خودِ رأی‌گیر تصمیم می‌گیرد و
+        # عکس کم‌اطمینان در حالت «در انتظار» می‌ماند تا اپراتور دستی تأیید کند.
+        voter = PlateVoter(min_agree=1, min_score=float(db.settings().get("min_score", "0.62")))
         read = voter.add(res)
         primary_voter = voter
         per_result = [(res, read, voter)]
-        if ok and read.status != "confirmed":
-            from decision import ReadDecision
-            d0 = ReadDecision(status="confirmed", key=res.canonical, plate=res.plate,
-                              score=voter._score(res), n_reads=1, reason="قرائت تک‌فریم",
-                              best=res, candidates=[(res.canonical, 1, voter._score(res))])
-            read = d0
-        elif not ok:
-            read.status = "unreadable" if not res.canonical else "pending"
     if res.error == "low_plate_confidence" and read.status != "confirmed":
         read.reason = "اطمینان تشخیص پلاک برای این دوربین کافی نیست"
     out: Dict[str, Any] = {
@@ -549,13 +544,10 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
             }
             try:
                 if single:
+                    # v1.25.2 — پلاک‌های دیگرِ همان عکس هم فقط با آستانه‌های رأی‌گیر
+                    # تأیید می‌شوند (قبلاً با آستانهٔ جدا و بدون min_score).
                     _v = PlateVoter(min_agree=1, min_score=float(db.settings().get("min_score", "0.62")))
                     _rd = _v.add(_r)
-                    if _plate_confirmed(_r):
-                        from decision import ReadDecision
-                        _rd = ReadDecision(status="confirmed", key=_r.canonical, plate=_r.plate,
-                                           score=_v._score(_r), n_reads=1, reason="قرائت تک‌فریم",
-                                           best=_r, candidates=[(_r.canonical, 1, _v._score(_r))])
                 elif _rd is None:
                     continue
                 item["confirmed"] = _rd.status == "confirmed"

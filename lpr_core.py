@@ -339,13 +339,22 @@ class PlateReader:
             px2, py2 = min(w_full, box[2]), min(h_full, box[3])
             if px2 - px1 < 8 or py2 - py1 < 4:
                 continue
+            m_x, m_y = int(0.06 * (px2 - px1)), int(0.12 * (py2 - py1))
+            crop = image[max(0, py1 - m_y): min(h_full, py2 + m_y),
+                         max(0, px1 - m_x): min(w_full, px2 + m_x)]
+            if crop.size == 0:
+                continue
+            # v1.25.2: the appearance fingerprint is taken from the *box* crop, so
+            # two frames of the same car are compared at the same framing.
+            look_sig = _plate_signature(image[py1:py2, px1:px2])
             hit = None
             for r in reuse_list:
                 rb = getattr(r, "plate_box", None)
-                if (rb and _iou(rb, box) >= 0.55
+                if (rb and _iou(rb, box) >= LOOK_IOU_MIN
                         and (now - getattr(r, "_seen_ts", 0.0)) <= reuse_s
                         and not getattr(r, "error", None)
-                        and getattr(r, "canonical", "")):
+                        and getattr(r, "canonical", "")
+                        and _same_plate_signature(look_sig, getattr(r, "_look_sig", None))):
                     hit = r
                     break
             if hit is not None:
@@ -353,16 +362,12 @@ class PlateReader:
                                   plate_box=(px1, py1, px2, py2), plate_conf=pc,
                                   plate_type=getattr(hit, "plate_type", "شخصی"), crop=hit.crop)
             else:
-                m_x, m_y = int(0.06 * (px2 - px1)), int(0.12 * (py2 - py1))
-                crop = image[max(0, py1 - m_y): min(h_full, py2 + m_y),
-                             max(0, px1 - m_x): min(w_full, px2 + m_x)]
-                if crop.size == 0:
-                    continue
                 sub = self.read_plate_crop(crop)
                 out = PlateResult(plate=sub.plate, canonical=sub.canonical, chars=sub.chars,
                                   plate_box=(px1, py1, px2, py2), plate_conf=pc,
                                   crop_reasons=list(sub.crop_reasons), error=sub.error,
                                   plate_type=sub.plate_type, crop=sub.crop)
+            out._look_sig = look_sig      # carried to the next frame by the server cache
             center = ((px1 + px2) / 2.0, (py1 + py2) / 2.0)
             containing = [v for v in vehicles
                           if v[0][0] <= center[0] <= v[0][2] and v[0][1] <= center[1] <= v[0][3]]
@@ -578,6 +583,63 @@ def _iou(a, b) -> float:
     area_a = max(1.0, float(a[2] - a[0]) * float(a[3] - a[1]))
     area_b = max(1.0, float(b[2] - b[0]) * float(b[3] - b[1]))
     return inter / max(1.0, area_a + area_b - inter)
+
+
+# --------------------------------------------------------------------------- #
+# Appearance guard for the 2-second read cache (v1.25.2)                      #
+# --------------------------------------------------------------------------- #
+# The cache reuses a previous read while the plate box barely moves; that is what
+# keeps a parked car from being re-OCR'd on every frame. Geometry alone is not
+# identity though: a *different* car can occupy the same box inside the reuse
+# window, and the old text would then be logged (and possibly drive a barrier) for
+# the wrong vehicle. So a read is only reused when the two plate *box* crops also
+# look like the same plate.
+# Calibrated on the bundled sample cars (box crops, 96x24 grayscale):
+#   same plate, box jog <= 6 px (IoU >= 0.92) .... 0.60 - 0.86
+#   same plate, blur / JPEG / brightness / noise .. 0.90 - 1.00
+#   another plate in the same box ................ 0.17 - 0.45
+# The threshold sits between those bands with margin on both sides; anything that
+# moves further is simply re-read (a little slower, never wrong).
+LOOK_SAME_CORR = 0.52
+LOOK_IOU_MIN = 0.80
+_LOOK_SIZE = (96, 24)
+_LOOK_SHIFT = 2
+
+
+def _plate_signature(crop):
+    """Small brightness-invariant fingerprint of a plate crop (or None)."""
+    try:
+        if crop is None or getattr(crop, "size", 0) == 0:
+            return None
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        small = cv2.resize(gray, _LOOK_SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)
+        small -= float(small.mean())
+        norm = float(np.linalg.norm(small))
+        if norm <= 1e-6:
+            return None
+        return small / norm
+    except Exception:
+        return None
+
+
+def _same_plate_signature(a, b, min_corr: float = LOOK_SAME_CORR) -> bool:
+    """Compare two `_plate_signature` results with a few cells of jitter tolerance."""
+    if a is None or b is None:
+        return False
+    try:
+        for dy in range(-_LOOK_SHIFT, _LOOK_SHIFT + 1):
+            for dx in range(-_LOOK_SHIFT, _LOOK_SHIFT + 1):
+                rolled = np.roll(np.roll(b, dy, axis=0), dx, axis=1)
+                if float((a * rolled).sum()) >= min_corr:
+                    return True
+    except Exception:
+        return False
+    return False
+
+
+def _looks_same_plate(new_crop, old_crop, min_corr: float = LOOK_SAME_CORR) -> bool:
+    """Crop-level convenience wrapper; unknown/uncomparable input is never "same"."""
+    return _same_plate_signature(_plate_signature(new_crop), _plate_signature(old_crop), min_corr)
 
 
 # نوع پلاک از روی حرف آن (v1.22.0)

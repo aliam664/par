@@ -318,8 +318,11 @@ check("فیلدهای تنظیمات صبر در صفحه هست",
       all(x in html for x in ("setHold", "setVoteWindow", "setShowOwnerPhoto",
                               "setShowCarPhoto", "setShowConfidence", "setShowPlateCard")))
 html_easy = (ROOT / "static" / "easy.html").read_text("utf-8")  # v1.15.0: حالت ساده صفحهٔ مستقل است
-check("کارت عکس و دقت در حالت ساده هست",
-      all(x in html_easy for x in ("ezWho", "ezOwnerPhoto", "ezCarPhoto", "ezWhoConf", "ezHold")))
+# v1.17.0: کارت «چه کسی» (ezWho / ezCarPhoto / ezWhoConf) با کادر بزرگ عکس مالک
+# (ezOwnerBox / ezOwnerPhoto / ezOwnerName) جای‌گزین شد و «دقت تشخیص» فقط در حالت
+# کامل و حالت مدرن (d3) نمایش داده می‌شود؛ پس تست با شناسه‌های امروز بررسی می‌کند.
+check("کارت عکس مالک و صبر در حالت ساده هست",
+      all(x in html_easy for x in ("ezOwnerBox", "ezOwnerPhoto", "ezOwnerName", "ezHold")))
 check("تابع‌های جدید JS تعریف شده‌اند",
       all(x in js for x in ("ezHoldStart", "ezRenderWho", "ezLoadHoldCfg", "ownerPhotoModal",
                             "loadResidentsExtra")))
