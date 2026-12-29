@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/css/easy.css">
 <link rel="stylesheet" href="/css/appearance.css">
 <link rel="stylesheet" href="/css/about.css">
+<link rel="stylesheet" href="/css/design3.css">
 <link rel="icon" href="data:,">
 </head>
 <body class="simple">
@@ -168,6 +169,127 @@
   <div class="ez-search-results" id="ezSearchResults"></div>
 </section>
 
+<!-- ═══ v1.25.0: حالت سوم طراحی (داشبورد تیرهٔ شیشه‌ای) ═══ -->
+<div class="d3-wrap hidden" id="d3Wrap">
+  <header class="d3-top">
+    <div class="d3-brand">
+      <span class="d3-brand-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14M4 17l1.6-5.2A2 2 0 0 1 7.5 10h9a2 2 0 0 1 1.9 1.8L20 17"/><path d="M3 17h18v2a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2z"/><circle cx="7.5" cy="14" r="1"/><circle cx="16.5" cy="14" r="1"/></svg></span>
+      <b data-i18n="پارکینگ هوشمند">پارکینگ هوشمند</b>
+    </div>
+    <div class="d3-top-mid">
+      <span class="d3-sys" id="d3SysStatus"><i></i><span id="d3SysTxt" data-i18n="سامانه فعال">سامانه فعال</span></span>
+      <span class="d3-clockwrap">
+        <span class="d3-clock-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span>
+        <span id="d3Date">—</span>
+        <span class="d3-vsep" aria-hidden="true"></span>
+        <span class="d3-clock-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+        <b id="d3ClockT" class="num">—</b>
+      </span>
+    </div>
+    <div class="d3-user" id="d3User">
+      <button type="button" class="d3-user-btn" id="d3UserBtn" data-d3-act="usermenu" data-i18n-aria="باز کردن منوی کاربر" aria-label="باز کردن منوی کاربر">
+        <span class="d3-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></span>
+        <span class="d3-user-tx"><small data-i18n="کاربر">کاربر</small><b data-i18n="کاربر مدیر">کاربر مدیر</b></span>
+        <svg class="d3-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="d3-menu hidden" id="d3UserMenu">
+        <button type="button" data-d3-act="settings" data-i18n="تنظیمات ظاهر">تنظیمات ظاهر</button>
+        <button type="button" data-d3-act="layout" data-i18n="تغییر حالت نمایش">تغییر حالت نمایش</button>
+        <button type="button" data-d3-act="help" data-i18n="راهنما">راهنما</button>
+        <button type="button" data-d3-act="full" data-i18n="حالت کامل">حالت کامل</button>
+      </div>
+    </div>
+  </header>
+  <aside class="d3-side" aria-label="منوی اصلی">
+    <button type="button" class="d3-nav active" data-d3-act="dash">
+      <span class="d3-nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-9"/><path d="M10 20v-6h4v6"/></svg></span>
+      <span data-i18n="داشبورد">داشبورد</span>
+    </button>
+    <button type="button" class="d3-nav" data-d3-act="history">
+      <span class="d3-nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 20V10M10 20V4M15 20v-7M20 20V8"/></svg></span>
+      <span data-i18n="گزارش‌ها">گزارش‌ها</span>
+    </button>
+    <button type="button" class="d3-nav" data-d3-act="settings">
+      <span class="d3-nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg></span>
+      <span data-i18n="تنظیمات">تنظیمات</span>
+    </button>
+    <button type="button" class="d3-nav" data-d3-act="help">
+      <span class="d3-nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.1-1.5 2.2"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg></span>
+      <span data-i18n="راهنما">راهنما</span>
+    </button>
+    <span class="d3-ver" id="d3Version">—</span>
+    <button type="button" class="d3-nav d3-nav-exit" data-d3-act="exit">
+      <span class="d3-nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></svg></span>
+      <span data-i18n="خروج">خروج</span>
+    </button>
+  </aside>
+  <main class="d3-main">
+    <div class="d3-barrier" id="d3BarrierSlot"></div>
+    <section class="d3-cams" aria-label="دوربین‌ها">
+      <article class="d3-cam" data-d3-cam="in">
+        <header class="d3-cam-head">
+          <span class="d3-cam-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M9 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg></span>
+          <h2 data-i18n="دوربین ورودی">دوربین ورودی</h2>
+          <span class="d3-online" id="d3OnlineB"><i></i><span data-i18n="آفلاین">آفلاین</span></span>
+        </header>
+        <div class="d3-slot" id="d3SlotB"></div>
+        <div class="d3-res" id="d3ResB"></div>
+        <div class="d3-ctl" id="d3CtlB"></div>
+      </article>
+      <article class="d3-cam" data-d3-cam="out">
+        <header class="d3-cam-head">
+          <span class="d3-cam-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 20H4v-6"/><path d="m4 20 9-9"/><path d="M9 6h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3"/></svg></span>
+          <h2 data-i18n="دوربین خروجی">دوربین خروجی</h2>
+          <span class="d3-online" id="d3OnlineA"><i></i><span data-i18n="آفلاین">آفلاین</span></span>
+        </header>
+        <div class="d3-slot" id="d3SlotA"></div>
+        <div class="d3-res" id="d3ResA"></div>
+        <div class="d3-ctl" id="d3CtlA"></div>
+      </article>
+    </section>
+    <section class="d3-bottom">
+      <section class="d3-history" aria-label="تاریخچه ترددها">
+        <header class="d3-hhead">
+          <span class="d3-hic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+          <h3 data-i18n="تاریخچه ترددها">تاریخچه ترددها</h3>
+          <button type="button" class="d3-hsearch" data-d3-act="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span data-i18n="جست‌وجو در تاریخچه">جست‌وجو در تاریخچه</span></button>
+        </header>
+        <div class="d3-twrap">
+          <table class="d3-table">
+            <thead><tr>
+              <th data-d3-sort="idx" data-i18n="ردیف">ردیف</th>
+              <th data-d3-sort="time" data-i18n="ساعت">ساعت</th>
+              <th data-d3-sort="dir" data-i18n="نوع تردد">نوع تردد</th>
+              <th data-d3-sort="plate" data-i18n="شماره پلاک">شماره پلاک</th>
+              <th data-d3-sort="owner" data-i18n="نام مالک">نام مالک</th>
+              <th data-d3-sort="permit" data-i18n="وضعیت مجوز">وضعیت مجوز</th>
+              <th data-i18n="تصویر خودرو">تصویر خودرو</th>
+            </tr></thead>
+            <tbody id="d3HistBody"></tbody>
+          </table>
+        </div>
+      </section>
+      <div class="d3-stats">
+        <div class="d3-stat d3-stat-total">
+          <span class="d3-stat-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14M4 17l1.6-5.2A2 2 0 0 1 7.5 10h9a2 2 0 0 1 1.9 1.8L20 17"/><path d="M3 17h18v2a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2z"/></svg></span>
+          <b id="d3StatTotal">۰</b>
+          <span data-i18n="کل تردد امروز">کل تردد امروز</span>
+        </div>
+        <div class="d3-stat d3-stat-ok">
+          <span class="d3-stat-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg></span>
+          <b id="d3StatAllowed">۰</b>
+          <span data-i18n="ورود مجاز">ورود مجاز</span>
+        </div>
+        <div class="d3-stat d3-stat-last">
+          <span class="d3-stat-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+          <b id="d3StatLast" class="num">—</b>
+          <span data-i18n="آخرین زمان ثبت تردد">آخرین زمان ثبت تردد</span>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
 <div id="modalRoot"></div>
 <div class="toast-wrap" id="toastWrap"></div>
 <audio id="sndPlayer" preload="auto"></audio>
@@ -175,5 +297,6 @@
 <script src="/js/appearance.js"></script>
 <script src="/js/about.js"></script>
 <script src="/js/easy.js"></script>
+<script src="/js/design3.js"></script>
 </body>
 </html>

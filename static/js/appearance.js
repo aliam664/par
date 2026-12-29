@@ -56,7 +56,7 @@ function ezApLoad() {
   if (!EZ_SKINS[d.skin]) d.skin = 'classic';
   if (!EZ_RADII[d.radius]) d.radius = 'soft';
   if (!EZ_PATTERNS[d.pattern]) d.pattern = 'none';
-  if (!['classic', 'modern'].includes(d.layout)) d.layout = 'classic';
+  if (!['classic', 'modern', 'design3'].includes(d.layout)) d.layout = 'classic';
   if (!EZ_HEX.test(d.customAccent || '')) d.customAccent = '';
   if (!['light', 'dark', 'auto'].includes(d.theme)) d.theme = 'dark';
   if (!['fa', 'en'].includes(d.lang)) d.lang = 'fa';
@@ -362,6 +362,51 @@ const AP_EN = {
   'مهمان': 'Guest',
   'خدماتی': 'Service',
   'موقت': 'Temporary',
+
+  /* v1.25.0 — حالت سوم طراحی (داشبورد تیرهٔ شیشه‌ای) */
+  'حالت سوم': 'Mode 3',
+  'حالت سوم فعال شد': 'Mode 3 is on',
+  'نمای جدید داشبورد': 'New dashboard design',
+  'کاربر مدیر': 'Admin user',
+  'کاربر': 'User',
+  'داشبورد': 'Dashboard',
+  'گزارش‌ها': 'Reports',
+  'تنظیمات': 'Settings',
+  'تنظیمات ظاهر': 'Appearance settings',
+  'دوربین خروجی': 'Exit camera',
+  'دوربین ورودی': 'Entry camera',
+  'آنلاین': 'Online',
+  'آفلاین': 'Offline',
+  'سامانه فعال': 'System active',
+  'سامانه غیرفعال': 'System inactive',
+  'مالک خودرو': 'Vehicle owner',
+  'تلفن': 'Phone',
+  'اطمینان': 'Confidence',
+  'تأیید تشخیص': 'Recognized',
+  'در حال تشخیص…': 'Recognizing…',
+  'در انتظار پلاک…': 'Waiting for plate…',
+  'بدون عکس': 'No photo',
+  'بدون مالک': 'No owner',
+  'کل تردد امروز': "Today's total traffic",
+  'ورود مجاز': 'Allowed entries',
+  'آخرین زمان ثبت تردد': 'Last traffic time',
+  'تاریخچه ترددها': 'Traffic history',
+  'ردیف': 'Row',
+  'ساعت': 'Time',
+  'نوع تردد': 'Traffic type',
+  'شماره پلاک': 'Plate number',
+  'تصویر خودرو': 'Vehicle image',
+  'ورودی': 'Entry',
+  'خروجی': 'Exit',
+  'ورود موفق': 'Entry successful',
+  'خروج موفق': 'Exit successful',
+  'ورود ناموفق': 'Entry denied',
+  'خروج ناموفق': 'Exit denied',
+  'تردد غیرمجاز': 'Unauthorized traffic',
+  'ثبت‌نشده در سامانه': 'Not registered in the system',
+  'دوربین آماده است': 'Camera is ready',
+  'جست‌وجو در تاریخچه': 'Search history',
+  'باز کردن منوی کاربر': 'Open user menu',
 };
 
 /* tr('متن فارسی') → انگلیسی وقتی زبان انگلیسی است */
@@ -436,6 +481,7 @@ function ezApApply() {
   body.dataset.ezPattern = ezApState.pattern;
   body.dataset.ezLayout = ezApState.layout;
   body.classList.toggle('ez-modern', ezApState.layout === 'modern');
+  body.classList.toggle('ez-design3', ezApState.layout === 'design3');
   body.dataset.ezAnim = ezApState.anim ? 'on' : 'off';
   root.dataset.ezFont = ezApState.font;
   root.style.fontSize = ezApState.font === 'sm' ? '14px' : ezApState.font === 'lg' ? '18px' : '16px';
@@ -526,7 +572,7 @@ function ezApRenderPanel() {
   const curCustom = EZ_HEX.test(s.customAccent || '') ? s.customAccent : '#6c8cff';
   body.innerHTML = `
     <div class="ap-field"><label>${esc(tr('تم آماده'))}</label><div class="ap-swatches ap-skins" data-ap-group="skin">${skinItems}</div></div>
-    <div class="ap-field"><label>${esc(tr('حالت نمایش'))}</label>${ezApSeg('layout', [['classic', tr('کلاسیک')], ['modern', tr('مدرن')]], s.layout)}</div>
+    <div class="ap-field"><label>${esc(tr('حالت نمایش'))}</label>${ezApSeg('layout', [['classic', tr('حالت اول')], ['modern', tr('حالت دوم')], ['design3', tr('حالت سوم')]], s.layout)}</div>
     <div class="ap-field"><label>${esc(tr('تم'))}</label>${ezApSeg('theme', [['light', tr('روشن')], ['dark', tr('تیره')], ['auto', tr('خودکار')]], s.theme)}</div>
     <div class="ap-field"><label>${esc(tr('رنگ اصلی'))}</label><div class="ap-swatches" data-ap-group="accent">${accItems}<button type="button" data-ap-val="custom" class="${s.accent === 'custom' ? 'on' : ''}"><i style="background:${curCustom}"></i>${esc(tr('رنگ سفارشی'))}</button></div>
       <div class="ap-color-row"><label for="apAccentCustom">${esc(tr('انتخاب رنگ دلخواه'))}</label><input type="color" id="apAccentCustom" value="${esc(curCustom)}"></div></div>

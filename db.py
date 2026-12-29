@@ -569,13 +569,13 @@ class DB:
         for k in keys:
             v = c.execute(
                 "SELECT v.id, v.resident_id, v.plate_type, v.blocked, v.block_reason, "
-                "r.full_name, r.unit, r.photo FROM vehicles v "
+                "r.full_name, r.unit, r.photo, r.phone FROM vehicles v "
                 "LEFT JOIN residents r ON r.id = v.resident_id WHERE v.plate_key=?",
                 (k,)).fetchone()
             if not v:
                 info[k] = {"owner_name": "", "unit": "", "plate_type": "",
                            "permit_status": "ثبت‌نشده", "permit_kind": "",
-                           "resident_photo": "", "blocked": 0}
+                           "resident_photo": "", "owner_phone": "", "blocked": 0}
                 continue
             d = dict(v)
             ps, pk = "", ""
@@ -606,6 +606,7 @@ class DB:
             info[k] = {"owner_name": d.get("full_name") or "", "unit": d.get("unit") or "",
                        "plate_type": d.get("plate_type") or "", "permit_status": ps,
                        "permit_kind": pk, "resident_photo": d.get("photo") or "",
+                       "owner_phone": d.get("phone") or "",
                        "blocked": int(d.get("blocked") or 0)}
         for r in rows:
             for kk, vv in (info.get(r.get("plate_key")) or {}).items():

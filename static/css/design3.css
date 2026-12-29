@@ -1,0 +1,567 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   پارکینگ هوشمند — design3.css (حالت سوم طراحی، فقط حالت ساده /easy.html)
+   داشبورد تیرهٔ شیشه‌ای: پس‌زمینهٔ سرمه‌ای #050D24، آبی نئونی، سبز برای مجاز/آنلاین،
+   گوشه‌های ۱۸ تا ۲۴ پیکسل، سایه‌های نرم. فقط وقتی body.ez-design3 فعال است اعمال می‌شود؛
+   حالت‌های اول و دوم هیچ تغییری نمی‌کنند.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+body.simple.ez-design3 {
+  display: block;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  color: #f2f6ff;
+  background:
+    radial-gradient(920px 540px at 6% -8%, rgba(47, 139, 255, .22), transparent 62%),
+    radial-gradient(760px 460px at 100% 6%, rgba(47, 139, 255, .13), transparent 60%),
+    radial-gradient(700px 420px at 34% 106%, rgba(47, 139, 255, .10), transparent 62%),
+    #050D24 !important;
+  background-attachment: fixed;
+}
+body.simple.ez-design3::before { display: none !important; }
+body.simple.ez-design3 .ez-top,
+body.simple.ez-design3 .ez-main,
+body.simple.ez-design3 .ez-connbar { display: none !important; }
+
+.ez-design3 .d3-wrap {
+  --d3-bg: #050D24;
+  --d3-panel: rgba(11, 24, 56, .74);
+  --d3-panel-2: rgba(15, 32, 72, .82);
+  --d3-line: rgba(72, 134, 255, .22);
+  --d3-line-2: rgba(96, 160, 255, .42);
+  --d3-blue: #2f8bff;
+  --d3-blue-2: #38b6ff;
+  --d3-green: #22c55e;
+  --d3-red: #ef4444;
+  --d3-amber: #f59e0b;
+  --d3-txt: #f2f6ff;
+  --d3-txt-2: #b8c7e6;
+  --d3-muted: #7f93b8;
+  /* هم‌راستا کردن اجزای مشترک (ویجت پلاک، دکمه‌ها، انتخابگرها) با پالت حالت سوم */
+  --brand: #2f8bff;
+  --brand-2: #1d6fe0;
+  --brand-ink: #f2f6ff;
+  --txt: #f2f6ff;
+  --txt-2: #b8c7e6;
+  --muted: #7f93b8;
+  --line: rgba(72, 134, 255, .22);
+  --line-2: rgba(96, 160, 255, .42);
+  --ok: #22c55e;
+  --bad: #ef4444;
+  --warn: #f59e0b;
+  --surface: rgba(255, 255, 255, .045);
+  --surface-2: rgba(255, 255, 255, .07);
+  --surface-3: rgba(255, 255, 255, .10);
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  grid-template-rows: 74px minmax(0, 1fr);
+  grid-template-areas: "top top" "main side";
+  height: 100vh;
+  height: 100dvh;
+  width: 100%;
+  min-height: 0;
+  color: var(--d3-txt);
+  font-size: 16px;
+}
+.ez-design3 .d3-wrap.hidden { display: none !important; }
+
+/* ─────────────── نوار بالایی ─────────────── */
+.ez-design3 .d3-top {
+  grid-area: top;
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 22px;
+  background: linear-gradient(180deg, rgba(8, 18, 44, .94), rgba(5, 13, 36, .72));
+  border-bottom: 1px solid rgba(72, 134, 255, .14);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+.ez-design3 .d3-brand { display: flex; align-items: center; gap: 10px; color: #f4f8ff; white-space: nowrap; min-width: 0; }
+.ez-design3 .d3-brand b { font-size: clamp(1rem, 1.35vw, 1.18rem); font-weight: 800; letter-spacing: .1px; }
+.ez-design3 .d3-brand-ic {
+  width: 38px; height: 38px; flex: none; border-radius: 12px;
+  display: grid; place-items: center; color: #63b3ff;
+  background: rgba(47, 139, 255, .14);
+  border: 1px solid rgba(77, 163, 255, .42);
+  box-shadow: 0 0 20px rgba(47, 139, 255, .28), inset 0 1px 0 rgba(255, 255, 255, .10);
+}
+.ez-design3 .d3-brand-ic svg { width: 22px; height: 22px; }
+.ez-design3 .d3-top-mid {
+  margin-inline: auto;
+  display: flex; align-items: center; gap: 20px; min-width: 0;
+}
+.ez-design3 .d3-sys {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 7px 16px; border-radius: 999px; white-space: nowrap;
+  font-size: .86rem; font-weight: 700;
+  color: #7ee2a8; background: rgba(34, 197, 94, .10); border: 1px solid rgba(34, 197, 94, .45);
+  transition: background .25s, border-color .25s, color .25s;
+}
+.ez-design3 .d3-sys i {
+  width: 9px; height: 9px; border-radius: 50%; flex: none; background: #22c55e;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, .16), 0 0 12px rgba(34, 197, 94, .65);
+}
+.ez-design3 .d3-sys.off {
+  color: #fca5a5; background: rgba(239, 68, 68, .10); border-color: rgba(239, 68, 68, .42);
+}
+.ez-design3 .d3-sys.off i { background: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, .14); }
+.ez-design3 .d3-clockwrap {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: var(--d3-txt-2); font-size: .88rem; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ez-design3 .d3-clock-ic { width: 18px; height: 18px; display: grid; place-items: center; color: #4da3ff; flex: none; }
+.ez-design3 .d3-clock-ic svg { width: 18px; height: 18px; }
+.ez-design3 .d3-vsep { width: 1px; height: 18px; background: rgba(120, 165, 255, .25); margin-inline: 4px; }
+.ez-design3 #d3ClockT { color: #eaf2ff; font-weight: 700; font-size: 1rem; letter-spacing: .4px; }
+.ez-design3 .d3-user { position: relative; flex: none; }
+.ez-design3 .d3-user-btn {
+  display: flex; flex-direction: row-reverse; align-items: center; gap: 9px;
+  padding: 5px 8px; border-radius: 999px;
+  background: transparent; border: 1px solid transparent; color: #eaf2ff;
+  font: inherit; cursor: pointer;
+  transition: background .2s, border-color .2s;
+}
+.ez-design3 .d3-user-btn:hover { background: rgba(47, 139, 255, .10); border-color: rgba(72, 134, 255, .26); }
+.ez-design3 .d3-avatar {
+  width: 38px; height: 38px; flex: none; border-radius: 50%; overflow: hidden;
+  display: grid; place-items: center; color: #7fc0ff;
+  background: rgba(47, 139, 255, .14); border: 1px solid rgba(100, 170, 255, .42);
+}
+.ez-design3 .d3-avatar svg { width: 22px; height: 22px; }
+.ez-design3 .d3-user-tx { display: flex; flex-direction: column; line-height: 1.3; text-align: start; }
+.ez-design3 .d3-user-tx small { display: none; }
+.ez-design3 .d3-user-tx b { font-size: .86rem; font-weight: 700; color: #eaf2ff; white-space: nowrap; }
+.ez-design3 .d3-chev { width: 16px; height: 16px; color: #8fa4c9; transition: transform .2s; }
+.ez-design3 .d3-user-btn.open .d3-chev { transform: rotate(180deg); }
+.ez-design3 .d3-menu {
+  position: absolute; top: calc(100% + 8px); inset-inline-start: 0; z-index: 40;
+  min-width: 190px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: rgba(9, 20, 48, .97); border: 1px solid rgba(72, 134, 255, .32);
+  border-radius: 16px; box-shadow: 0 20px 50px rgba(0, 0, 0, .55);
+}
+.ez-design3 .d3-menu.hidden { display: none !important; }
+.ez-design3 .d3-menu button {
+  text-align: start; background: transparent; border: 0; border-radius: 10px;
+  padding: 9px 12px; color: #dbe7ff; font: inherit; font-size: .86rem; cursor: pointer;
+  transition: background .16s, color .16s;
+}
+.ez-design3 .d3-menu button:hover { background: rgba(47, 139, 255, .16); color: #fff; }
+
+/* ─────────────── نوار کناری (سمت چپ) ─────────────── */
+.ez-design3 .d3-side {
+  grid-area: side;
+  position: relative; z-index: 8;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 14px 0 12px;
+  background: linear-gradient(180deg, rgba(8, 20, 50, .72), rgba(4, 11, 30, .55));
+  border-inline-start: 1px solid rgba(72, 134, 255, .14);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.ez-design3 .d3-nav {
+  width: 72px; min-height: 66px; padding: 8px 4px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 18px; border: 1px solid transparent; background: transparent;
+  color: #8fa4c9; font: inherit; font-size: .73rem; font-weight: 600; cursor: pointer;
+  transition: background .2s, border-color .2s, color .2s, transform .2s, box-shadow .2s;
+}
+.ez-design3 .d3-nav-ic { width: 25px; height: 25px; display: grid; place-items: center; }
+.ez-design3 .d3-nav-ic svg { width: 24px; height: 24px; }
+.ez-design3 .d3-nav:hover { color: #dce8ff; background: rgba(47, 139, 255, .08); border-color: rgba(72, 134, 255, .20); transform: translateY(-1px); }
+.ez-design3 .d3-nav.active {
+  color: #fff;
+  background: linear-gradient(180deg, rgba(47, 139, 255, .42), rgba(29, 111, 224, .22));
+  border-color: rgba(90, 170, 255, .65);
+  box-shadow: 0 0 24px rgba(47, 139, 255, .35), inset 0 1px 0 rgba(255, 255, 255, .16);
+}
+.ez-design3 .d3-nav.active .d3-nav-ic { color: #fff; filter: drop-shadow(0 0 8px rgba(90, 170, 255, .9)); }
+.ez-design3 .d3-ver { margin-top: auto; font-size: .66rem; color: #5f7398; letter-spacing: .3px; font-variant-numeric: tabular-nums; }
+.ez-design3 .d3-nav-exit { color: #f87171; }
+.ez-design3 .d3-nav-exit:hover { color: #fca5a5; background: rgba(239, 68, 68, .12); border-color: rgba(239, 68, 68, .35); }
+
+/* ─────────────── بدنهٔ اصلی ─────────────── */
+.ez-design3 .d3-main {
+  grid-area: main;
+  min-width: 0; min-height: 0;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 14px;
+  padding: 16px;
+  overflow: hidden;
+}
+.ez-design3 .d3-barrier { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ez-design3 .d3-barrier:empty { display: none; }
+.ez-design3 .d3-barrier .ez-brow {
+  background: rgba(12, 26, 58, .78); border: 1px solid rgba(72, 134, 255, .24);
+  border-radius: 14px; color: var(--d3-txt-2);
+}
+.ez-design3 .d3-barrier .ez-brow b { color: #f2f6ff; }
+
+/* ─────────────── پنل دو دوربین ─────────────── */
+.ez-design3 .d3-cams {
+  min-width: 0; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px; align-items: stretch;
+}
+.ez-design3 .d3-cam {
+  position: relative; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px; border-radius: 22px;
+  background: linear-gradient(180deg, rgba(12, 26, 60, .84), rgba(7, 16, 40, .90));
+  border: 1px solid rgba(64, 134, 255, .26);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .05);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  overflow: hidden;
+  animation: d3CardIn .4s ease-out both;
+}
+.ez-design3 .d3-cam::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: radial-gradient(70% 45% at 85% -12%, rgba(47, 139, 255, .16), transparent 70%);
+}
+.ez-design3 .d3-cam-head { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; flex: none; min-height: 36px; }
+.ez-design3 .d3-cam-ic {
+  width: 34px; height: 34px; flex: none; border-radius: 11px;
+  display: grid; place-items: center; color: #63b3ff;
+  background: rgba(47, 139, 255, .14); border: 1px solid rgba(77, 163, 255, .34);
+  box-shadow: 0 0 16px rgba(47, 139, 255, .20);
+}
+.ez-design3 .d3-cam-ic svg { width: 19px; height: 19px; }
+.ez-design3 .d3-cam-head h2 { margin: 0; font-size: clamp(.95rem, 1.25vw, 1.1rem); font-weight: 800; color: #f4f8ff; white-space: nowrap; }
+.ez-design3 .d3-online {
+  margin-inline-start: auto; display: inline-flex; align-items: center; gap: 7px;
+  padding: 4px 11px; border-radius: 999px; white-space: nowrap;
+  font-size: .78rem; font-weight: 700; color: #8fa4c9;
+  background: rgba(255, 255, 255, .035); border: 1px solid rgba(120, 150, 200, .18);
+  transition: color .25s, background .25s, border-color .25s;
+}
+.ez-design3 .d3-online i { width: 8px; height: 8px; border-radius: 50%; background: #64748b; flex: none; transition: background .25s, box-shadow .25s; }
+.ez-design3 .d3-online.on { color: #7ee2a8; background: rgba(34, 197, 94, .10); border-color: rgba(34, 197, 94, .42); }
+.ez-design3 .d3-online.on i { background: #22c55e; box-shadow: 0 0 0 4px rgba(34, 197, 94, .16), 0 0 10px rgba(34, 197, 94, .6); }
+
+/* تصویر زندهٔ دوربین: بزرگ و واضح، بدون قاب اضافی و بدون هم‌پوشانی */
+.ez-design3 .d3-slot {
+  position: relative; z-index: 1; flex: 1 1 auto; min-height: 190px;
+  border-radius: 16px; overflow: hidden; background: #020817;
+  border: 1px solid rgba(76, 140, 255, .22);
+  box-shadow: inset 0 0 30px rgba(0, 0, 0, .45);
+}
+.ez-design3 .d3-slot .ez-tile {
+  position: absolute !important; inset: 0 !important;
+  display: block !important; width: 100%; height: 100%; min-height: 0; flex: none;
+  border: none !important; border-radius: 0 !important; box-shadow: none !important;
+  background: #020817 !important; overflow: hidden;
+}
+.ez-design3 .d3-slot .ez-video {
+  position: absolute; inset: 0; background: radial-gradient(60% 50% at 50% 45%, rgba(47, 139, 255, .10), transparent 70%), #020817;
+}
+.ez-design3 .d3-slot .ez-video video,
+.ez-design3 .d3-slot .ez-video img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center; display: block;
+}
+.ez-design3 .d3-slot .ez-live,
+.ez-design3 .d3-slot .ez-tile-last,
+.ez-design3 .d3-slot .ez-res { display: none !important; }
+.ez-design3 .d3-slot .ez-ph { background: radial-gradient(55% 45% at 50% 40%, rgba(47, 139, 255, .10), transparent 70%), #030a1c; color: var(--d3-muted); font-size: .9rem; }
+.ez-design3 .d3-slot .ez-ph-ic { background: rgba(255, 255, 255, .04); border-color: rgba(120, 165, 255, .24); color: #6f8fc7; width: 54px; height: 54px; font-size: 24px; }
+.ez-design3 .d3-slot .ez-cam-problem {
+  position: absolute; top: 10px; inset-inline: 10px; z-index: 6; max-width: none;
+  padding: 9px 12px; border-radius: 12px; font-size: .8rem; line-height: 1.8;
+  background: rgba(58, 8, 18, .92); border: 1px solid rgba(239, 68, 68, .5); color: #fecdd3;
+}
+.ez-design3 .d3-slot .ez-boxes { z-index: 4; }
+
+/* ردیف نتیجه: پلاک/وضعیت (راست) + مالک با عکس بزرگ (چپ) */
+.ez-design3 .d3-res {
+  position: relative; z-index: 1; flex: none;
+  display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
+  gap: 12px; align-items: center; min-height: 132px;
+}
+.ez-design3 .d3-status-col { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.ez-design3 .d3-plate {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 58px; padding: 7px 10px; border-radius: 14px; overflow: hidden;
+  background: linear-gradient(180deg, #f5f8fd, #e0e7f2);
+  border: 1px solid rgba(255, 255, 255, .68);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .92);
+  animation: d3In .24s ease-out;
+}
+.ez-design3 .d3-plate .plate-widget { --pw-fs: clamp(21px, 2.05vw, 32px); border-radius: 10px; max-width: 100%; animation: none; }
+.ez-design3 .d3-plate-empty {
+  background: rgba(10, 22, 50, .75); border: 1px dashed rgba(90, 150, 255, .35);
+  box-shadow: none; color: var(--d3-muted); font-size: .84rem; font-weight: 600; animation: none;
+}
+.ez-design3 .d3-conf {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 0 2px; font-size: .73rem; font-weight: 600; color: #9fb6dc;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ez-design3 .d3-conf-ok { color: #22c55e; font-weight: 900; }
+.ez-design3 .d3-conf-wait { color: #6f84a9; }
+.ez-design3 .d3-verdict {
+  display: flex; align-items: center; gap: 10px; min-height: 56px;
+  padding: 8px 12px; border-radius: 14px;
+  border: 1px solid rgba(120, 150, 200, .22); background: rgba(255, 255, 255, .04);
+  animation: d3In .24s ease-out;
+  transition: background .25s, border-color .25s;
+}
+.ez-design3 .d3-vic {
+  width: 36px; height: 36px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; font-size: 18px; font-weight: 900;
+  color: #94a3b8; background: rgba(148, 163, 184, .12); border: 1px solid rgba(148, 163, 184, .28);
+}
+.ez-design3 .d3-vic svg { width: 18px; height: 18px; }
+.ez-design3 .d3-vtx { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
+.ez-design3 .d3-vtx b { font-size: clamp(.95rem, 1.15vw, 1.08rem); font-weight: 800; color: #e5eefc; white-space: nowrap; }
+.ez-design3 .d3-vtx small { font-size: .72rem; font-weight: 600; color: #8fa4c9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ez-design3 .d3-verdict.ok {
+  background: linear-gradient(180deg, rgba(34, 197, 94, .18), rgba(22, 163, 74, .10));
+  border-color: rgba(34, 197, 94, .55);
+}
+.ez-design3 .d3-verdict.ok .d3-vic { color: #4ade80; background: rgba(34, 197, 94, .22); border-color: rgba(34, 197, 94, .70); box-shadow: 0 0 18px rgba(34, 197, 94, .35); animation: d3Pop .3s ease-out; }
+.ez-design3 .d3-verdict.ok .d3-vtx b { color: #6ee7a0; }
+.ez-design3 .d3-verdict.ok .d3-vtx small { color: #a7e8c0; }
+.ez-design3 .d3-verdict.bad {
+  background: linear-gradient(180deg, rgba(239, 68, 68, .16), rgba(185, 28, 28, .09));
+  border-color: rgba(239, 68, 68, .55);
+}
+.ez-design3 .d3-verdict.bad .d3-vic { color: #f87171; background: rgba(239, 68, 68, .20); border-color: rgba(239, 68, 68, .70); box-shadow: 0 0 18px rgba(239, 68, 68, .30); animation: d3Pop .3s ease-out; }
+.ez-design3 .d3-verdict.bad .d3-vtx b { color: #fca5a5; }
+.ez-design3 .d3-verdict.bad .d3-vtx small { color: #fecaca; }
+.ez-design3 .d3-verdict.warn {
+  background: rgba(245, 158, 11, .12); border-color: rgba(245, 158, 11, .50);
+}
+.ez-design3 .d3-verdict.warn .d3-vic { color: #fbbf24; background: rgba(245, 158, 11, .18); border-color: rgba(245, 158, 11, .65); }
+.ez-design3 .d3-verdict.warn .d3-vtx b { color: #fcd34d; }
+.ez-design3 .d3-verdict.warn .d3-vtx small { color: #fde68a; }
+.ez-design3 .d3-verdict.idle .d3-vtx b { color: #a9bbdd; }
+.ez-design3 .d3-verdict.idle .d3-vtx small { color: #7286ad; }
+
+/* مالک خودرو: عکس بزرگ واقعی از پرونده + نام و تلفن */
+.ez-design3 .d3-owner-block { display: flex; flex-direction: row; align-items: center; gap: 12px; min-width: 0; }
+.ez-design3 .d3-owner-tx { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.ez-design3 .d3-owner-tx > small { font-size: .72rem; font-weight: 600; color: #8fa4c9; }
+.ez-design3 .d3-owner-name { max-width: 100%; font-size: clamp(.9rem, 1.1vw, 1.08rem); font-weight: 800; color: #f4f8ff; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ez-design3 .d3-owner-unit { font-size: .72rem; color: #9fb6dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ez-design3 .d3-owner-phone { display: inline-flex; align-items: center; gap: 6px; direction: ltr; color: #a9c4f5; font-size: clamp(.76rem, .95vw, .9rem); font-weight: 600; white-space: nowrap; }
+.ez-design3 .d3-owner-phone i { width: 15px; height: 15px; display: grid; place-items: center; color: #4da3ff; flex: none; }
+.ez-design3 .d3-owner-phone svg { width: 15px; height: 15px; }
+.ez-design3 .d3-owner-photo {
+  flex: none; width: clamp(86px, 7.2vw, 112px); height: clamp(96px, 8vw, 122px);
+  border-radius: 16px; overflow: hidden; display: grid; place-items: center;
+  background: linear-gradient(180deg, #16294f, #0d1a38);
+  border: 1px solid rgba(110, 170, 255, .32);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .32);
+}
+.ez-design3 .d3-owner-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ez-design3 .d3-owner-photo.noimg { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: #5f7bb0; }
+.ez-design3 .d3-owner-photo.noimg small { font-size: .66rem; color: #6f84a9; }
+.ez-design3 .d3-ph-ic { width: 36px; height: 36px; display: grid; place-items: center; }
+.ez-design3 .d3-ph-ic svg { width: 100%; height: 100%; }
+
+/* کنترل دوربین‌های واقعی (انتخاب/شروع/توقف) داخل هر پنل */
+.ez-design3 .d3-ctl { position: relative; z-index: 1; flex: none; min-height: 0; }
+.ez-design3 .d3-ctl:empty { display: none; }
+.ez-design3 .d3-ctl .ez-ctl-group {
+  display: flex !important; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding-top: 8px; border-top: 1px solid rgba(72, 134, 255, .14);
+}
+.ez-design3 .d3-ctl .ez-ctl-title,
+.ez-design3 .d3-ctl #ezAddCam2 { display: none !important; }
+.ez-design3 .d3-ctl .ez-select {
+  flex: 1 1 140px; min-width: 0; max-width: none; min-height: 38px; height: 38px;
+  padding: 0 10px; border-radius: 11px; font: inherit; font-size: .8rem;
+  color: #dbe7ff; background: rgba(8, 20, 48, .92); border: 1px solid rgba(72, 134, 255, .28);
+}
+.ez-design3 .d3-ctl .btn {
+  min-height: 38px; padding: 0 14px; border-radius: 11px; flex: none;
+  font: inherit; font-size: .8rem; font-weight: 700; cursor: pointer;
+}
+.ez-design3 .d3-ctl .btn.primary {
+  color: #fff; border: 1px solid transparent;
+  background: linear-gradient(135deg, #2f8bff, #1d6fe0);
+  box-shadow: 0 6px 16px rgba(47, 139, 255, .32);
+}
+.ez-design3 .d3-ctl .btn.ghost,
+.ez-design3 .d3-ctl .btn:not(.primary):not(.ghost) {
+  color: #cfe0fb; background: rgba(255, 255, 255, .05); border: 1px solid rgba(120, 160, 230, .25);
+}
+.ez-design3 .d3-ctl .btn:disabled { opacity: .42; cursor: not-allowed; box-shadow: none; }
+.ez-design3 .d3-ctl .ez-ctl-x {
+  width: 34px; height: 34px; flex: none; border-radius: 10px; cursor: pointer;
+  color: #fca5a5; background: rgba(239, 68, 68, .10); border: 1px solid rgba(239, 68, 68, .30);
+}
+
+/* ─────────────── ردیف پایین: تاریخچه (راست) + سه کارت آمار (چپ) ─────────────── */
+.ez-design3 .d3-bottom {
+  min-width: 0; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(310px, 29vw, 400px);
+  gap: 14px; align-items: stretch;
+  height: clamp(184px, 24vh, 232px);
+}
+.ez-design3 .d3-history {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; border-radius: 20px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(11, 24, 56, .82), rgba(6, 15, 38, .88));
+  border: 1px solid rgba(64, 134, 255, .24);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .04);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: d3CardIn .4s ease-out .05s both;
+}
+.ez-design3 .d3-hhead { display: flex; align-items: center; gap: 8px; flex: none; min-height: 28px; }
+.ez-design3 .d3-hic { width: 20px; height: 20px; display: grid; place-items: center; color: #4da3ff; }
+.ez-design3 .d3-hic svg { width: 20px; height: 20px; }
+.ez-design3 .d3-hhead h3 { margin: 0; font-size: .98rem; font-weight: 800; color: #f2f6ff; white-space: nowrap; }
+.ez-design3 .d3-hsearch {
+  margin-inline-start: auto; display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  background: rgba(47, 139, 255, .10); border: 1px solid rgba(72, 134, 255, .28);
+  color: #bcd6ff; font: inherit; font-size: .73rem; font-weight: 600; white-space: nowrap;
+  transition: background .18s, border-color .18s;
+}
+.ez-design3 .d3-hsearch:hover { background: rgba(47, 139, 255, .20); border-color: rgba(90, 170, 255, .5); }
+.ez-design3 .d3-hsearch svg { width: 14px; height: 14px; }
+.ez-design3 .d3-twrap {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  scrollbar-width: thin; scrollbar-color: rgba(90, 140, 230, .35) transparent;
+}
+.ez-design3 .d3-twrap::-webkit-scrollbar { width: 6px; height: 6px; }
+.ez-design3 .d3-twrap::-webkit-scrollbar-thumb { background: rgba(90, 140, 230, .32); border-radius: 999px; }
+.ez-design3 .d3-table { width: 100%; border-collapse: separate; border-spacing: 0 4px; font-size: .8rem; }
+.ez-design3 .d3-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: rgba(8, 19, 46, .98); color: #8fa4c9;
+  font-size: .72rem; font-weight: 600; padding: 7px 8px; text-align: right;
+  white-space: nowrap; border-bottom: 1px solid rgba(72, 134, 255, .16);
+  cursor: pointer; user-select: none;
+}
+.ez-design3 .d3-table thead th:not([data-d3-sort]) { cursor: default; }
+.ez-design3 .d3-table thead th.sorted { color: #7fc0ff; }
+.ez-design3 .d3-table thead th.sorted[data-dir="asc"]::after { content: ' ▲'; font-size: .62em; }
+.ez-design3 .d3-table thead th.sorted[data-dir="desc"]::after { content: ' ▼'; font-size: .62em; }
+.ez-design3 .d3-table tbody td {
+  padding: 7px 8px; vertical-align: middle; text-align: right; white-space: nowrap;
+  color: #dbe7ff; background: rgba(14, 30, 66, .55);
+  border-top: 1px solid rgba(72, 134, 255, .10); border-bottom: 1px solid rgba(72, 134, 255, .10);
+  transition: background .18s;
+}
+.ez-design3 .d3-table tbody td:first-child { border-inline-start: 1px solid rgba(72, 134, 255, .10); border-start-start-radius: 10px; border-end-start-radius: 10px; }
+.ez-design3 .d3-table tbody td:last-child { border-inline-end: 1px solid rgba(72, 134, 255, .10); border-start-end-radius: 10px; border-end-end-radius: 10px; }
+.ez-design3 .d3-table tbody tr:hover td { background: rgba(47, 139, 255, .10); }
+.ez-design3 .d3-table .d3-empty { text-align: center; color: var(--d3-muted); padding: 22px 8px; }
+.ez-design3 .d3-c-idx { width: 34px; color: #8fa4c9; }
+.ez-design3 .d3-c-time { color: #cfe0fb; font-variant-numeric: tabular-nums; }
+.ez-design3 .d3-c-plate { font-weight: 800; color: #f2f6ff; letter-spacing: .2px; }
+.ez-design3 .d3-c-owner { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: #cfe0fb; }
+.ez-design3 .d3-dir,
+.ez-design3 .d3-permit {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  font-size: .7rem; font-weight: 700; border: 1px solid;
+}
+.ez-design3 .d3-dir.in { color: #6ee7a0; border-color: rgba(34, 197, 94, .45); background: rgba(34, 197, 94, .08); }
+.ez-design3 .d3-dir.out { color: #7fc0ff; border-color: rgba(47, 139, 255, .45); background: rgba(47, 139, 255, .08); }
+.ez-design3 .d3-permit.ok { color: #6ee7a0; border-color: rgba(34, 197, 94, .45); background: rgba(34, 197, 94, .08); }
+.ez-design3 .d3-permit.bad { color: #fca5a5; border-color: rgba(239, 68, 68, .45); background: rgba(239, 68, 68, .08); }
+.ez-design3 .d3-permit.warn { color: #fcd34d; border-color: rgba(245, 158, 11, .45); background: rgba(245, 158, 11, .08); }
+.ez-design3 .d3-permit.muted { color: #9fb0cf; border-color: rgba(140, 160, 195, .35); background: rgba(140, 160, 195, .06); }
+.ez-design3 .d3-thumb {
+  display: block; width: 58px; height: 36px; padding: 0; overflow: hidden;
+  border-radius: 8px; border: 1px solid rgba(110, 170, 255, .30); background: #081430; cursor: zoom-in;
+  transition: border-color .18s, transform .18s;
+}
+.ez-design3 .d3-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ez-design3 .d3-thumb:hover { border-color: #4da3ff; transform: translateY(-1px); }
+.ez-design3 .d3-noimg-cell { color: #5f7398; }
+
+/* سه کارت آمار ساده */
+.ez-design3 .d3-stats { min-width: 0; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ez-design3 .d3-stat {
+  min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 12px 8px; border-radius: 20px; text-align: center;
+  background: linear-gradient(180deg, rgba(14, 30, 66, .82), rgba(8, 18, 44, .88));
+  border: 1px solid rgba(84, 140, 255, .24);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, .30), inset 0 1px 0 rgba(255, 255, 255, .05);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform .22s, border-color .22s;
+  animation: d3CardIn .4s ease-out both;
+}
+.ez-design3 .d3-stat:hover { transform: translateY(-2px); border-color: rgba(96, 160, 255, .45); }
+.ez-design3 .d3-stat-ic { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; flex: none; }
+.ez-design3 .d3-stat-ic svg { width: 19px; height: 19px; }
+.ez-design3 .d3-stat b { font-size: clamp(1.15rem, 1.85vw, 1.62rem); font-weight: 800; line-height: 1.2; color: #f4f8ff; font-variant-numeric: tabular-nums; }
+.ez-design3 .d3-stat > span:last-child { max-width: 100%; font-size: .69rem; font-weight: 600; color: #8fa4c9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ez-design3 .d3-stat-total { order: 3; border-color: rgba(47, 139, 255, .38); }
+.ez-design3 .d3-stat-total .d3-stat-ic { color: #5aa9ff; background: rgba(47, 139, 255, .12); }
+.ez-design3 .d3-stat-total b { color: #8cc6ff; }
+.ez-design3 .d3-stat-ok { order: 2; border-color: rgba(34, 197, 94, .40); background: linear-gradient(180deg, rgba(12, 44, 36, .75), rgba(8, 24, 26, .86)); }
+.ez-design3 .d3-stat-ok .d3-stat-ic { color: #4ade80; background: rgba(34, 197, 94, .14); }
+.ez-design3 .d3-stat-ok b { color: #7ef0a8; }
+.ez-design3 .d3-stat-last { order: 1; border-color: rgba(139, 92, 246, .42); background: linear-gradient(180deg, rgba(30, 22, 68, .78), rgba(13, 12, 38, .86)); }
+.ez-design3 .d3-stat-last .d3-stat-ic { color: #c4b5fd; background: rgba(139, 92, 246, .14); }
+.ez-design3 .d3-stat-last b { color: #d8ccff; }
+
+/* انیمیشن‌های کوتاه و نرم */
+@keyframes d3In { from { opacity: .45; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes d3Pop { 0% { transform: scale(.9); } 70% { transform: scale(1.06); } 100% { transform: scale(1); } }
+@keyframes d3CardIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ─────────────── واکنش‌گرا ─────────────── */
+@media (max-width: 1280px) {
+  .ez-design3 .d3-top-mid { gap: 12px; }
+  .ez-design3 #d3Date { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ez-design3 .d3-res { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 10px; }
+  .ez-design3 .d3-owner-block { gap: 9px; }
+  .ez-design3 .d3-owner-photo { width: clamp(76px, 7vw, 96px); height: clamp(86px, 7.8vw, 108px); }
+}
+@media (max-width: 1080px) {
+  body.simple.ez-design3 { height: auto; min-height: 100dvh; overflow: auto; }
+  .ez-design3 .d3-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "top" "main";
+    height: auto; min-height: 100dvh;
+  }
+  .ez-design3 .d3-top { min-height: 64px; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+  .ez-design3 .d3-top-mid { order: 3; width: 100%; margin-inline: 0; justify-content: space-between; gap: 10px; }
+  .ez-design3 .d3-user { margin-inline-start: auto; }
+  .ez-design3 .d3-side {
+    position: fixed; inset-inline: 0; bottom: 0; top: auto; z-index: 60;
+    flex-direction: row; align-items: center; justify-content: space-around; gap: 2px;
+    height: 64px; padding: 5px 4px calc(5px + env(safe-area-inset-bottom));
+    border-inline-start: none; border-top: 1px solid rgba(72, 134, 255, .20);
+    background: rgba(6, 15, 38, .97);
+  }
+  .ez-design3 .d3-nav { width: auto; min-width: 52px; min-height: 50px; padding: 4px 8px; gap: 3px; border-radius: 14px; font-size: .64rem; }
+  .ez-design3 .d3-nav-ic, .ez-design3 .d3-nav-ic svg { width: 21px; height: 21px; }
+  .ez-design3 .d3-ver { display: none; }
+  .ez-design3 .d3-nav-exit { margin-top: 0; }
+  .ez-design3 .d3-main { grid-template-rows: auto auto auto; padding: 12px 12px 78px; overflow: visible; }
+  .ez-design3 .d3-cams { grid-template-columns: minmax(0, 1fr); }
+  .ez-design3 .d3-slot { flex: none; aspect-ratio: 16 / 9; min-height: 0; }
+  .ez-design3 .d3-bottom { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .ez-design3 .d3-stats { order: 1; }
+  .ez-design3 .d3-history { order: 2; max-height: 360px; }
+  .ez-design3 .d3-twrap { max-height: 280px; }
+}
+@media (max-width: 620px) {
+  .ez-design3 .d3-brand b { font-size: .98rem; }
+  .ez-design3 .d3-clockwrap { font-size: .76rem; gap: 5px; }
+  .ez-design3 #d3ClockT { font-size: .88rem; }
+  .ez-design3 .d3-sys { padding: 5px 11px; font-size: .76rem; }
+  .ez-design3 .d3-res { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .ez-design3 .d3-status-col { order: 1; }
+  .ez-design3 .d3-owner-block { order: 2; }
+  .ez-design3 .d3-owner-photo { width: 88px; height: 98px; }
+  .ez-design3 .d3-stats { gap: 8px; }
+  .ez-design3 .d3-stat { padding: 10px 4px; border-radius: 16px; }
+  .ez-design3 .d3-stat > span:last-child { font-size: .62rem; }
+  .ez-design3 .d3-hsearch span { display: none; }
+  .ez-design3 .d3-c-owner { max-width: 96px; }
+}

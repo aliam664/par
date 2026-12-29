@@ -1,6 +1,6 @@
 {
-  "version": "1.24.0",
-  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.24.0.zip",
-  "sha256": "a07d4a55e4b64402fa99b7edf3fd23b49be02796f15a59059a8cb00b96b79512",
-  "notes": "بستهٔ تجمیعی آمار تردد و تغییرات هسته از نسخهٔ ۱.۱۶.۰ تا ۱.۲۴.۰"
+  "version": "1.25.0",
+  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.25.0.zip",
+  "sha256": "4e216f5abcb694f1fdb37d2a793e5fefe8cb9fae897af1b8ca269e1ea2a8d4b0",
+  "notes": "بستهٔ تجمیعی نسخهٔ ۱.۲۵.۰: حالت سوم حالت ساده + همهٔ قابلیت‌های کامل ۱.۲۴.۰ (راهبند دوکاناله، آمار تردد، درباره ما) — از نسخهٔ ۱.۱۶.۰ تا ۱.۲۵.۰"
 }
