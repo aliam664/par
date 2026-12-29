@@ -39,7 +39,7 @@ except Exception as exc:  # pragma: no cover
 
 from lpr_core import (CharBox, LOOK_IOU_MIN, PlateResult, _iou, _is_digit, _is_letter,
                       _plate_signature, _same_plate_signature, compose_plate, detect_plate_type,
-                      normalize_char)
+                      fit_plate_layout, normalize_char)
 
 MODELS = Path(__file__).resolve().parent / "models"
 V26_CARS = "ir_lpr_v26_cars.pt"
@@ -341,6 +341,7 @@ class YOLO26Reader:
             chars.append(CharBox(label=label, conf=float(c),
                                  box=(int(x1), int(y1), int(x2), int(y2))))
         chars.sort(key=lambda cb: ((cb.box[0] + cb.box[2]) / 2.0, cb.box[1]))
+        chars = fit_plate_layout(chars)      # v1.25.4: ۸ جعبهٔ سازگار با چیدمان
         out.chars = chars
         out.plate, out.canonical = compose_plate(chars)
         out.plate_type = detect_plate_type(chars)

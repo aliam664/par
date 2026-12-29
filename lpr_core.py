@@ -431,6 +431,9 @@ class PlateReader:
 
         chars.sort(key=lambda c: c.box[0])          # left -> right
         chars = drop_overlapping_chars(chars)       # v1.9.2: یک کاراکتر، یک جعبه
+        # v1.25.4: ۹ جعبه (مثلاً «۰» اضافه روی لبهٔ پلاک) نباید کل قرائتِ درست را
+        # دور بریزد؛ بهترین ۸ جعبهٔ سازگار با چیدمان پلاک انتخاب می‌شود.
+        chars = fit_plate_layout(chars)
         out.chars = chars
         out.plate, out.canonical = compose_plate(chars)
         out.plate_type = detect_plate_type(chars)   # v1.22.0: نوع از روی حرف پلاک
@@ -640,6 +643,64 @@ def _same_plate_signature(a, b, min_corr: float = LOOK_SAME_CORR) -> bool:
 def _looks_same_plate(new_crop, old_crop, min_corr: float = LOOK_SAME_CORR) -> bool:
     """Crop-level convenience wrapper; unknown/uncomparable input is never "same"."""
     return _same_plate_signature(_plate_signature(new_crop), _plate_signature(old_crop), min_corr)
+
+
+# --------------------------------------------------------------------------- #
+# Layout fit: keep exactly 8 glyph boxes when the detector returns extras      #
+# --------------------------------------------------------------------------- #
+# An Iranian plate is 7 digits + 1 letter in a fixed order, so a read of 9 boxes
+# used to be thrown away entirely — even when 8 of them were perfectly correct and
+# the 9th was a misread of the plate border / dash (a common case on slightly
+# blurred or half-size frames; see tests/glyph_layout.py). Instead of discarding a
+# good read, pick the confidence-best subset of 8 boxes that *fits the layout*.
+# Nothing is invented: every kept box is a box the detector really produced, and if
+# two candidate subsets score almost the same the read stays ambiguous (unchanged)
+# so the voter can wait for a cleaner frame.
+LAYOUT_TIE_MARGIN = 0.05        # total-confidence gap required between best and 2nd
+_LAYOUT_MAX_BOXES = 11          # keep the subset search tiny (<= 165 combinations)
+
+
+def _fits_layout(chars: list[CharBox]) -> bool:
+    """True when the 8 boxes are exactly 2 digits | letter | 3 digits | 2 digits."""
+    if len(chars) != 8:
+        return False
+    return (all(_is_digit(c.label) for c in chars[:2])
+            and _is_letter(chars[2].label)
+            and all(_is_digit(c.label) for c in chars[3:]))
+
+
+def fit_plate_layout(chars: list[CharBox]) -> list[CharBox]:
+    """Return the 8 boxes that best fit the Iranian layout (or the input unchanged).
+
+    Only acts when more than 8 boxes were detected. The input is left untouched
+    when no valid subset exists or when the best two subsets are too close to call,
+    so the caller still reports an incomplete read instead of guessing.
+    """
+    if len(chars) <= 8:
+        return list(chars)
+    from itertools import combinations
+
+    ordered = sorted(chars, key=lambda c: (c.box[0] + c.box[2]) / 2.0)
+    if len(ordered) > _LAYOUT_MAX_BOXES:
+        keep = sorted(ordered, key=lambda c: -c.conf)[:_LAYOUT_MAX_BOXES]
+        ordered = sorted(keep, key=lambda c: (c.box[0] + c.box[2]) / 2.0)
+
+    best = second = None
+    for idx in combinations(range(len(ordered)), 8):
+        subset = [ordered[i] for i in idx]
+        if not _fits_layout(subset):
+            continue
+        score = sum(float(c.conf) for c in subset)
+        if best is None or score > best[0]:
+            second, best = best, (score, subset)
+        elif second is None or score > second[0]:
+            second = (score, subset)
+
+    if best is None:
+        return list(chars)
+    if second is not None and (best[0] - second[0]) < LAYOUT_TIE_MARGIN:
+        return list(chars)
+    return best[1]
 
 
 # نوع پلاک از روی حرف آن (v1.22.0)
