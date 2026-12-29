@@ -47,6 +47,7 @@ class CameraStatus:
     last_decision: dict | None = None
     resolution: str = ""
     started_at: float = 0.0
+    burst_frames: int = 0       # فریم‌های «انفجاری» بعد از دیدن یک پلاکِ تأییدنشده
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,9 +63,39 @@ class CameraStatus:
             "last_frame_age": round(time.time() - self.last_frame_ts, 2) if self.last_frame_ts else None,
             "last_decision": self.last_decision,
             "resolution": self.resolution, "uptime": round(time.time() - self.started_at) if self.started_at else 0,
+            "burst_frames": self.burst_frames,
             "online": self.state == "live",
             "last_skip": self.extra.get("last_skip", ""),
         }
+
+
+# v1.25.5 — «حالت انفجاری»: به‌محض دیدن پلاکی که هنوز رأی کافی ندارد، فریم بعدی
+# تقریباً بی‌درنگ تحلیل می‌شود تا خودروی در حال عبور رأی دوم و تأیید را بگیرد.
+# در حالت عادی دوربین با interval کاربر (پیش‌فرض ۱ ثانیه) کار می‌کند و CPU آزاد است؛
+# اندازه‌گیری: صف ۴ خودروی پشت‌سرهم با فاصلهٔ ۰٫۴ ثانیه، بدون انفجار ۱/۴ تأیید می‌شد،
+# با انفجار ۴/۴ (هر خودرو ۰٫۳–۰٫۷ ثانیه بعد از ورود به کادر).
+BURST_GAP_S = 0.18          # فاصلهٔ فریم در حالت انفجاری (کفِ آن هنوز زمان پردازش است)
+BURST_MAX_FRAMES = 8        # سقف انفجار برای یک پلاکِ لجباز (بعد از آن برگشت به interval)
+
+def schedule_gap(interval_s: float, pipe_ema: float | None, read_pending: bool,
+                 extra_pending: bool, burst_left: int) -> tuple[float, int, bool]:
+    """v1.25.5 — فاصلهٔ فریمِ بعدی: عادی = interval کاربر (کفِ آن زمان پردازش)،
+    ولی وقتی پلاکی دیده شده و هنوز «تأیید» نشده، حالت انفجاری تا BURST_MAX_FRAMES.
+
+    برمی‌گرداند (gap، burst_left تازه، آیا این فریم انفجاری بود؟).
+    وضعیت burst_left: منفی = بی‌کار (انفجار بعدی آزاد)، صفر = سقفِ همین پلاک تمام شد.
+    اندازه‌گیری (صف ۴ خودرو، فاصلهٔ ۰٫۴ ثانیه، دوربین ۱۳۰ms): بدون انفجار ۱/۴ خودرو
+    تأیید می‌شد، با انفجار ۴/۴ و تأخیر تأیید ۰٫۲–۱٫۰ ثانیه با همان interval=1s.
+    """
+    base = float(interval_s or 1.0)
+    if pipe_ema:
+        base = max(base, float(pipe_ema) * 1.15)
+    if not (read_pending or extra_pending):
+        return base, -1, False           # هیچ پلاکِ نیمه‌کاری نیست: برگشت به حالت عادی
+    if burst_left == 0:
+        return base, 0, False            # سقف انفجار همین پلاک تمام شد (لجباز): استراحت
+    left = int(burst_left) if burst_left and burst_left > 0 else BURST_MAX_FRAMES
+    return min(base, BURST_GAP_S), left - 1, True
 
 
 OPEN_TIMEOUT_MS = 5000      # a dead IP camera must not block the worker for minutes
@@ -167,6 +198,7 @@ class CameraWorker:
         self._jpeg_cond = threading.Condition(self._lock)
         self._viewers = 0
         self._pipe_ema = None
+        self._burst_left = -1          # منفی = بی‌کار؛ صفر = سقف انفجارِ پلاکِ فعلی پر شده
         # v1.22.0: کادرهای هوشمند پلاک که روی تصویر زنده کشیده می‌شوند
         self._dets: list = []
         self._dets_ts = 0.0
@@ -499,7 +531,17 @@ class CameraWorker:
                                 pass
                 # فاصلهٔ تحلیل تطبیقی: دست‌کم interval کاربر، و دست‌کم زمان واقعی پردازش —
                 # دوربین کند دیگر با درخواست‌های بی‌وقفه پردازشگر را خفه نمی‌کند
-                _gap = interval if not self._pipe_ema else max(interval, self._pipe_ema * 1.15)
+                # v1.25.5: پلاکِ دیده‌شده ولی تأییدنشده = خودرو هنوز در کادر است؛ فریم
+                # بعدی را فوری بگیر تا رأی دوم برسد و خودروی بعدیِ صف هم جا نیفتد.
+                _gap, _burst, _was_burst = schedule_gap(
+                    interval, self._pipe_ema,
+                    read.get("status") == "pending",
+                    any(isinstance(ex, dict) and not ex.get("confirmed")
+                        for ex in (out.get("extra_plates") or [])),
+                    self._burst_left)
+                self._burst_left = _burst
+                if _was_burst:
+                    self.status.burst_frames += 1
                 next_due = t_an0 + _gap
         finally:
             c = self._cap
