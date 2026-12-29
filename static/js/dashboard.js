@@ -1428,6 +1428,11 @@ function updateSpeedHint() {
 }
 
 async function saveSettings() {
+  const barrierRows = collectBarrierRows();
+  if (barrierRows.some((barrier) => !barrier.auto_open_statuses.length)) {
+    toast('برای هر راهبند حداقل یکی از وضعیت‌های مجاز، غیرمجاز یا ثبت‌نشده را انتخاب کنید', 'err');
+    return;
+  }
   const body = {
     site_name: $('#setSiteName').value.trim(),
     capacity: en($('#setCapacity').value),
@@ -1446,13 +1451,13 @@ async function saveSettings() {
     show_confidence: $('#setShowConfidence')?.checked ? '1' : '0',
     show_plate_card: $('#setShowPlateCard')?.checked ? '1' : '0',
     barrier_enabled: $('#setBarrierEnabled')?.checked ? '1' : '0',
-    barriers_json: JSON.stringify(collectBarrierRows()),
+    barriers_json: JSON.stringify(barrierRows),
     barrier_pulse_ms: en($('#setBarrierPulse')?.value ?? '700'),
     barrier_close_delay_s: en($('#setBarrierCloseDelay')?.value ?? '10'),
     barrier_travel_timeout_s: en($('#setBarrierTravelTimeout')?.value ?? '25'),
   };
   try {
-    const _hadBars = collectBarrierRows().length > 0;
+    const _hadBars = barrierRows.length > 0;
     const _wasEnabled = !!$('#setBarrierEnabled')?.checked;
     await api('/api/settings', { method: 'PUT', body });
     const s = await api('/api/settings');
@@ -1481,8 +1486,8 @@ async function loadBarrierCams() {
 
 function barrierDefaults() {
   return [
-    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false },
-    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false },
+    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', auto_open_statuses: [1], saved: false },
+    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', auto_open_statuses: [1], saved: false },
   ];
 }
 
@@ -1505,6 +1510,10 @@ function barrierPortSelectHtml(cur) {
 function barrierRowHtml(b, i, saved) {
   const baudOpts = [9600, 19200, 38400, 57600, 115200].map((v) =>
     `<option value="${v}"${Number(b.baud || 115200) === v ? ' selected' : ''}>${fa(v)}</option>`).join('');
+  const rawAutoOpen = Array.isArray(b.auto_open_statuses) ? b.auto_open_statuses.map(Number) : [];
+  const autoOpen = rawAutoOpen.length && rawAutoOpen.every((value) => [0, 1, 2].includes(value))
+    ? [...new Set(rawAutoOpen)] : [1];
+  const statusChk = (value, label) => `<label class="chk"><input type="checkbox" class="b-auto-status" data-barrier="${esc(b.id || '')}" value="${value}"${autoOpen.includes(value) ? ' checked' : ''}> ${label}</label>`;
   const camChks = (_barrierCams || []).map((c) =>
     `<label class="chk"><input type="checkbox" class="b-cam" value="${c.id}"${(b.cameras || []).includes(c.id) ? ' checked' : ''}> ${esc(c.name || '')}</label>`).join('')
     || '<span class="hint">دوربینی ثبت نشده است</span>';
@@ -1535,7 +1544,12 @@ function barrierRowHtml(b, i, saved) {
         <div class="hint">اگر سیم بازخورد (چراغ‌های فلاشر) وصل نیست، تیک را بردارید؛ بوم با زمان‌سنج کنترل می‌شود.</div></div>
       <div style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="b-armed"${b.armed ? ' checked' : ''}> تأیید پروتکل و سیم‌کشی — کنترل واقعی فعال باشد</label>
         <div class="hint">تا این گزینه روشن و ذخیره نشود، هیچ فرمان باز/بسته/توقفی به برد واقعی ارسال نمی‌شود. اتصال، تست ارتباط و خواندن وضعیت بی‌خطرند و بوم را حرکت نمی‌دهند.</div></div>
-      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (بازشدن خودکار فقط برای پلاک مجاز همین دوربین‌ها)</label><div class="chk-row">${camChks}</div></div>
+      <div style="grid-column:1/-1">
+        <label>وضعیت‌هایی که خودکار بوم این راهبند را باز می‌کنند</label>
+        <div class="chk-row">${statusChk(1, 'مجاز (۱)')} ${statusChk(0, 'غیرمجاز ثبت‌شده (۰)')} ${statusChk(2, 'ثبت‌نشده (۲)')}</div>
+        <div class="hint">پیش‌فرض فقط «مجاز» است. تیک زدن «غیرمجاز» یا «ثبت‌نشده» یعنی آن وضعیت هم خودکار باز می‌شود؛ این کار ریسک امنیتی دارد. فرمان‌های دستی نگهبان مستقل از این انتخاب هستند.</div>
+      </div>
+      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (سیاست بازشدن خودکار را در بخش بالا انتخاب کنید)</label><div class="chk-row">${camChks}</div></div>
     </div>
     <div class="toolbar barrier-ctl">
       <button class="btn sm" type="button" data-bact="connect">اتصال</button>
@@ -1612,7 +1626,7 @@ async function renderBarrierRows(list) {
     add.addEventListener('click', async () => {
       const cur = collectBarrierRows();
       cur.push({ id: 'b' + Date.now().toString(36).slice(-5), name: 'راهبند ' + fa(cur.length + 1),
-                 port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false });
+                 port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', auto_open_statuses: [1], saved: false });
       await renderBarrierRows(cur);
     });
   }
@@ -1634,6 +1648,7 @@ function collectBarrierRows() {
       step: row.dataset.step === '1' || row.dataset.step === 'true',
       armed: !!row.querySelector('.b-armed')?.checked,
       open_direction: row.dataset.openDirection || 'both',
+      auto_open_statuses: [...row.querySelectorAll('.b-auto-status:checked')].map((x) => Number(x.value)).sort(),
       saved: row.dataset.saved === '1',
     };
   }).filter((b) => b.port);

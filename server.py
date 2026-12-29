@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.25.1"
+APP_VERSION = "1.25.2"
 from plate_rules import check as check_plate
 import archive as archive_mod
 from vehicle_stats import VehicleStatsService
@@ -633,8 +633,9 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
     publish({"event": "decision", "plate": read.key, "status": d.status,
              "direction": d.direction, "open": bool(d.status == 1)})
     try:
-        # v1.16.0: پلاک مجاز روی دوربینِ متصل به راهبند → بازشدن خودکار بوم
-        barrier_mgr.on_decision(camera_id, d.direction, d.status == 1, read.key)
+        # v1.16.0: تصمیم تأییدشده به راهبندهای متصل به دوربین می‌رسد؛
+        # سیاست خودکار هر راهبند وضعیت‌های مجاز/غیرمجاز/ثبت‌نشده را جداگانه تعیین می‌کند.
+        barrier_mgr.on_decision(camera_id, d.direction, d.status == 1, read.key, status=d.status)
     except Exception:
         pass          # راهبند هرگز پاسخ تشخیص را نمی‌شکند
     if single:

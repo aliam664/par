@@ -1,5 +1,5 @@
 """
-barrier.py — اتصال راهبند: باز و بسته‌شدن خودکار بوم پس از پلاک مجاز (v1.16.0)
+barrier.py — اتصال راهبند و بازشدن خودکار بر اساس سیاست هر راهبند (v1.16.0)
 
 برد مرکز کنترل BETTA B101F هیچ رابط سریال/شبکه‌ای ندارد؛ فقط کنتاکت خشک می‌فهمد:
   OPEN/GND  = فرمان بازشو      CLOSE/GND = فرمان بسته‌شو      STOP/GND = توقف (NC)
@@ -14,7 +14,8 @@ barrier.py — اتصال راهبند: باز و بسته‌شدن خودکار
     کنترلر بر اساس وضعیت فعلی تعداد پالس لازم (۱ یا ۲) را حساب می‌کند.
   * کنترلر هر راهبند یک ماشین وضعیت مستقل دارد (بسته/باز/در حال حرکت/خطا) و
     در ترد خودش کار می‌کند؛ تشخیص پلاک هرگز منتظر بوم نمی‌ماند.
-  * روی پلاک مجاز: پالس OPEN → صبر تا GREEN → پس از تأخیر عبور، پالس CLOSE.
+  * روی تصمیمی که سیاست خودکار راهبند اجازه دهد: پالس OPEN → صبر تا GREEN → پس از تأخیر عبور، پالس CLOSE.
+    پیش‌فرض فقط پلاک مجاز است؛ وضعیت غیرمجاز/ثبت‌نشده فقط با انتخاب صریح باز می‌شوند.
     اگر فتوسل بوم را برگرداند، شمارنده از نو می‌چرخد؛ اگر بوم به انتها نرسد، خطا و آلارم.
 
 پروتکل سریال (ASCII، پایان خط \\n، پیش‌فرض 115200):
@@ -66,6 +67,45 @@ def normalize_port(port) -> str:
 # --------------------------------------------------------------------------- #
 # پیکربندی                                                                    #
 # --------------------------------------------------------------------------- #
+def _parse_auto_open_statuses(value) -> list[int]:
+    """Return the decision statuses which may open a barrier automatically.
+
+    Old barrier configurations do not contain this field; their safe legacy
+    behaviour is status 1 (allowed) only.  Invalid or empty policies are
+    rejected instead of silently broadening access.
+    """
+    if value is None:
+        return [1]
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            raise ValueError("فهرست وضعیت‌های بازشدن خودکار خالی است")
+        if raw.startswith("["):
+            try:
+                value = json.loads(raw)
+            except Exception:
+                raise ValueError("فهرست وضعیت‌های بازشدن خودکار خوانا نیست") from None
+        else:
+            value = [part.strip() for part in raw.split(",") if part.strip()]
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = [value]
+    if not isinstance(value, (list, tuple, set)):
+        raise ValueError("وضعیت‌های بازشدن خودکار باید یک فهرست باشند")
+    statuses: set[int] = set()
+    for item in value:
+        if isinstance(item, bool):
+            raise ValueError("وضعیت boolean برای بازشدن خودکار معتبر نیست")
+        if isinstance(item, float) and item.is_integer():
+            item = int(item)
+        raw_status = str(item).strip()
+        if raw_status not in ("0", "1", "2"):
+            raise ValueError("فقط وضعیت‌های ۰ (غیرمجاز)، ۱ (مجاز) و ۲ (ثبت‌نشده) مجاز هستند")
+        statuses.add(int(raw_status))
+    if not statuses:
+        raise ValueError("حداقل یک وضعیت برای بازشدن خودکار انتخاب کنید")
+    return sorted(statuses)
+
+
 def sanitize_barriers(raw) -> list[dict]:
     """فهرست راهبندها را از JSON تمیز و اعتبارسنجی می‌کند؛ خطا → ValueError فارسی."""
     if isinstance(raw, str):
@@ -129,9 +169,20 @@ def sanitize_barriers(raw) -> list[dict]:
         # جهت بازشدن خودکار: فقط ورود / فقط خروج / هر دو (پیش‌فرض: هر دو = رفتار قبلی)
         dir_raw = str(b.get("open_direction") or "both").strip().lower()
         open_direction = dir_raw if dir_raw in ("entry", "exit") else "both"
+        # Which decision statuses may trigger this barrier automatically.  The
+        # default is deliberately fail-closed for configurations written before
+        # this option existed.
+        status_raw = b.get("auto_open_statuses", [1])
+        try:
+            auto_open_statuses = _parse_auto_open_statuses(status_raw)
+        except ValueError:
+            # A damaged setting must never broaden access.  Falling back to the
+            # same safe policy as an old configuration keeps the barrier usable.
+            auto_open_statuses = [1]
         out.append({"id": bid, "name": name, "port": port, "baud": baud,
                     "cameras": cams, "feedback": bool(feedback), "armed": bool(armed),
-                    "step": bool(step), "open_direction": open_direction})
+                    "step": bool(step), "open_direction": open_direction,
+                    "auto_open_statuses": auto_open_statuses})
     return out
 
 
@@ -399,6 +450,12 @@ class BarrierController:
         self.step_mode = bool(cfg.get("step", False))   # تک‌شستی پله‌ای: یک رله، هر پالس یک مرحله
         _od = str(cfg.get("open_direction") or "both").strip().lower()
         self.open_direction = _od if _od in ("entry", "exit") else "both"   # جهت بازشدن خودکار
+        try:
+            self.auto_open_statuses = tuple(_parse_auto_open_statuses(cfg.get("auto_open_statuses", [1])))
+        except ValueError:
+            # Directly constructed controllers must also fail safe.  Normal
+            # settings are normalized to [1] by sanitize_barriers above.
+            self.auto_open_statuses = (1,)
         self._step_initial_sync = True   # اولین همگام‌سازی وضعیت (قرمزِ تنها = بسته) فقط در شروع کار
         self.pulse_ms = int(common.get("pulse_ms", 700))
         self.close_delay_s = float(common.get("close_delay_s", 10))
@@ -478,13 +535,14 @@ class BarrierController:
                   "feedback": self.feedback_enabled, "port": self.cfg.get("port"),
                   "armed": bool(self.armed), "step": bool(self.step_mode),
                   "open_direction": self.open_direction,
+                  "auto_open_statuses": list(self.auto_open_statuses),
                   "manual_hold": bool(self._manual_hold)})
         return s
 
     def signature(self) -> tuple:
         return (self.cfg.get("port"), self.cfg.get("baud"), tuple(self.cameras),
                 self.feedback_enabled, self.pulse_ms, self.close_delay_s,
-                self.travel_timeout_s, self.name, self.step_mode)   # جهت بازشدن زنده به‌روز می‌شود (نیازی به ری‌استارت اتصال نیست)
+                self.travel_timeout_s, self.name, self.step_mode)   # جهت و سیاست وضعیت‌ها زنده به‌روز می‌شوند (بدون ری‌استارت اتصال)
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -569,6 +627,15 @@ class BarrierController:
         s = str(source or "")
         if s.startswith("plate:"):
             return f"پلاک مجاز {s.split(':', 1)[1]}"
+        if s == "decision":
+            return "بازشدن خودکار"
+        if s.startswith("decision:"):
+            parts = s.split(":", 2)
+            label = {"0": "غیرمجاز", "1": "مجاز", "2": "ثبت‌نشده"}.get(parts[1], "نامشخص")
+            detail = f"بازشدن خودکار برای وضعیت {label}"
+            if len(parts) == 3 and parts[2]:
+                detail += f" — پلاک {parts[2]}"
+            return detail
         if s == "manual":
             return "فرمان دستی اپراتور"
         if s == "auto-close":
@@ -1088,6 +1155,7 @@ class BarrierManager:
                 if old is not None and old.signature() == sig_new:
                     old.armed = bool(cfg.get("armed", False))   # v1.21.0 — بدون قطع اتصال
                     old.open_direction = str(cfg.get("open_direction") or "both")   # جهت: زنده، بدون ری‌استارت
+                    old.auto_open_statuses = tuple(cfg.get("auto_open_statuses") or [1])  # سیاست وضعیت‌ها هم زنده
                     keep[cfg["id"]] = old
                     continue
                 if old is not None:
@@ -1104,9 +1172,17 @@ class BarrierManager:
                 for cid in ctl.cameras:
                     self._by_camera[int(cid)] = ctl
 
-    def on_decision(self, camera_id, direction, allowed: bool, plate: str = "") -> None:
-        """هوک خط لولهٔ تشخیص — فقط پلاک مجازِ دوربینِ متصل، بوم را باز می‌کند."""
-        if not allowed or camera_id is None:
+    def on_decision(self, camera_id, direction, allowed, plate: str = "",
+                    status: Optional[int] = None) -> None:
+        """Apply this barrier's automatic-open policy to one confirmed decision.
+
+        The server supplies the real decision ``status``: 0 denied, 1 allowed,
+        2 unregistered.  For compatibility, the third positional argument may
+        still be the old boolean ``allowed``; a false legacy call remains a
+        no-op because it cannot distinguish denied from unregistered plates.
+        New callers may also pass 0/1/2 directly as that positional argument.
+        """
+        if camera_id is None:
             return
         try:
             cid = int(camera_id)
@@ -1114,14 +1190,40 @@ class BarrierManager:
             return
         with self._lock:
             ctl = self._by_camera.get(cid)
-        if ctl is not None:
-            # جهت بازشدن: اگر راهبند روی فقط ورود/فقط خروج تنظیم شده، خوانش جهت مخالف را باز نمی‌کند.
-            # جهت نامشخص یا both (دوربین دوجهته با جهت نامعلوم) مثل قبل باز می‌کند.
-            want = str(getattr(ctl, "open_direction", "both") or "both").strip().lower()
-            got = str(direction or "").strip().lower()
-            if want in ("entry", "exit") and got in ("entry", "exit") and got != want:
-                return
-            ctl.request_open(f"plate:{plate}" if plate else "decision")
+        if ctl is None:
+            return
+        if status is None:
+            if isinstance(allowed, bool):
+                if not allowed:
+                    return
+                status = 1
+            else:
+                # Also accept the new status as the third positional argument.
+                status = allowed
+        try:
+            parsed_status = _parse_auto_open_statuses(status)
+        except ValueError:
+            return
+        if len(parsed_status) != 1:
+            return
+        status = parsed_status[0]
+        # When both forms are supplied, do not let contradictory values turn a
+        # denied/unregistered decision into an allowed one (or vice versa).
+        if isinstance(allowed, bool) and bool(allowed) != (status == 1):
+            return
+        if status not in getattr(ctl, "auto_open_statuses", (1,)):
+            return
+        # جهت بازشدن: اگر راهبند روی فقط ورود/فقط خروج تنظیم شده، خوانش جهت مخالف را باز نمی‌کند.
+        # جهت نامشخص یا both (دوربین دوجهته با جهت نامعلوم) مثل قبل باز می‌کند.
+        want = str(getattr(ctl, "open_direction", "both") or "both").strip().lower()
+        got = str(direction or "").strip().lower()
+        if want in ("entry", "exit") and got in ("entry", "exit") and got != want:
+            return
+        if status == 1:
+            source = f"plate:{plate}" if plate else "decision"
+        else:
+            source = f"decision:{status}:{plate}" if plate else f"decision:{status}"
+        ctl.request_open(source)
 
     def manual(self, barrier_id: str, action: str) -> dict:
         with self._lock:
