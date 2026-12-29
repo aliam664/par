@@ -1452,10 +1452,16 @@ async function saveSettings() {
     barrier_travel_timeout_s: en($('#setBarrierTravelTimeout')?.value ?? '25'),
   };
   try {
+    const _hadBars = collectBarrierRows().length > 0;
+    const _wasEnabled = !!$('#setBarrierEnabled')?.checked;
     await api('/api/settings', { method: 'PUT', body });
     const s = await api('/api/settings');
     $('#siteName').textContent = s.site_name || 'پارکینگ مجتمع';
-    toast('تنظیمات ذخیره شد', 'ok');
+    if (_hadBars && !_wasEnabled) {
+      toast('تنظیمات ذخیره شد — ولی «اتصال راهبند فعال باشد» خاموش است؛ برای کار راهبند آن را روشن و دوباره ذخیره کنید', 'warn');
+    } else {
+      toast('تنظیمات ذخیره شد', 'ok');
+    }
     loadSettings();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -1475,8 +1481,8 @@ async function loadBarrierCams() {
 
 function barrierDefaults() {
   return [
-    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both' },
-    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both' },
+    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false },
+    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false },
   ];
 }
 
@@ -1496,7 +1502,7 @@ function barrierPortSelectHtml(cur) {
   return opts;
 }
 
-function barrierRowHtml(b, i) {
+function barrierRowHtml(b, i, saved) {
   const baudOpts = [9600, 19200, 38400, 57600, 115200].map((v) =>
     `<option value="${v}"${Number(b.baud || 115200) === v ? ' selected' : ''}>${fa(v)}</option>`).join('');
   const camChks = (_barrierCams || []).map((c) =>
@@ -1506,11 +1512,11 @@ function barrierRowHtml(b, i) {
   const manualSel = !!curPort && curPort.toUpperCase() !== 'SIM'
     && !(_barrierPorts || []).some((p) => p.port === curPort);
   const name = b.name || ('راهبند ' + (i + 1));
-  return `<div class="barrier-row barrier-card" data-bid="${esc(b.id || '')}" data-state="unknown" data-step="${b.step ? '1' : '0'}" data-open-direction="${esc(b.open_direction || 'both')}">
+  return `<div class="barrier-row barrier-card" data-bid="${esc(b.id || '')}" data-saved="${saved ? '1' : '0'}" data-state="unknown" data-step="${b.step ? '1' : '0'}" data-open-direction="${esc(b.open_direction || 'both')}">
     <div class="barrier-head">
       <span class="barrier-idx">${fa(i + 1)}</span>
       <b class="b-title">${esc(name)}</b>
-      <span class="barrier-badge b-link" data-state="off">ذخیره نشده</span>
+      <span class="barrier-badge b-link" data-state="off">${saved ? 'ذخیره شده' : 'ذخیره نشده'}</span>
       <span class="barrier-badge b-state" data-state="unknown">نامشخص</span>
       <span class="hint b-armed-state"></span>
     </div>
@@ -1574,8 +1580,10 @@ async function renderBarrierRows(list) {
   const box = $('#barrierRows'); if (!box) return;
   await loadBarrierCams();
   await loadBarrierPorts();
-  const rows = (list && list.length) ? list : barrierDefaults();
-  box.innerHTML = rows.map((b, i) => barrierRowHtml(b, i)).join('');
+  const rows = (list && list.length)
+    ? list.map((b) => ({ ...b, saved: b.saved !== undefined ? !!b.saved : true }))
+    : barrierDefaults();
+  box.innerHTML = rows.map((b, i) => barrierRowHtml(b, i, !!b.saved)).join('');
   if (!box.dataset.bound) {
     box.dataset.bound = '1';
     box.addEventListener('click', async (e) => {
@@ -1604,7 +1612,7 @@ async function renderBarrierRows(list) {
     add.addEventListener('click', async () => {
       const cur = collectBarrierRows();
       cur.push({ id: 'b' + Date.now().toString(36).slice(-5), name: 'راهبند ' + fa(cur.length + 1),
-                 port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both' });
+                 port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false });
       await renderBarrierRows(cur);
     });
   }
@@ -1626,6 +1634,7 @@ function collectBarrierRows() {
       step: row.dataset.step === '1' || row.dataset.step === 'true',
       armed: !!row.querySelector('.b-armed')?.checked,
       open_direction: row.dataset.openDirection || 'both',
+      saved: row.dataset.saved === '1',
     };
   }).filter((b) => b.port);
 }
@@ -1644,7 +1653,26 @@ function barrierSetBadge(el, text, state) {
 
 async function barrierPollTick() {
   const hint = $('#barrierStatus');
-  if (!$('#setBarrierEnabled')?.checked) { if (hint) hint.textContent = ''; return; }
+  if (!$('#setBarrierEnabled')?.checked) {
+    // راهبند ممکن است ذخیره شده باشد ولی کلید اصلی خاموش است — پیام دقیق نشان بده
+    document.querySelectorAll('.barrier-row').forEach((row) => {
+      const saved = row.dataset.saved === '1';
+      row.dataset.state = 'unknown';
+      barrierSetBadge(row.querySelector('.b-link'), saved ? 'ذخیره شده — غیرفعال' : 'ذخیره نشده', 'off');
+      barrierSetBadge(row.querySelector('.b-state'), 'نامشخص', 'unknown');
+      const armEl = row.querySelector('.b-armed-state');
+      if (armEl) {
+        armEl.textContent = saved
+          ? 'برای فعال شدن: تیک «اتصال راهبند فعال باشد» را بزنید و «ذخیره تنظیمات» را فشار دهید'
+          : 'برای فعال شدن: پورت را انتخاب و «ذخیره تنظیمات» را بزنید';
+        armEl.classList.remove('ok');
+      }
+      const okEl = row.querySelector('.b-lastok'); if (okEl) okEl.textContent = '';
+      const errEl = row.querySelector('.b-err'); if (errEl) errEl.textContent = '';
+    });
+    if (hint) hint.textContent = 'اتصال راهبند خاموش است — تیک «اتصال راهبند فعال باشد» را بزنید و «ذخیره تنظیمات» را فشار دهید.';
+    return;
+  }
   try {
     const r = await api('/api/barrier/status');
     const map = {};
@@ -1657,10 +1685,13 @@ async function barrierPollTick() {
       const okEl = row.querySelector('.b-lastok');
       const errEl = row.querySelector('.b-err');
       if (!b) {
+        const saved = row.dataset.saved === '1';
         row.dataset.state = 'unknown';
-        barrierSetBadge(link, 'ذخیره نشده', 'off');
+        barrierSetBadge(link, saved ? 'ذخیره شده — در انتظار شروع' : 'ذخیره نشده', 'off');
         barrierSetBadge(stEl, 'نامشخص', 'unknown');
-        if (armEl) armEl.textContent = 'برای فعال شدن: پورت را انتخاب و «ذخیره تنظیمات» را بزنید';
+        if (armEl) armEl.textContent = saved
+          ? 'راهبند هنوز شروع نشده — «ذخیره تنظیمات» را دوباره بزنید'
+          : 'برای فعال شدن: پورت را انتخاب و «ذخیره تنظیمات» را بزنید';
         if (okEl) okEl.textContent = '';
         if (errEl) errEl.textContent = '';
         return;
@@ -1829,6 +1860,7 @@ function bind() {
   $('#btnAddResident')?.addEventListener('click', () => openResidentModal());
   $('#btnAddVehicle')?.addEventListener('click', () => openVehicleModal());
   $('#btnSaveSettings')?.addEventListener('click', saveSettings);
+  $('#setBarrierEnabled')?.addEventListener('change', () => barrierPollTick());
   $('#setSpeed')?.addEventListener('change', updateSpeedHint);
   $('#btnTestSound')?.addEventListener('click', () => {
     playObjectionDemo();

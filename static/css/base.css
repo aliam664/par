@@ -287,6 +287,7 @@ input[type=file]::file-selector-button:hover { background: var(--surface-3); bor
 .toast { padding: 11px 16px; border-radius: 13px; font-size: 13px; font-weight: 500; background: rgba(16, 22, 38, .96); border: 1px solid var(--line-2); box-shadow: var(--shadow-2); animation: pop .25s var(--ease); max-width: 340px; }
 .toast.ok { border-color: rgba(52, 211, 153, .45); color: #a9efd1; }
 .toast.err { border-color: rgba(251, 113, 133, .45); color: #ffa4b1; }
+.toast.warn { border-color: rgba(251, 191, 36, .5); color: #ffe0a3; }
 
 
 /* نمایش بزرگ عکس رخداد (مشترک) */

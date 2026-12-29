@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.25.0"
+APP_VERSION = "1.25.1"
 from plate_rules import check as check_plate
 import archive as archive_mod
 from vehicle_stats import VehicleStatsService
@@ -1951,6 +1951,22 @@ def barrier_ports():
     return {"ports": barrier_mgr.available_ports()}
 
 
+def _barrier_missing_message(bid: str):
+    """پیام دقیق وقتی راهبند پیدا نشد: ذخیره نشده یا اتصال راهبند خاموش است؟"""
+    try:
+        st = db.settings()
+        saved = sanitize_barriers(st.get("barriers_json") or "[]")
+    except Exception:
+        st, saved = {}, []
+    hit = next((b for b in saved if str(b.get("id")) == str(bid)), None)
+    if hit is None:
+        return 404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید"
+    if str(st.get("barrier_enabled", "0")) != "1":
+        return 409, (f"راهبند «{hit.get('name') or bid}» ذخیره شده ولی «اتصال راهبند فعال باشد» خاموش است — "
+                     "آن را روشن کنید و «ذخیره تنظیمات» را فشار دهید")
+    return 409, "راهبند ذخیره شده ولی هنوز شروع نشده — «ذخیره تنظیمات» را دوباره بزنید"
+
+
 @app.post("/api/barrier/{bid}/{action}")
 def barrier_manual(bid: str, action: str):
     """مدیریت و کنترل یک راهبند مشخص (v1.21.0):
@@ -1960,27 +1976,31 @@ def barrier_manual(bid: str, action: str):
         try:
             st = barrier_mgr.connect(bid)
         except KeyError:
-            raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+            _code, _msg = _barrier_missing_message(bid)
+            raise HTTPException(_code, _msg)
         return {"ok": bool(st.get("connected")), "barrier": st}
     if action == "disconnect":
         try:
             st = barrier_mgr.disconnect(bid)
         except KeyError:
-            raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+            _code, _msg = _barrier_missing_message(bid)
+            raise HTTPException(_code, _msg)
         return {"ok": True, "barrier": st}
     if action == "test":
         try:
             res = barrier_mgr.test(bid)
             st = barrier_mgr.status(bid)
         except KeyError:
-            raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+            _code, _msg = _barrier_missing_message(bid)
+            raise HTTPException(_code, _msg)
         return {"ok": bool(res.get("ok")), "test": res, "barrier": st}
     if action not in ("open", "close", "stop"):
         raise HTTPException(400, "عمل نامعتبر است")
     try:
         return {"ok": True, "barrier": barrier_mgr.manual(bid, action)}
     except KeyError:
-        raise HTTPException(404, "راهبند یافت نشد — ابتدا تنظیمات راهبند را ذخیره کنید")
+        _code, _msg = _barrier_missing_message(bid)
+        raise HTTPException(_code, _msg)
     except PermissionError as exc:
         raise HTTPException(409, str(exc))
     except ValueError:
