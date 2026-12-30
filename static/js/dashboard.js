@@ -1537,7 +1537,7 @@ function barrierRowHtml(b, i, saved) {
     </div>
     <div class="form-grid">
       <div><label>نام راهبند</label><input class="b-name" type="text" value="${esc(name)}"></div>
-      <div><label>پورت سریال (COM جدا برای هر راهبند)</label>
+      <div><label>پورت سریال (COM آردوینو)</label>
         <select class="b-port-sel">${barrierPortSelectHtml(curPort)}</select>
         <input class="b-port" type="text" dir="ltr" value="${manualSel ? esc(curPort) : ''}" placeholder="COM5"${manualSel ? '' : ' style="display:none"'}>
         <div class="hint">پورت‌های USB/Arduino این کامپیوتر خودکار شناسایی می‌شوند؛ برای تست بدون سخت‌افزار SIM را انتخاب کنید.</div></div>
