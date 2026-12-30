@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.26.1"
+APP_VERSION = "1.26.2"
 from plate_rules import check as check_plate
 import archive as archive_mod
 from vehicle_stats import VehicleStatsService
