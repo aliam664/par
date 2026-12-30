@@ -1,93 +1,120 @@
 /*
- * barrier-arduino.ino — رابط سریال کامپیوتر ↔ مرکز کنترل راهبند BETTA B101F
+ * barrier-arduino.ino — رابط سریال کامپیوتر ↔ مرکز کنترل راهبند (نسخهٔ ۲، دوکاناله)
+ * ===========================================================================
+ * این فریمور روی یک آردوینو Uno/Nano اجرا می‌شود و «پروتکل خطی» نرم‌افزار
+ * (barrier.py) را صحبت می‌کند. از نسخهٔ ۲ به بعد دو حالت را با هم پشتیبانی می‌کند:
+ *
+ *   ۱) دو راهبند روی یک آردوینو  (STEP_MODE = true)  ← حالت پیش‌فرض
+ *      کانال A → رلهٔ روی D12 (مثلاً بوم ورودی)
+ *      کانال B → رلهٔ روی D11 (مثلاً بوم خروجی)
+ *      هر کانال ماشین‌حالت پالس مستقل خودش را دارد؛ BUSY یکی، دیگری را قفل نمی‌کند.
+ *
+ *   ۲) یک راهبند روی هر آردوینو  (STEP_MODE = true، فقط از کانال A استفاده می‌شود)
+ *      همان سیم‌کشی قبلی: رله روی D12. نرم‌افزار در این حالت فرمان بدون پیشوند
+ *      می‌فرستد (OPEN/STEP/STATE) و همین فریمور آن را به کانال A می‌دهد؛ یعنی
+ *      دو آردوینو جدا (COM5 و COM6) هم بدون هیچ تغییری کار می‌کنند.
+ *
+ *   ۳) بردهای سه‌رله‌ای قدیمی (STEP_MODE = false) — تک‌کاناله: OPEN/CLOSE/STOP روی
+ *      D2/D3/D4. در این حالت کانال B وجود ندارد و فرمان B: با ERR پاسخ می‌گیرد.
+ *      (نیازی به این حالت ندارید؟ دست نزنید؛ پیش‌فرض همان حالت پله‌ای است.)
+ *
  * ---------------------------------------------------------------------------
- * این فریمور روی آردوینو Uno/Nano اجرا می‌شود و «پروتکل خطی» نرم‌افزار
- * (barrier.py) را صحبت می‌کند:
+ * پروتکل (ASCII، پایان خط \n، سرعت 115200)
+ *   PC → PING                    → PONG
+ *   PC → INFO                    → INFO FW=2.0.0 CH=2 STEP_MODE=1 TEST=1
+ *   PC → A:STEP 700              → A:OK      (پالس کانال A؛ BUSY اگر توالی قبلی تمام نشده)
+ *   PC → B:OPEN 700              → B:OK      (در حالت پله‌ای OPEN/CLOSE/STOP/STEP/LINK همه یک پالس‌اند)
+ *   PC → A:STATE                 → A:STATE <green> <red>
+ *   PC → A:TESTLOW 3000          → A:OK      (فقط LOW نگه‌داشتن، برای تشخیص نوع رله)
+ *   PC → A:TESTHIGH 3000         → A:OK      (فقط HIGH؛ یکی از این دو رله را می‌زند)
+ *   PC → A:TESTOFF               → A:OK      (لغو پالس/تست همان کانال)
+ *   فرمان بدون پیشوند (OPEN، STEP، STATE، …) = کانال A با پاسخ بدون پیشوند
+ *   (سازگاری کامل با نرم‌افزار نسخه‌های قبلی و با نصب دو آردوینوی جدا)
  *
- *   PC → "OPEN 700"   → رلهٔ OPEN به مدت ms روشن، پاسخ "OK"
- *   PC → "CLOSE 700"  → رلهٔ CLOSE به مدت ms روشن، پاسخ "OK"
- *   PC → "STOP 700"   → رلهٔ STOP به مدت ms روشن (کنتاکت NC باز = توقف)، پاسخ "OK"
- *   PC → "STEP 700"   → فقط در STEP_MODE: رلهٔ پله‌ای (D12) به مدت ms روشن، پاسخ "OK"
- *                       (هر پالس = یک مرحلهٔ باز←توقف←بسته؛ تعداد پالس را نرم‌افزار می‌شمارد)
- *   PC → "TESTLOW 3000"  → فقط در STEP_MODE: پایهٔ 12 دقیقاً ms میلی‌ثانیه LOW (۰ ولت)، بعد رها — برای تشخیص نوع رله
- *   PC → "TESTHIGH 3000" → فقط در STEP_MODE: پایهٔ 12 دقیقاً ms میلی‌ثانیه HIGH (۵ ولت)، بعد رها
- *   PC → "TESTOFF"       → فقط در STEP_MODE: فوراً پایهٔ 12 را رها کن (INPUT) و همهٔ پالس‌ها را قطع کن
- *   PC → "STATE"      → پاسخ "STATE <green> <red>"   (از ورودی‌های فلاشر)
- *   PC → "PING"       → پاسخ "PONG"
- *   PC → "INFO"       → پاسخ "INFO FW=<نسخه> STEP_MODE=<0/1> TEST=<0/1>" (برای برنامهٔ تشخیص)
- *   پاسخ "BUSY" یعنی پالس/تست قبلی هنوز در جریان است؛ کامپیوتر باید چند لحظه صبر و دوباره تلاش کند.
+ * ---------------------------------------------------------------------------
+ * چرا هر پالس دو مرحله دارد؟ (تست خودکار نوع رله)
+ *   ماژول‌های رله یا «اکتیو-لو» هستند (IN=LOW روشن) یا «اکتیو-های» (IN=HIGH روشن).
+ *   فریمور در هر پالس اول پایه را LOW و بعد از ۳۰۰ms برای همان مدت HIGH می‌کند؛
+ *   دقیقاً یکی از آن دو رله را می‌زند و دیگری خاموش می‌ماند. پس سیم‌کشی/تنظیم
+ *   اضافه لازم نیست. بین دو مرحله پایه «رها» (INPUT) می‌شود تا ماژول خاموش بماند.
+ *   ⚠️ به همین دلیل هر پالس به‌طور کامل ۲×Pulse + ۳۰۰ms طول می‌کشد و نرم‌افزار
+ *      این زمان را در فاصلهٔ دو پالس حساب می‌کند.
  *
- * سیم‌کشی (همهٔ خروجی‌ها کنتاکت خشک‌اند؛ به ترمینال‌های برد هیچ ولتاژی ندهید):
- *   رلهٔ OPEN : COM ← GND برد بین ← NO
- *   رلهٔ CLOSE: COM ← GND برد بین ← NO
- *   رلهٔ STOP : COM ← GND برد بین ← NC   (در حالت عادی جامپر STOP–GND را وصل نگه می‌دارد؛
- *                                           با فرمان STOP، کنتاکت باز شده و بوم می‌ایستد)
+ * ---------------------------------------------------------------------------
+ * سیم‌کشی دو راهبند روی یک آردوینو (خلاصه؛ کامل در «راهنمای-اتصال-راهبند.md»)
+ *   ماژول رلهٔ ۱ (کانال A): VCC→5V ، GND→GND ، IN→D12
+ *   ماژول رلهٔ ۲ (کانال B): VCC→5V ، GND→GND ، IN→D11
+ *   کنتاکت رلهٔ ۱: COM → GND برد بوم ورودی   |  NO → PUSH برد بوم ورودی
+ *   کنتاکت رلهٔ ۲: COM → GND برد بوم خروجی  |  NO → PUSH برد بوم خروجی
+ *   (NC هیچ‌جا وصل نمی‌شود؛ NC در حالت عادی بسته است و بوم فکر می‌کند دکمه فشرده است.)
+ *   بازخورد فلاشر (اختیاری): سبز/قرمز بوم ورودی → D5/D6 ، بوم خروجی → D7/D8
+ *   از طریق ماژول اپتوکوپلر ورودی ۲۲۰ ولت — هرگز مستقیم!
  *
- * ── حالت پله‌ای (STEP_MODE=true) — بردهای تک‌شستی با یک کنتاکت START ──────────────
- * بعضی بردهای راهبند فقط یک ورودی شستی دارند: هر اتصال لحظه‌ای به آن، یک مرحله
- * جلو می‌رود (باز ← توقف ← بسته ← توقف …). در این حالت فقط یک رله لازم است:
- *   رلهٔ STEP : IN ← پایهٔ 12 آردوینو (D12)   |   برگشت سیگنال ← پایهٔ 13 (D13)
- *               GND تغذیهٔ ماژول ← پایهٔ GND آردوینو | VCC ماژول ← 5V
- *               COM ← ترمینال START برد      |   NO  ← ترمینال COM برد
- * (نام ترمینال‌های برد را از دفترچهٔ همان برد بگیرید؛ روی بعضی بردها START/COM است.)
+ *   ⚠️ بین GND آردوینو و GND برد راهبند هیچ اتصالی ندهید: رله کنتاکت خشک است و
+ *      ایزوله بودنش عمدی است. به ترمینال‌های برد (PUSH/OPEN/GND) ولتاژ ندهید.
+ *   ⚠️ GND تغذیهٔ ماژول‌های رله روی پایهٔ GND آردوینو بماند (نه D13). جامپر دستی
+ *      قدیمی D12–D13 را بردارید. برای دو رله، تغذیهٔ ۵V جداگانه (۵V/۱A) بهتر است.
  *
- * «وصل‌شدن ۱۲ و ۱۳» در کد: پایهٔ 13 در setup خروجی LOW می‌شود (سرِ برگشت ورودی رله).
- * هنگام فرمان STEP، پایهٔ 12 برای مدت پالس به LOW می‌رود؛ یعنی از طریق ورودی ماژول رله،
- * D12 به D13 وصل شده است — دقیقاً مثل جامپر دستی قبلی، ولی نرم‌افزاری و زمان‌دار.
- * تست خودکار هر دو حالت (LOW سپس HIGH): چون معلوم نیست ماژول اکتیو‌لو است یا اکتیو‌-های،
- * فریمور در هر فرمان STEP اول پایهٔ 12 را LOW و بعد با فاصله HIGH می‌کند؛ دقیقاً یکی از
- * آن دو رله را می‌زند و دیگری رله را خاموش نگه می‌دارد، پس در هر کلیک فقط یک پالس واقعی
- * به راهبند می‌رسد. (برای تست دستی هم لازم نیست سیم IN را به GND/5V بزنی.)
- * نرم‌افزار در حالت step فرمان "STEP <ms>" می‌فرستد و تعداد پالس لازم (۱ یا ۲) را
- * خودش حساب می‌کند؛ برای سازگاری، OPEN/CLOSE/STOP/LINK هم در این حالت همان کار را می‌کنند.
- * ⚠️ سیم GND تغذیهٔ ماژول رله روی پایهٔ GND آردوینو بماند (نه D13) تا جریان بوبین رله
- *    از پایهٔ 13 رد نشود. جامپر دستی بین D12 و D13 را هم بردارید.
- *   ورودی GREEN (پین 5): خروجی ماژول ایزولهٔ خواندن کنتاکت فلاشر سبز برد
- *   ورودی RED   (پین 6): خروجی ماژول ایزولهٔ خواندن کنتاکت فلاشر قرمز برد
- *
- * ⚠️ کنتاکت‌های فلاشر برد (GREEN/COM/RED) به لامپ ۲۲۰ ولت وصل‌اند و روی آن‌ها
- *    ولتاژ برق شهر است. هرگز آن‌ها را مستقیم به آردوینو وصل نکنید؛ فقط از
- *    ماژول ورودی ایزولهٔ ۲۲۰ ولت (اپتوکوپلر AC) استفاده کنید که خروجی‌اش
- *    سطح منطقی ۵ ولت بدهد. راهنمای کامل: «راهنمای-اتصال-راهبند.md»
- *
- * رفتار ایمن در روشن‌شدن: پین‌ها در همان ابتدای setup به حالت امن می‌روند:
- *   OPEN/CLOSE خاموش، STOP خاموش (= کنتاکت NC بسته = جامپر وصل = حرکت مجاز).
- *   یعنی اگر آردوینو ریست شود یا USB قطع شود، راهبند مثل حالت دستی کار می‌کند
- *   و نرم‌افزار فقط فرمان خودکارش را از دست می‌دهد.
+ * رفتار ایمن در روشن‌شدن: همهٔ پایه‌ها در همان ابتدای setup به «رها/خاموش» می‌روند،
+ * یعنی اگر آردوینو ری‌ست شود یا USB قطع شود هیچ بومی فرمان نمی‌گیرد و کلید/ریموت
+ * دستی هر بوم مثل قبل کار می‌کند.
  *
  * سرعت سریال: 115200 (در تنظیمات سامانه هم همین را بگذارید).
  */
 
-// ── پین‌ها (قابل تغییر) ────────────────────────────────────────────────────
-const uint8_t PIN_OPEN  = 2;   // رلهٔ فرمان بازشو
-const uint8_t PIN_CLOSE = 3;   // رلهٔ فرمان بسته‌شو
-const uint8_t PIN_STOP  = 4;   // رلهٔ توقف (کنتاکت NC آن بین STOP و GND برد)
-const uint8_t PIN_GREEN = 5;   // ورودی: فلاشر سبز = بوم کاملاً باز (LOW یعنی کنتاکت بسته)
-const uint8_t PIN_RED   = 6;   // ورودی: فلاشر قرمز = بسته/در حرکت (LOW یعنی کنتاکت بسته)
-
-// حالت پله‌ای (تک‌شستی): برای بردهایی که فقط یک کنتاکت START دارند و هر پالس یک
-// مرحله (باز ← توقف ← بسته) جلو می‌رود. true کنید و رله را روی PIN_STEP ببندید.
-const bool    STEP_MODE = true;   // در این بسته از اول روشن است — فقط Upload کنید
-const uint8_t PIN_STEP  = 12;  // سیگنال IN ماژول رلهٔ پله‌ای؛ هنگام پالس به PIN_STEP_RETURN وصل می‌شود
-const uint8_t PIN_STEP_RETURN = 13;  // سرِ دوم اتصال: در setup خروجی LOW (برگشت ورودی رله)
-
-// ماژول‌های رلهٔ رایج «اکتیو-لو» هستند: LOW = رله روشن. اگر ماژول شما اکتیو-های است،
-// این را false کنید (سیم‌کشی و منطق نرم‌افزار عوض نمی‌شود).
-const bool RELAY_ACTIVE_LOW = true;
-
-const char* const FW_VERSION = "2.3.0";   // نسخهٔ فریمور — برنامهٔ کامپیوتر با فرمان INFO می‌خواندش
+// ── پیکربندی ────────────────────────────────────────────────────────────────
+const char* const FW_VERSION = "2.0.0";
 const unsigned long BAUD = 115200;
 const unsigned long DEFAULT_PULSE_MS = 700;
 const unsigned long MAX_PULSE_MS = 5000;
 
-// ── وضعیت پالس‌ها ──────────────────────────────────────────────────────────
+// حالت پله‌ای (تک‌شستی): بردهایی که یک کنتاکت START/PUSH دارند و هر پالس یک مرحله
+// (باز ← توقف ← بسته) جلو می‌رود. برای دو راهبند روی یک آردوینو همین را روشن بگذارید.
+const bool STEP_MODE = true;
+
+// ماژول‌های رلهٔ رایج «اکتیو-لو» هستند؛ در حالت پله‌ای فریمور خودش هر دو نوع را
+// امتحان می‌کند، پس این مقدار فقط در حالت سه‌رله‌ای (STEP_MODE=false) استفاده می‌شود.
+const bool RELAY_ACTIVE_LOW = true;
+
+// حالت سه‌رله‌ای قدیمی (STEP_MODE=false)
+const uint8_t PIN_OPEN  = 2;
+const uint8_t PIN_CLOSE = 3;
+const uint8_t PIN_STOP  = 4;
+
+// رلهٔ پله‌ای هر کانال
+const uint8_t PIN_STEP_A = 12;   // کانال A (بوم ورودی)
+const uint8_t PIN_STEP_B = 11;   // کانال B (بوم خروجی) — فقط STEP_MODE
+const uint8_t PIN_STEP_RETURN = 13;  // سرِ برگشت: در setup خروجی LOW (سازگاری با سیم‌کشی تک‌کانالهٔ قبلی)
+
+// ورودی‌های بازخورد فلاشر (LOW یعنی کنتاکت بسته = چراغ روشن)
+const uint8_t PIN_GREEN_A = 5;
+const uint8_t PIN_RED_A   = 6;
+const uint8_t PIN_GREEN_B = 7;
+const uint8_t PIN_RED_B   = 8;
+
+// ── ماشین حالت هر کانال ─────────────────────────────────────────────────────
+struct StepChan {
+  uint8_t pin;              // پایهٔ IN ماژول رله
+  uint8_t greenPin;
+  uint8_t redPin;
+  uint8_t autoStage;        // 0 بیکار، 1 پالس LOW، 2 فاصله، 3 پالس HIGH
+  unsigned long autoUntil;
+  unsigned long pulseMs;
+  uint8_t testStage;        // 0 بیکار، 1 پالس تست
+  unsigned long testUntil;
+  uint8_t testLevel;
+};
+
+StepChan chanA = {PIN_STEP_A, PIN_GREEN_A, PIN_RED_A, 0, 0, DEFAULT_PULSE_MS, 0, 0, LOW};
+StepChan chanB = {PIN_STEP_B, PIN_GREEN_B, PIN_RED_B, 0, 0, DEFAULT_PULSE_MS, 0, 0, LOW};
+
+// ── حالت سه‌رله‌ای (فقط STEP_MODE=false) ─────────────────────────────────────
 struct Pulse {
   uint8_t pin;
   bool active;
   unsigned long until;
 };
 Pulse pulses[3] = {{PIN_OPEN, false, 0}, {PIN_CLOSE, false, 0}, {PIN_STOP, false, 0}};
-Pulse stepPulse = {PIN_STEP, false, 0};   // در حالت STEP_MODE همهٔ فرمان‌ها این رله را پالس می‌دهند
 
 void relayWrite(uint8_t pin, bool on) {
   digitalWrite(pin, (on == RELAY_ACTIVE_LOW) ? LOW : HIGH);
@@ -99,65 +126,6 @@ void startPulse(Pulse &p, unsigned long ms) {
   p.until = millis() + ms;
 }
 
-// ── فرمان‌های تشخیص دستی (برای فایل diagnose-relay.py) ──────────────────────────
-// پایهٔ 12 را برای مدت مشخص فقط LOW یا فقط HIGH نگه می‌دارد تا معلوم شود ماژول با
-// کدام روشن می‌شود (کاربر چراغ/صدای رله را می‌بیند/می‌شنود). بعد از پالس: رها (INPUT).
-uint8_t testStage = 0;                 // 0 بیکار، 1 در حال پالس تست
-unsigned long testUntil = 0;
-uint8_t autoStage = 0;                 // وضعیت توالی خودکار (این‌جا تعریف شده تا تست و خودکار همدیگر را ببینند)
-
-void releaseStepPin() { pinMode(PIN_STEP, INPUT); }   // آزاد: بایاس خود ماژول رله را خاموش نگه می‌دارد
-
-bool startTestPulse(uint8_t level, unsigned long ms) {
-  if (testStage != 0 || autoStage != 0) return false;   // تست/توالی قبلی تمام نشده؛ رد می‌شود (پاسخ BUSY)
-  pinMode(PIN_STEP, OUTPUT);
-  digitalWrite(PIN_STEP, level);       // LOW = مثل IN به GND/13 ، HIGH = مثل IN به 5V
-  testStage = 1;
-  testUntil = millis() + ms;
-  return true;
-}
-
-void updateTestPulse() {
-  if (testStage != 0 && (long)(millis() - testUntil) >= 0) {
-    releaseStepPin();
-    testStage = 0;
-  }
-}
-
-// ── تست خودکار دو حالت برای رلهٔ پله‌ای (بدون نیاز به تست دستی سیم) ──────────────
-// SL1: LOW (اکتیو‌لو) → رها (INPUT) → SL2: HIGH (اکتیو‌-های) → رها. فقط یکی تق می‌زند.
-unsigned long autoUntil = 0;           // autoStage بالا تعریف شده؛ 0 بیکار، 1 پالس LOW، 2 فاصله، 3 پالس HIGH
-unsigned long autoPulseMs = DEFAULT_PULSE_MS;
-
-bool startAutoPulse(unsigned long ms) {
-  if (autoStage != 0 || testStage != 0) return false;   // توالی/تست قبلی تمام نشده؛ پالس تکراری نگیر (پاسخ BUSY)
-  autoPulseMs = ms;
-  pinMode(PIN_STEP, OUTPUT);
-  digitalWrite(PIN_STEP, LOW);         // تلاش اول: مثل وصل‌کردن IN به GND/D13 (اکتیو‌لو)
-  autoStage = 1;
-  autoUntil = millis() + autoPulseMs;
-  return true;
-}
-
-void updateAutoPulse() {
-  if (autoStage == 0) return;
-  unsigned long now = millis();
-  if ((long)(now - autoUntil) < 0) return;
-  if (autoStage == 1) {
-    pinMode(PIN_STEP, INPUT);          // رها: بایاس خود ماژول رله را خاموش نگه می‌دارد
-    autoStage = 2;
-    autoUntil = now + 300;
-  } else if (autoStage == 2) {
-    pinMode(PIN_STEP, OUTPUT);
-    digitalWrite(PIN_STEP, HIGH);      // تلاش دوم: مثل وصل‌کردن IN به 5V (اکتیو‌-های)
-    autoStage = 3;
-    autoUntil = now + autoPulseMs;
-  } else {
-    pinMode(PIN_STEP, INPUT);          // پایان: آزاد و بدون فرمان
-    autoStage = 0;
-  }
-}
-
 void updateOne(Pulse &p) {
   if (p.active && (long)(millis() - p.until) >= 0) {
     relayWrite(p.pin, false);
@@ -165,15 +133,62 @@ void updateOne(Pulse &p) {
   }
 }
 
-void updatePulses() {
-  for (Pulse &p : pulses) updateOne(p);
-  if (STEP_MODE) {
-    updateOne(stepPulse);
-    updateAutoPulse();
-    updateTestPulse();
+// ── پالس کانال (حالت پله‌ای) ────────────────────────────────────────────────
+void releaseStep(StepChan &c) { pinMode(c.pin, INPUT); }   // رها: هر دو نوع ماژول خاموش می‌مانند
+
+bool startAuto(StepChan &c, unsigned long ms) {
+  if (c.autoStage != 0 || c.testStage != 0) return false;    // توالی قبلی تمام نشده → BUSY
+  c.pulseMs = ms;
+  pinMode(c.pin, OUTPUT);
+  digitalWrite(c.pin, LOW);                                  // مرحلهٔ ۱: مثل IN به GND (اکتیو-لو)
+  c.autoStage = 1;
+  c.autoUntil = millis() + c.pulseMs;
+  return true;
+}
+
+void updateAuto(StepChan &c) {
+  if (c.autoStage == 0) return;
+  unsigned long now = millis();
+  if ((long)(now - c.autoUntil) < 0) return;
+  if (c.autoStage == 1) {
+    releaseStep(c);
+    c.autoStage = 2;
+    c.autoUntil = now + 300;                                 // فاصلهٔ کوتاه بین دو تلاش
+  } else if (c.autoStage == 2) {
+    pinMode(c.pin, OUTPUT);
+    digitalWrite(c.pin, HIGH);                               // مرحلهٔ ۲: مثل IN به 5V (اکتیو-های)
+    c.autoStage = 3;
+    c.autoUntil = now + c.pulseMs;
+  } else {
+    releaseStep(c);                                          // پایان: رها و بدون فرمان
+    c.autoStage = 0;
   }
 }
 
+bool startTestPulse(StepChan &c, uint8_t level, unsigned long ms) {
+  if (c.autoStage != 0 || c.testStage != 0) return false;
+  pinMode(c.pin, OUTPUT);
+  digitalWrite(c.pin, level);
+  c.testLevel = level;
+  c.testStage = 1;
+  c.testUntil = millis() + ms;
+  return true;
+}
+
+void updateTestPulse(StepChan &c) {
+  if (c.testStage != 0 && (long)(millis() - c.testUntil) >= 0) {
+    releaseStep(c);
+    c.testStage = 0;
+  }
+}
+
+void cancelChannel(StepChan &c) {
+  c.autoStage = 0;
+  c.testStage = 0;
+  releaseStep(c);
+}
+
+// ── کمکی‌ها ─────────────────────────────────────────────────────────────────
 unsigned long parseMs(const String &arg) {
   if (arg.length() == 0) return DEFAULT_PULSE_MS;
   long v = arg.toInt();
@@ -182,82 +197,145 @@ unsigned long parseMs(const String &arg) {
   return (unsigned long)v;
 }
 
+StepChan &chanFor(uint8_t idx) { return (idx == 1) ? chanB : chanA; }
+
+uint8_t greenPinFor(uint8_t idx) { return (STEP_MODE && idx == 1) ? PIN_GREEN_B : PIN_GREEN_A; }
+uint8_t redPinFor(uint8_t idx)   { return (STEP_MODE && idx == 1) ? PIN_RED_B   : PIN_RED_A; }
+
+uint8_t channelCount() { return STEP_MODE ? 2 : 1; }
+
+void reply(const String &prefix, const String &text) {
+  Serial.print(prefix);
+  Serial.println(text);
+}
+
+void printState(const String &prefix, uint8_t idx) {
+  int green = (digitalRead(greenPinFor(idx)) == LOW) ? 1 : 0;
+  int red   = (digitalRead(redPinFor(idx)) == LOW) ? 1 : 0;
+  Serial.print(prefix);
+  Serial.print("STATE ");
+  Serial.print(green);
+  Serial.print(" ");
+  Serial.println(red);
+}
+
+void printInfo() {
+  // برنامهٔ کامپیوتر از همین خط می‌فهمد فریمور دوکاناله است یا نه (CH=2)
+  Serial.print("INFO FW=");
+  Serial.print(FW_VERSION);
+  Serial.print(" CH=");
+  Serial.print(channelCount());
+  Serial.print(" STEP_MODE=");
+  Serial.print(STEP_MODE ? 1 : 0);
+  Serial.print(" TEST=");
+  Serial.print(STEP_MODE ? 1 : 0);
+  Serial.print(" PULSE=");
+  Serial.println(DEFAULT_PULSE_MS);
+}
+
+// ── پردازش دستور ────────────────────────────────────────────────────────────
 void handleLine(String line) {
   line.trim();
   if (line.length() == 0) return;
   line.toUpperCase();
+
+  // پیشوند کانال: «A:OPEN 700» یا «B:STATE» — بدون پیشوند یعنی کانال A
+  String prefix = "";
+  uint8_t idx = 0;
+  if (line.length() >= 2 && line.charAt(1) == ':') {
+    char head = line.charAt(0);
+    if (head == 'A' || head == 'B') {
+      idx = (head == 'B') ? 1 : 0;
+      prefix = String(head) + ":";
+      line = line.substring(2);
+      line.trim();
+      if (line.length() == 0) { reply(prefix, "ERR"); return; }
+    }
+  }
+
   int sp = line.indexOf(' ');
   String cmd = (sp < 0) ? line : line.substring(0, sp);
   String arg = (sp < 0) ? String("") : line.substring(sp + 1);
 
-  if (cmd == "PING") {
-    Serial.println("PONG");
-  } else if (cmd == "INFO") {
-    // اطلاعات فریمور برای برنامهٔ تشخیص: نسخه + روشن/خاموش بودن STEP_MODE و پشتیبانی تست
-    Serial.print("INFO FW=");
-    Serial.print(FW_VERSION);
-    Serial.print(" STEP_MODE=");
-    Serial.print(STEP_MODE ? 1 : 0);
-    Serial.print(" TEST=");
-    Serial.print(STEP_MODE ? 1 : 0);
-    Serial.println();
-  } else if (STEP_MODE && (cmd == "STEP" || cmd == "OPEN" || cmd == "CLOSE" || cmd == "STOP" || cmd == "LINK")) {
-    // همین‌جا «وصل‌شدن ۱۲ به ۱۳» اتفاق می‌افتد: D12 پالس می‌خورد و چون D13 ثابت LOW است،
-    // ورودی رله بین D12 و D13 وصل می‌شود. تست خودکار هر دو حالت (LOW سپس HIGH) یعنی
-    // با هر نوع ماژول رله‌ای خودکار کار می‌کند، بدون تست دستی سیم و بدون تنظیم اکتیو.
-    Serial.println(startAutoPulse(parseMs(arg)) ? "OK" : "BUSY");   // BUSY = توالی قبلی تمام نشده
-  } else if (STEP_MODE && cmd == "TESTLOW") {
-    // تشخیص نوع رله: ۱۲ فقط LOW (مثل وصل‌کردن دستی IN به GND/13) به مدت arg میلی‌ثانیه
-    Serial.println(startTestPulse(LOW, parseMs(arg)) ? "OK" : "BUSY");
-  } else if (STEP_MODE && cmd == "TESTHIGH") {
-    // تشخیص نوع رله: ۱۲ فقط HIGH (مثل وصل‌کردن دستی IN به 5V) به مدت arg میلی‌ثانیه
-    Serial.println(startTestPulse(HIGH, parseMs(arg)) ? "OK" : "BUSY");
-  } else if (STEP_MODE && cmd == "TESTOFF") {
-    autoStage = 0;      // هر توالی در حال اجرا را قطع و پایه را آزاد کن
-    testStage = 0;
-    releaseStepPin();
-    Serial.println("OK");
-  } else if (cmd == "OPEN") {
+  if (cmd == "PING") { Serial.println("PONG"); return; }
+  if (cmd == "INFO") { printInfo(); return; }
+
+  // در حالت تک‌کاناله (سه‌رله‌ای) کانال B وجود ندارد
+  if (idx == 1 && !STEP_MODE) { reply(prefix, "ERR"); return; }
+
+  if (STEP_MODE) {
+    StepChan &c = chanFor(idx);
+    if (cmd == "STEP" || cmd == "OPEN" || cmd == "CLOSE" || cmd == "STOP" || cmd == "LINK") {
+      reply(prefix, startAuto(c, parseMs(arg)) ? "OK" : "BUSY");
+    } else if (cmd == "TESTLOW") {
+      reply(prefix, startTestPulse(c, LOW, parseMs(arg)) ? "OK" : "BUSY");
+    } else if (cmd == "TESTHIGH") {
+      reply(prefix, startTestPulse(c, HIGH, parseMs(arg)) ? "OK" : "BUSY");
+    } else if (cmd == "TESTOFF") {
+      cancelChannel(c);
+      reply(prefix, "OK");
+    } else if (cmd == "STATE") {
+      printState(prefix, idx);
+    } else {
+      reply(prefix, "ERR");
+    }
+    return;
+  }
+
+  // حالت سه‌رله‌ای قدیمی (تک‌کاناله)
+  if (cmd == "OPEN") {
     startPulse(pulses[0], parseMs(arg));
-    Serial.println("OK");
+    reply(prefix, "OK");
   } else if (cmd == "CLOSE") {
     startPulse(pulses[1], parseMs(arg));
-    Serial.println("OK");
+    reply(prefix, "OK");
   } else if (cmd == "STOP") {
     startPulse(pulses[2], parseMs(arg));
-    Serial.println("OK");
+    reply(prefix, "OK");
   } else if (cmd == "STATE") {
-    int green = (digitalRead(PIN_GREEN) == LOW) ? 1 : 0;
-    int red = (digitalRead(PIN_RED) == LOW) ? 1 : 0;
-    Serial.print("STATE ");
-    Serial.print(green);
-    Serial.print(" ");
-    Serial.println(red);
+    printState(prefix, 0);
+  } else if (cmd == "TESTOFF") {
+    reply(prefix, "OK");
   } else {
-    Serial.println("ERR");
+    reply(prefix, "ERR");
   }
 }
 
+// ── setup / loop ────────────────────────────────────────────────────────────
 void setup() {
-  // اول از همه پین‌ها را به حالت امن ببر (قبل از Serial که ممکن است طول بکشد)
+  // اول پین‌ها را به حالت امن ببر (قبل از Serial)
   pinMode(PIN_OPEN, OUTPUT);
   pinMode(PIN_CLOSE, OUTPUT);
   pinMode(PIN_STOP, OUTPUT);
-  if (STEP_MODE) {
-    pinMode(PIN_STEP_RETURN, OUTPUT);
-    digitalWrite(PIN_STEP_RETURN, LOW);   // پایهٔ 13 = سرِ برگشت؛ وصل‌شدن 12 به 13 از همین‌جا آماده است
-    pinMode(PIN_STEP, INPUT);   // آزاد: بایاس خود ماژول رله را خاموش نگه می‌دارد (هر دو نوع ماژول)
-  }
   relayWrite(PIN_OPEN, false);
   relayWrite(PIN_CLOSE, false);
-  relayWrite(PIN_STOP, false);   // کنتاکت NC بسته = جامپر STOP–GND وصل (حرکت مجاز)
-  pinMode(PIN_GREEN, INPUT_PULLUP);
-  pinMode(PIN_RED, INPUT_PULLUP);
+  relayWrite(PIN_STOP, false);      // NC بسته = جامپر STOP–GND وصل (حرکت مجاز)
+
+  pinMode(PIN_GREEN_A, INPUT_PULLUP);
+  pinMode(PIN_RED_A, INPUT_PULLUP);
+
+  if (STEP_MODE) {
+    pinMode(PIN_STEP_RETURN, OUTPUT);
+    digitalWrite(PIN_STEP_RETURN, LOW);   // سازگاری با سیم‌کشی تک‌کانالهٔ قدیمی (D12↔D13)
+    releaseStep(chanA);
+    releaseStep(chanB);
+    pinMode(PIN_GREEN_B, INPUT_PULLUP);
+    pinMode(PIN_RED_B, INPUT_PULLUP);
+  }
+
   Serial.begin(BAUD);
 }
 
 void loop() {
-  updatePulses();
+  if (STEP_MODE) {
+    updateAuto(chanA);
+    updateAuto(chanB);
+    updateTestPulse(chanA);
+    updateTestPulse(chanB);
+  } else {
+    for (Pulse &p : pulses) updateOne(p);
+  }
+
   while (Serial.available() > 0) {
     String line = Serial.readStringUntil('\n');
     handleLine(line);

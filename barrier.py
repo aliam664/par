@@ -22,6 +22,15 @@ barrier.py — اتصال راهبند و بازشدن خودکار بر اسا�
   PC → OPEN [ms] | CLOSE [ms] | STOP [ms]   →  پاسخ: OK
   PC → STATE                                  →  پاسخ: STATE <green 0/1> <red 0/1>
   PC → PING                                   →  پاسخ: PONG
+  PC → INFO                                   →  پاسخ: INFO FW=2.0.0 CH=2 STEP_MODE=1 TEST=1
+
+دو کانال روی یک آردوینو (v1.26.0): فریمور نسخهٔ ۲ هر آردوینو را به دو کانال A و B تقسیم
+می‌کند (دو رله، دو بوم). هر راهبند در تنظیمات یک «کانال» می‌گیرد و فرمان‌هایش با پیشوند
+فرستاده می‌شود:
+  PC → A:OPEN 700 | B:STEP 700  →  پاسخ: A:OK / B:BUSY
+  PC → A:STATE                  →  پاسخ: A:STATE <green> <red>
+دو راهبندی که یک پورت COM مشترک دارند از یک اتصال فیزیکی استفاده می‌کنند (هاب پورت).
+راهبندی که کانال خالی دارد مثل قبل تک‌کاناله است و می‌تواند آردوینو جداگانهٔ خودش را داشته باشد.
 فریمور آمادهٔ آردوینو: barrier-arduino/barrier-arduino.ino — راهنمای سیم‌کشی:
 راهنمای-اتصال-راهبند.md
 """
@@ -62,6 +71,21 @@ def normalize_port(port) -> str:
     if m:
         return f"COM{m.group(1)}"
     return p
+
+
+_CHANNELS = ("A", "B")
+
+
+def normalize_channel(value) -> str:
+    """کانال راهبند: «A» / «B» برای دو بوم روی یک آردوینو، رشتهٔ خالی = تک‌کاناله."""
+    ch = str(value or "").strip().upper()
+    if not ch:
+        return ""
+    if ch in ("1", "A"):
+        return "A"
+    if ch in ("2", "B"):
+        return "B"
+    raise ValueError("کانال راهبند باید A یا B باشد (برای آردوینو مشترک) یا خالی بماند")
 
 
 # --------------------------------------------------------------------------- #
@@ -126,7 +150,7 @@ def sanitize_barriers(raw) -> list[dict]:
         raise ValueError(f"حداکثر {_MAX_BARRIERS} راهبند می‌توان تعریف کرد")
     out: list[dict] = []
     seen: set[str] = set()
-    seen_ports: set[str] = set()
+    port_channels: dict[str, list[str]] = {}
     for i, b in enumerate(data):
         if not isinstance(b, dict):
             raise ValueError("مشخصات یکی از راهبندها معتبر نیست")
@@ -139,10 +163,8 @@ def sanitize_barriers(raw) -> list[dict]:
         port = normalize_port(b.get("port") or "")[:32]
         if not port:
             raise ValueError(f"پورت «{name}» خالی است — COMx یا SIM بنویسید")
-        if port.upper() != "SIM":
-            if port in seen_ports:
-                raise ValueError(f"پورت {port} برای دو راهبند تکراری است — برای هر راهبند یک پورت COM جدا بگذارید")
-            seen_ports.add(port)
+        channel = normalize_channel(b.get("channel", b.get("ch", "")))
+        port_channels.setdefault(port, []).append(channel)
         try:
             baud = int(b.get("baud") or 115200)
         except (TypeError, ValueError):
@@ -179,10 +201,23 @@ def sanitize_barriers(raw) -> list[dict]:
             # A damaged setting must never broaden access.  Falling back to the
             # same safe policy as an old configuration keeps the barrier usable.
             auto_open_statuses = [1]
-        out.append({"id": bid, "name": name, "port": port, "baud": baud,
+        out.append({"id": bid, "name": name, "port": port, "channel": channel, "baud": baud,
                     "cameras": cams, "feedback": bool(feedback), "armed": bool(armed),
                     "step": bool(step), "open_direction": open_direction,
                     "auto_open_statuses": auto_open_statuses})
+    # v1.26.0 — یک پورت COM می‌تواند دو راهبند داشته باشد، ولی فقط با کانال‌های A و B
+    # (هاب پورت مشترک). ترکیب «بدون کانال + کانال» یا دو کانال یکسان، پورت را قفل می‌کند.
+    for port, chans in port_channels.items():
+        if len(chans) < 2:
+            continue
+        if port.upper() == "SIM" and "" in chans:
+            continue
+        if "" in chans:
+            raise ValueError(
+                f"پورت {port} برای دو راهبند استفاده شده — یا برای هر راهبند یک آردوینو/پورت جدا بگذارید، "
+                "یا برای آردوینوی مشترک در هر دو ردیف کانال A و B را انتخاب کنید")
+        if len(set(chans)) != len(chans):
+            raise ValueError(f"دو راهبند روی پورت {port} کانال یکسان دارند — یکی را A و دیگری را B کنید")
     return out
 
 
@@ -196,8 +231,21 @@ def _int_setting(st: dict, key: str, default: int, lo: int, hi: int) -> int:
 # --------------------------------------------------------------------------- #
 # انتقال‌ها (فقط از داخل ترد کنترلر صدا زده می‌شوند)                          #
 # --------------------------------------------------------------------------- #
+def _strip_channel(rep, channel: str) -> str:
+    """پیشوند کانال را از پاسخ برمی‌دارد: «A:OK» → «OK» (برای فریمور تک‌کاناله هم کار می‌کند)."""
+    text = str(rep or "").strip()
+    if channel and text[:len(channel) + 1].upper() == f"{channel}:".upper():
+        return text[len(channel) + 1:].strip()
+    return text
+
+
 class _SerialTransport:
-    """رابط سریال به ماژول رله/آردوینو — پروتکل خطی بالا."""
+    """رابط سریال به ماژول رله/آردوینو — پروتکل خطی بالا.
+
+    v1.26.0: اگر `channel` داده شود، فرمان‌ها با پیشوند کانال (A:/B:) فرستاده می‌شوند و
+    پاسخ هم با همان پیشوند برمی‌گردد؛ این کلاس خودش یک پورت فیزیکی را باز می‌کند، پس
+    برای اشتراک پورت از `_SerialBus` استفاده می‌شود.
+    """
 
     SETTLE_S = 2.0   # آردوینو با باز شدن پورت ری‌ست می‌شود؛ باید بوت شود
 
@@ -207,6 +255,8 @@ class _SerialTransport:
         self._ser = None
         self.last_error = ""
         self.last_ok = 0.0
+        self.channels_supported = 1      # از فرمان INFO خوانده می‌شود (۱ = تک‌کاناله)
+        self.firmware = ""
 
     @property
     def connected(self) -> bool:
@@ -249,6 +299,9 @@ class _SerialTransport:
                                "barrier-arduino.ino روی آردوینو نصب نیست یا سرعت ارتباط ۱۱۵۲۰۰ نیست")
             self._drop()
             return False
+        info = self.info()
+        self.firmware = str(info.get("fw") or "")
+        self.channels_supported = max(1, int(info.get("ch") or 1))
         self.last_error = ""
         return True
 
@@ -262,12 +315,13 @@ class _SerialTransport:
             time.sleep(0.3)
         return False
 
-    def _cmd(self, line: str, timeout: float = 1.2, tries: int = 2) -> Optional[str]:
+    def _cmd(self, line: str, timeout: float = 1.2, tries: int = 2, channel: str = "") -> Optional[str]:
         for attempt in range(max(1, tries)):
             if self._ser is None:
                 return None    # v1.21.0: اتصال فقط از حلقهٔ اصلی/دکمهٔ اتصال — نه پنهانی وسط فرمان
             try:
-                self._ser.write((line + "\n").encode("ascii", "ignore"))
+                wire = f"{channel}:{line}" if channel else line
+                self._ser.write((wire + "\n").encode("ascii", "ignore"))
                 self._ser.flush()
                 buf = b""
                 end = time.time() + timeout
@@ -302,26 +356,26 @@ class _SerialTransport:
     def disconnect(self) -> None:
         self._drop()
 
-    def pulse(self, action: str, pulse_ms: int) -> bool:
-        rep = self._cmd(f"{action} {int(pulse_ms)}")
+    def pulse(self, action: str, pulse_ms: int, channel: str = "") -> bool:
+        rep = self._cmd(f"{action} {int(pulse_ms)}", channel=channel)
         # فریمور در حالت پله‌ای هنگام مشغول‌بودن توالی قبلی BUSY می‌دهد (پالس شروع نشده است)؛
         # تا پایان توالی قبلی صبر و دوباره تلاش کن تا پالس دومِ توقف+معکوس گم نشود.
         waited = 0.0
         limit = (2.0 * int(pulse_ms) / 1000.0) + 1.5
-        while rep and rep.startswith("BUSY") and waited < limit:
+        while rep and _strip_channel(rep, channel).startswith("BUSY") and waited < limit:
             time.sleep(0.35)
             waited += 0.35
-            rep = self._cmd(f"{action} {int(pulse_ms)}", tries=1)
-        if rep and rep.startswith("BUSY"):
+            rep = self._cmd(f"{action} {int(pulse_ms)}", tries=1, channel=channel)
+        if rep and _strip_channel(rep, channel).startswith("BUSY"):
             self.last_error = "رابط راهبند مشغول است (BUSY) — فرمان ارسال نشد؛ دوباره تلاش کنید"
             return False
-        return bool(rep and rep.startswith("OK"))
+        return bool(rep and _strip_channel(rep, channel).startswith("OK"))
 
-    def feedback(self) -> Optional[tuple[bool, bool]]:
-        rep = self._cmd("STATE", timeout=0.8, tries=1)
+    def feedback(self, channel: str = "") -> Optional[tuple[bool, bool]]:
+        rep = self._cmd("STATE", timeout=0.8, tries=1, channel=channel)
         if not rep:
             return None
-        parts = rep.replace(",", " ").split()
+        parts = _strip_channel(rep, channel).replace(",", " ").split()
         # پاسخ مورد انتظار: STATE <green> <red>
         try:
             gi = parts.index("STATE")
@@ -334,6 +388,28 @@ class _SerialTransport:
         """تست ارتباط بدون فرمان: فقط PING/PONG (بوم حرکت نمی‌کند)."""
         rep = self._cmd("PING", timeout=1.0, tries=1)
         return bool(rep and rep.upper().startswith("PONG"))
+
+    def info(self) -> dict:
+        """مشخصات فریمور: نسخه، تعداد کانال‌ها، حالت پله‌ای (فرمان INFO)."""
+        out = {"fw": "", "ch": 1, "step": False}
+        rep = self._cmd("INFO", timeout=0.8, tries=1)
+        if not rep:
+            return out
+        for token in str(rep).split():
+            if "=" not in token:
+                continue
+            key, value = token.split("=", 1)
+            key = key.upper()
+            if key == "FW":
+                out["fw"] = value
+            elif key == "CH":
+                try:
+                    out["ch"] = max(1, int(value))
+                except (TypeError, ValueError):
+                    pass
+            elif key == "STEP_MODE":
+                out["step"] = str(value).strip() == "1"
+        return out
 
     def close(self) -> None:
         self._drop()
@@ -429,10 +505,169 @@ class _SimTransport:
         self._connected = False
 
 
+class _SerialBus:
+    """v1.26.0 — یک پورت COM مشترک بین یک یا دو کانال (دو راهبند روی یک آردوینو).
+
+    پورت فیزیکی فقط یک‌بار باز می‌شود (هر باز شدن = ری‌ست آردوینو و ۲ ثانیه صبر) و
+    همهٔ فرمان‌ها با یک قفل سریالی می‌شوند؛ فرمان هر کانال با پیشوند A:/B: می‌رود.
+    """
+
+    def __init__(self, port: str, baud: int):
+        self.port = normalize_port(port)
+        self.baud = int(baud or 115200)
+        self._lock = threading.RLock()
+        self._t = _SerialTransport(self.port, self.baud)
+        self._channels: set[str] = set()
+
+    # -- نمای وضعیت (همان چیزی که کنترلر از transport انتظار دارد) --
+    @property
+    def connected(self) -> bool:
+        return self._t.connected
+
+    @property
+    def last_error(self) -> str:
+        return self._t.last_error
+
+    @last_error.setter
+    def last_error(self, value: str) -> None:
+        self._t.last_error = str(value or "")
+
+    @property
+    def last_ok(self) -> float:
+        return self._t.last_ok
+
+    @property
+    def channels_supported(self) -> int:
+        return self._t.channels_supported
+
+    # -- چرخهٔ اتصال --
+    def attach(self, channel: str) -> bool:
+        with self._lock:
+            if not self._t.connected:
+                if not self._t.connect():
+                    return False
+            if channel and self._t.channels_supported < 2:
+                self._t.last_error = (
+                    "فریمور آردوینو تک‌کاناله است — یا فریمور barrier-arduino.ino نسخهٔ ۲ "
+                    "(دوکاناله) را Upload کنید، یا این راهبند را «بدون کانال» بگذارید تا "
+                    "روی آردوینو/پورت اختصاصی خودش کار کند")
+                return False
+            self._channels.add(channel)
+            return True
+
+    def detach(self, channel: str) -> None:
+        with self._lock:
+            self._channels.discard(channel)
+            if not self._channels:
+                self._t.disconnect()
+
+    # -- فرمان‌ها --
+    def pulse(self, channel: str, action: str, pulse_ms: int) -> bool:
+        # قفل تا پایان توالی پالس نگه داشته می‌شود (شامل تلاش‌های BUSY) تا فرمان دو کانال
+        # روی سیم قاطی نشود؛ در بدترین حالت (BUSY) پرس‌وجوی وضعیت کانال دیگر ~۲ ثانیه
+        # عقب می‌افتد که برای ماشین‌حالت بوم بی‌خطر است.
+        with self._lock:
+            return bool(self._t.pulse(action, pulse_ms, channel=channel))
+
+    def feedback(self, channel: str):
+        with self._lock:
+            return self._t.feedback(channel=channel)
+
+    def ping(self) -> bool:
+        with self._lock:
+            return bool(self._t.ping())
+
+    def info(self) -> dict:
+        with self._lock:
+            return self._t.info()
+
+    def close(self) -> None:
+        with self._lock:
+            self._channels.clear()
+            self._t.close()
+
+
+_BUSES: dict[tuple[str, int], _SerialBus] = {}
+_BUSES_LOCK = threading.Lock()
+
+
+def _bus_for(port, baud: int) -> _SerialBus:
+    key = (normalize_port(port), int(baud or 115200))
+    with _BUSES_LOCK:
+        bus = _BUSES.get(key)
+        if bus is None:
+            bus = _SerialBus(key[0], key[1])
+            _BUSES[key] = bus
+        return bus
+
+
+class _ChannelLink:
+    """نمای یک کانال (A/B) از یک پورت مشترک؛ هم‌رفتار با بقیهٔ transportها."""
+
+    def __init__(self, bus: _SerialBus, channel: str):
+        self._bus = bus
+        self.channel = normalize_channel(channel)
+        self._local_error = ""
+        self._attached = False
+
+    @property
+    def connected(self) -> bool:
+        # پورت باز بودن کافی نیست: این کانال باید واقعاً به هاب وصل شده باشد
+        # (مثلاً فریمور تک‌کاناله اجازهٔ کانال B نمی‌دهد)
+        return self._bus.connected and bool(self.channel) and self._attached
+
+    @property
+    def last_error(self) -> str:
+        return self._local_error or self._bus.last_error
+
+    @last_error.setter
+    def last_error(self, value: str) -> None:
+        self._local_error = str(value or "")
+
+    @property
+    def last_ok(self) -> float:
+        return self._bus.last_ok
+
+    @property
+    def channels_supported(self) -> int:
+        return self._bus.channels_supported
+
+    def connect(self) -> bool:
+        self._local_error = ""
+        ok = bool(self._bus.attach(self.channel))
+        self._attached = ok
+        return ok
+
+    def disconnect(self) -> None:
+        self._attached = False
+        self._bus.detach(self.channel)
+
+    def pulse(self, action: str, pulse_ms: int) -> bool:
+        return self._bus.pulse(self.channel, action, pulse_ms)
+
+    def feedback(self):
+        return self._bus.feedback(self.channel)
+
+    def ping(self) -> bool:
+        return self._bus.ping()
+
+    def info(self) -> dict:
+        return self._bus.info()
+
+    def close(self) -> None:
+        self._attached = False
+        self._bus.detach(self.channel)
+
+
 def _make_transport(cfg: dict):
     if str(cfg.get("port", "")).strip().upper() == "SIM":
         return _SimTransport()
-    return _SerialTransport(cfg["port"], int(cfg.get("baud") or 115200))
+    port = cfg.get("port")
+    baud = int(cfg.get("baud") or 115200)
+    channel = normalize_channel(cfg.get("channel", ""))
+    if channel:
+        return _ChannelLink(_bus_for(port, baud), channel)
+    return _SerialTransport(port, baud)
 
 
 # --------------------------------------------------------------------------- #
@@ -448,6 +683,7 @@ class BarrierController:
         self.cameras = list(cfg.get("cameras") or [])
         self.feedback_enabled = bool(cfg.get("feedback", True))
         self.step_mode = bool(cfg.get("step", False))   # تک‌شستی پله‌ای: یک رله، هر پالس یک مرحله
+        self.channel = normalize_channel(cfg.get("channel", ""))   # v1.26.0 — کانال A/B روی آردوینوی مشترک
         _od = str(cfg.get("open_direction") or "both").strip().lower()
         self.open_direction = _od if _od in ("entry", "exit") else "both"   # جهت بازشدن خودکار
         try:
@@ -533,6 +769,7 @@ class BarrierController:
             s = dict(self._status)
         s.update({"id": self.id, "name": self.name, "cameras": list(self.cameras),
                   "feedback": self.feedback_enabled, "port": self.cfg.get("port"),
+                  "channel": self.channel,
                   "armed": bool(self.armed), "step": bool(self.step_mode),
                   "open_direction": self.open_direction,
                   "auto_open_statuses": list(self.auto_open_statuses),
@@ -540,7 +777,7 @@ class BarrierController:
         return s
 
     def signature(self) -> tuple:
-        return (self.cfg.get("port"), self.cfg.get("baud"), tuple(self.cameras),
+        return (self.cfg.get("port"), self.cfg.get("channel", ""), self.cfg.get("baud"), tuple(self.cameras),
                 self.feedback_enabled, self.pulse_ms, self.close_delay_s,
                 self.travel_timeout_s, self.name, self.step_mode)   # جهت و سیاست وضعیت‌ها زنده به‌روز می‌شوند (بدون ری‌استارت اتصال)
 
@@ -551,7 +788,7 @@ class BarrierController:
         self._thread = threading.Thread(target=self._loop, name=f"barrier-{self.id}", daemon=True)
         self._thread.start()
         self.errlog.add("راهبند", f"راهبند «{self.name}» فعال شد",
-                        f"پورت {self.cfg.get('port')}", code="barrier", severity="info")
+                        f"پورت {self._port_label()}", code="barrier", severity="info")
 
     def shutdown(self) -> None:
         self._stop_ev.set()
@@ -563,6 +800,11 @@ class BarrierController:
             pass
 
     # -- داخلی --
+    def _port_label(self) -> str:
+        """برچسب اتصال برای پیام‌ها: «COM5» یا «COM5 · کانال A»."""
+        port = str(self.cfg.get("port") or "")
+        return f"{port} · کانال {self.channel}" if self.channel else port
+
     def _transport_error(self) -> str:
         return str(getattr(self._transport, "last_error", "") or "")
 
@@ -931,11 +1173,11 @@ class BarrierController:
                 self._ever_connected = True
                 self._sync_status_conn()
                 self.errlog.add("راهبند", f"اتصال راهبند «{self.name}» برقرار شد",
-                                f"پورت {self.cfg.get('port')}", code="barrier", severity="info")
+                                f"پورت {self._port_label()}", code="barrier", severity="info")
             else:
                 self._sync_status_conn()
                 self.errlog.add("راهبند", f"اتصال به راهبند «{self.name}» برقرار نشد",
-                                self._transport_error() or f"پورت {self.cfg.get('port')}",
+                                self._transport_error() or f"پورت {self._port_label()}",
                                 code="barrier", severity="warn")
         if ev is not None:
             ev.set()
@@ -1053,7 +1295,7 @@ class BarrierController:
                         self._last_ok = now
                         if had:
                             self.errlog.add("راهبند", f"ارتباط با راهبند «{self.name}» دوباره برقرار شد",
-                                            f"پورت {self.cfg.get('port')}", code="barrier", severity="info")
+                                            f"پورت {self._port_label()}", code="barrier", severity="info")
                         self._ever_connected = True
                     self._sync_status_conn()
             # بازخورد
@@ -1148,7 +1390,7 @@ class BarrierManager:
             self._enabled = enabled
             keep = {}
             for cfg in desired:
-                sig_new = (cfg["port"], cfg["baud"], tuple(cfg["cameras"]), cfg["feedback"],
+                sig_new = (cfg["port"], cfg.get("channel", ""), cfg["baud"], tuple(cfg["cameras"]), cfg["feedback"],
                            common["pulse_ms"], common["close_delay_s"], common["travel_timeout_s"], cfg["name"],
                            bool(cfg.get("step", False)))   # open_direction: به‌روزرسانی زنده، خارج از امضا
                 old = self._controllers.get(cfg["id"])
