@@ -15,3 +15,6 @@ cloud.json
 stage/
 stage-cloud/
 dist/
+
+# reference images pulled during audits (third-party web images, keep out of the repo)
+image-search/
