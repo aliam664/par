@@ -1428,6 +1428,11 @@ function updateSpeedHint() {
 }
 
 async function saveSettings() {
+  const barrierRows = collectBarrierRows();
+  if (barrierRows.some((barrier) => !barrier.auto_open_statuses.length)) {
+    toast('برای هر راهبند حداقل یکی از وضعیت‌های مجاز، غیرمجاز یا ثبت‌نشده را انتخاب کنید', 'err');
+    return;
+  }
   const body = {
     site_name: $('#setSiteName').value.trim(),
     capacity: en($('#setCapacity').value),
@@ -1446,13 +1451,13 @@ async function saveSettings() {
     show_confidence: $('#setShowConfidence')?.checked ? '1' : '0',
     show_plate_card: $('#setShowPlateCard')?.checked ? '1' : '0',
     barrier_enabled: $('#setBarrierEnabled')?.checked ? '1' : '0',
-    barriers_json: JSON.stringify(collectBarrierRows()),
+    barriers_json: JSON.stringify(barrierRows),
     barrier_pulse_ms: en($('#setBarrierPulse')?.value ?? '700'),
     barrier_close_delay_s: en($('#setBarrierCloseDelay')?.value ?? '10'),
     barrier_travel_timeout_s: en($('#setBarrierTravelTimeout')?.value ?? '25'),
   };
   try {
-    const _hadBars = collectBarrierRows().length > 0;
+    const _hadBars = barrierRows.length > 0;
     const _wasEnabled = !!$('#setBarrierEnabled')?.checked;
     await api('/api/settings', { method: 'PUT', body });
     const s = await api('/api/settings');
@@ -1481,8 +1486,8 @@ async function loadBarrierCams() {
 
 function barrierDefaults() {
   return [
-    { id: 'b1', name: 'راهبند ۱', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false },
-    { id: 'b2', name: 'راهبند ۲', port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false },
+    { id: 'b1', name: 'راهبند ۱', port: '', channel: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', auto_open_statuses: [1], saved: false },
+    { id: 'b2', name: 'راهبند ۲', port: '', channel: 'B', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', auto_open_statuses: [1], saved: false },
   ];
 }
 
@@ -1505,6 +1510,10 @@ function barrierPortSelectHtml(cur) {
 function barrierRowHtml(b, i, saved) {
   const baudOpts = [9600, 19200, 38400, 57600, 115200].map((v) =>
     `<option value="${v}"${Number(b.baud || 115200) === v ? ' selected' : ''}>${fa(v)}</option>`).join('');
+  const rawAutoOpen = Array.isArray(b.auto_open_statuses) ? b.auto_open_statuses.map(Number) : [];
+  const autoOpen = rawAutoOpen.length && rawAutoOpen.every((value) => [0, 1, 2].includes(value))
+    ? [...new Set(rawAutoOpen)] : [1];
+  const statusChk = (value, label) => `<label class="chk"><input type="checkbox" class="b-auto-status" data-barrier="${esc(b.id || '')}" value="${value}"${autoOpen.includes(value) ? ' checked' : ''}> ${label}</label>`;
   const camChks = (_barrierCams || []).map((c) =>
     `<label class="chk"><input type="checkbox" class="b-cam" value="${c.id}"${(b.cameras || []).includes(c.id) ? ' checked' : ''}> ${esc(c.name || '')}</label>`).join('')
     || '<span class="hint">دوربینی ثبت نشده است</span>';
@@ -1512,11 +1521,13 @@ function barrierRowHtml(b, i, saved) {
   const manualSel = !!curPort && curPort.toUpperCase() !== 'SIM'
     && !(_barrierPorts || []).some((p) => p.port === curPort);
   const name = b.name || ('راهبند ' + (i + 1));
+  const curChan = ['A', 'B'].includes(String(b.channel || '').toUpperCase()) ? String(b.channel).toUpperCase() : '';
   return `<div class="barrier-row barrier-card" data-bid="${esc(b.id || '')}" data-saved="${saved ? '1' : '0'}" data-state="unknown" data-step="${b.step ? '1' : '0'}" data-open-direction="${esc(b.open_direction || 'both')}">
     <div class="barrier-head">
       <span class="barrier-idx">${fa(i + 1)}</span>
       <b class="b-title">${esc(name)}</b>
       <span class="barrier-badge b-link" data-state="off">${saved ? 'ذخیره شده' : 'ذخیره نشده'}</span>
+      <span class="barrier-badge b-chan"${curChan ? '' : ' style="display:none"'}>کانال ${curChan || ''}</span>
       <span class="barrier-badge b-state" data-state="unknown">نامشخص</span>
       <span class="hint b-armed-state"></span>
     </div>
@@ -1530,12 +1541,33 @@ function barrierRowHtml(b, i, saved) {
         <select class="b-port-sel">${barrierPortSelectHtml(curPort)}</select>
         <input class="b-port" type="text" dir="ltr" value="${manualSel ? esc(curPort) : ''}" placeholder="COM5"${manualSel ? '' : ' style="display:none"'}>
         <div class="hint">پورت‌های USB/Arduino این کامپیوتر خودکار شناسایی می‌شوند؛ برای تست بدون سخت‌افزار SIM را انتخاب کنید.</div></div>
+      <div><label>کانال روی آردوینو</label>
+        <select class="b-channel">
+          <option value=""${curChan === '' ? ' selected' : ''}>بدون کانال — آردوینو/پورت اختصاصی</option>
+          <option value="A"${curChan === 'A' ? ' selected' : ''}>A — بوم اول (رلهٔ روی D12)</option>
+          <option value="B"${curChan === 'B' ? ' selected' : ''}>B — بوم دوم (رلهٔ روی D11)</option>
+        </select>
+        <div class="hint">دو راهبند روی <b>یک</b> آردوینو: پورت COM یکسان + یکی کانال A و دیگری B. دو آردوینوی جدا: هر دو بدون کانال (COM5 و COM6).</div></div>
       <div><label>سرعت ارتباط</label><select class="b-baud">${baudOpts}</select></div>
       <div><label class="chk"><input type="checkbox" class="b-feedback"${b.feedback === false ? '' : ' checked'}> بازخورد فلاشر وصل است</label>
         <div class="hint">اگر سیم بازخورد (چراغ‌های فلاشر) وصل نیست، تیک را بردارید؛ بوم با زمان‌سنج کنترل می‌شود.</div></div>
+      <div><label class="chk"><input type="checkbox" class="b-step"${b.step ? ' checked' : ''}> راهبند تک‌شستی (حالت پله‌ای)</label>
+        <div class="hint">برای بردهایی با یک ورودی PUSH/START: هر پالس یک مرحله جلو می‌رود (باز ← توقف ← بسته) و یک رله کافی است. برای دو راهبند روی یک آردوینو همین حالت لازم است.</div></div>
+      <div><label>جهت بازشدن خودکار</label>
+        <select class="b-dir">
+          <option value="both"${(b.open_direction || 'both') === 'both' ? ' selected' : ''}>هر دو جهت</option>
+          <option value="entry"${b.open_direction === 'entry' ? ' selected' : ''}>فقط ورود</option>
+          <option value="exit"${b.open_direction === 'exit' ? ' selected' : ''}>فقط خروج</option>
+        </select>
+        <div class="hint">«فقط ورود» یا «فقط خروج» جلوی باز شدن بوم اشتباه با خوانش جهت مخالف را می‌گیرد.</div></div>
       <div style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="b-armed"${b.armed ? ' checked' : ''}> تأیید پروتکل و سیم‌کشی — کنترل واقعی فعال باشد</label>
         <div class="hint">تا این گزینه روشن و ذخیره نشود، هیچ فرمان باز/بسته/توقفی به برد واقعی ارسال نمی‌شود. اتصال، تست ارتباط و خواندن وضعیت بی‌خطرند و بوم را حرکت نمی‌دهند.</div></div>
-      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (بازشدن خودکار فقط برای پلاک مجاز همین دوربین‌ها)</label><div class="chk-row">${camChks}</div></div>
+      <div style="grid-column:1/-1">
+        <label>وضعیت‌هایی که خودکار بوم این راهبند را باز می‌کنند</label>
+        <div class="chk-row">${statusChk(1, 'مجاز (۱)')} ${statusChk(0, 'غیرمجاز ثبت‌شده (۰)')} ${statusChk(2, 'ثبت‌نشده (۲)')}</div>
+        <div class="hint">پیش‌فرض فقط «مجاز» است. تیک زدن «غیرمجاز» یا «ثبت‌نشده» یعنی آن وضعیت هم خودکار باز می‌شود؛ این کار ریسک امنیتی دارد. فرمان‌های دستی نگهبان مستقل از این انتخاب هستند.</div>
+      </div>
+      <div style="grid-column:1/-1"><label>دوربین‌های متصل به این راهبند (سیاست بازشدن خودکار را در بخش بالا انتخاب کنید)</label><div class="chk-row">${camChks}</div></div>
     </div>
     <div class="toolbar barrier-ctl">
       <button class="btn sm" type="button" data-bact="connect">اتصال</button>
@@ -1600,6 +1632,8 @@ async function renderBarrierRows(list) {
     box.addEventListener('change', (e) => {
       const row = e.target.closest('.barrier-row'); if (!row) return;
       if (e.target.classList.contains('b-port-sel')) barrierSyncPortRow(row);
+      if (e.target.classList.contains('b-step')) row.dataset.step = e.target.checked ? '1' : '0';
+      if (e.target.classList.contains('b-dir')) row.dataset.openDirection = e.target.value;
       if (e.target.classList.contains('b-name')) {
         const t = row.querySelector('.b-title');
         if (t) t.textContent = e.target.value.trim() || 'راهبند';
@@ -1612,7 +1646,7 @@ async function renderBarrierRows(list) {
     add.addEventListener('click', async () => {
       const cur = collectBarrierRows();
       cur.push({ id: 'b' + Date.now().toString(36).slice(-5), name: 'راهبند ' + fa(cur.length + 1),
-                 port: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', saved: false });
+                 port: '', channel: '', baud: 115200, cameras: [], feedback: true, armed: false, step: false, open_direction: 'both', auto_open_statuses: [1], saved: false });
       await renderBarrierRows(cur);
     });
   }
@@ -1628,12 +1662,15 @@ function collectBarrierRows() {
       id: row.dataset.bid || '',
       name: row.querySelector('.b-name')?.value.trim() || '',
       port,
+      channel: row.querySelector('.b-channel')?.value || '',
       baud: Number(row.querySelector('.b-baud')?.value || 115200),
       cameras: [...row.querySelectorAll('.b-cam:checked')].map((x) => Number(x.value)),
       feedback: !!row.querySelector('.b-feedback')?.checked,
-      step: row.dataset.step === '1' || row.dataset.step === 'true',
+      step: row.querySelector('.b-step') ? !!row.querySelector('.b-step').checked
+        : (row.dataset.step === '1' || row.dataset.step === 'true'),
       armed: !!row.querySelector('.b-armed')?.checked,
-      open_direction: row.dataset.openDirection || 'both',
+      open_direction: row.querySelector('.b-dir')?.value || row.dataset.openDirection || 'both',
+      auto_open_statuses: [...row.querySelectorAll('.b-auto-status:checked')].map((x) => Number(x.value)).sort(),
       saved: row.dataset.saved === '1',
     };
   }).filter((b) => b.port);
@@ -1701,6 +1738,12 @@ async function barrierPollTick() {
       barrierSetBadge(link, conn ? (b.sim ? 'متصل (شبیه‌ساز)' : 'متصل') : (b.manual_hold ? 'قطع دستی' : 'قطع'),
                       conn ? 'on' : 'off');
       barrierSetBadge(stEl, BSTATE_FA[b.state] || b.state || 'نامشخص', b.state || 'unknown');
+      const chEl = row.querySelector('.b-chan');
+      if (chEl) {
+        const ch = String(b.channel || '');
+        chEl.textContent = ch ? ('کانال ' + ch) : '';
+        chEl.style.display = ch ? '' : 'none';
+      }
       if (armEl) {
         armEl.textContent = (b.sim || b.armed) ? 'کنترل واقعی: فعال' : 'کنترل واقعی: غیرفعال (تأیید پروتکل/سیم‌کشی لازم است)';
         armEl.classList.toggle('ok', !!(b.sim || b.armed));

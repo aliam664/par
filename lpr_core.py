@@ -339,13 +339,22 @@ class PlateReader:
             px2, py2 = min(w_full, box[2]), min(h_full, box[3])
             if px2 - px1 < 8 or py2 - py1 < 4:
                 continue
+            m_x, m_y = int(0.06 * (px2 - px1)), int(0.12 * (py2 - py1))
+            crop = image[max(0, py1 - m_y): min(h_full, py2 + m_y),
+                         max(0, px1 - m_x): min(w_full, px2 + m_x)]
+            if crop.size == 0:
+                continue
+            # v1.25.2: the appearance fingerprint is taken from the *box* crop, so
+            # two frames of the same car are compared at the same framing.
+            look_sig = _plate_signature(image[py1:py2, px1:px2])
             hit = None
             for r in reuse_list:
                 rb = getattr(r, "plate_box", None)
-                if (rb and _iou(rb, box) >= 0.55
+                if (rb and _iou(rb, box) >= LOOK_IOU_MIN
                         and (now - getattr(r, "_seen_ts", 0.0)) <= reuse_s
                         and not getattr(r, "error", None)
-                        and getattr(r, "canonical", "")):
+                        and getattr(r, "canonical", "")
+                        and _same_plate_signature(look_sig, getattr(r, "_look_sig", None))):
                     hit = r
                     break
             if hit is not None:
@@ -353,16 +362,12 @@ class PlateReader:
                                   plate_box=(px1, py1, px2, py2), plate_conf=pc,
                                   plate_type=getattr(hit, "plate_type", "شخصی"), crop=hit.crop)
             else:
-                m_x, m_y = int(0.06 * (px2 - px1)), int(0.12 * (py2 - py1))
-                crop = image[max(0, py1 - m_y): min(h_full, py2 + m_y),
-                             max(0, px1 - m_x): min(w_full, px2 + m_x)]
-                if crop.size == 0:
-                    continue
                 sub = self.read_plate_crop(crop)
                 out = PlateResult(plate=sub.plate, canonical=sub.canonical, chars=sub.chars,
                                   plate_box=(px1, py1, px2, py2), plate_conf=pc,
                                   crop_reasons=list(sub.crop_reasons), error=sub.error,
                                   plate_type=sub.plate_type, crop=sub.crop)
+            out._look_sig = look_sig      # carried to the next frame by the server cache
             center = ((px1 + px2) / 2.0, (py1 + py2) / 2.0)
             containing = [v for v in vehicles
                           if v[0][0] <= center[0] <= v[0][2] and v[0][1] <= center[1] <= v[0][3]]
@@ -426,6 +431,9 @@ class PlateReader:
 
         chars.sort(key=lambda c: c.box[0])          # left -> right
         chars = drop_overlapping_chars(chars)       # v1.9.2: یک کاراکتر، یک جعبه
+        # v1.25.4: ۹ جعبه (مثلاً «۰» اضافه روی لبهٔ پلاک) نباید کل قرائتِ درست را
+        # دور بریزد؛ بهترین ۸ جعبهٔ سازگار با چیدمان پلاک انتخاب می‌شود.
+        chars = fit_plate_layout(chars)
         out.chars = chars
         out.plate, out.canonical = compose_plate(chars)
         out.plate_type = detect_plate_type(chars)   # v1.22.0: نوع از روی حرف پلاک
@@ -578,6 +586,121 @@ def _iou(a, b) -> float:
     area_a = max(1.0, float(a[2] - a[0]) * float(a[3] - a[1]))
     area_b = max(1.0, float(b[2] - b[0]) * float(b[3] - b[1]))
     return inter / max(1.0, area_a + area_b - inter)
+
+
+# --------------------------------------------------------------------------- #
+# Appearance guard for the 2-second read cache (v1.25.2)                      #
+# --------------------------------------------------------------------------- #
+# The cache reuses a previous read while the plate box barely moves; that is what
+# keeps a parked car from being re-OCR'd on every frame. Geometry alone is not
+# identity though: a *different* car can occupy the same box inside the reuse
+# window, and the old text would then be logged (and possibly drive a barrier) for
+# the wrong vehicle. So a read is only reused when the two plate *box* crops also
+# look like the same plate.
+# Calibrated on the bundled sample cars (box crops, 96x24 grayscale):
+#   same plate, box jog <= 6 px (IoU >= 0.92) .... 0.60 - 0.86
+#   same plate, blur / JPEG / brightness / noise .. 0.90 - 1.00
+#   another plate in the same box ................ 0.17 - 0.45
+# The threshold sits between those bands with margin on both sides; anything that
+# moves further is simply re-read (a little slower, never wrong).
+LOOK_SAME_CORR = 0.52
+LOOK_IOU_MIN = 0.80
+_LOOK_SIZE = (96, 24)
+_LOOK_SHIFT = 2
+
+
+def _plate_signature(crop):
+    """Small brightness-invariant fingerprint of a plate crop (or None)."""
+    try:
+        if crop is None or getattr(crop, "size", 0) == 0:
+            return None
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        small = cv2.resize(gray, _LOOK_SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)
+        small -= float(small.mean())
+        norm = float(np.linalg.norm(small))
+        if norm <= 1e-6:
+            return None
+        return small / norm
+    except Exception:
+        return None
+
+
+def _same_plate_signature(a, b, min_corr: float = LOOK_SAME_CORR) -> bool:
+    """Compare two `_plate_signature` results with a few cells of jitter tolerance."""
+    if a is None or b is None:
+        return False
+    try:
+        for dy in range(-_LOOK_SHIFT, _LOOK_SHIFT + 1):
+            for dx in range(-_LOOK_SHIFT, _LOOK_SHIFT + 1):
+                rolled = np.roll(np.roll(b, dy, axis=0), dx, axis=1)
+                if float((a * rolled).sum()) >= min_corr:
+                    return True
+    except Exception:
+        return False
+    return False
+
+
+def _looks_same_plate(new_crop, old_crop, min_corr: float = LOOK_SAME_CORR) -> bool:
+    """Crop-level convenience wrapper; unknown/uncomparable input is never "same"."""
+    return _same_plate_signature(_plate_signature(new_crop), _plate_signature(old_crop), min_corr)
+
+
+# --------------------------------------------------------------------------- #
+# Layout fit: keep exactly 8 glyph boxes when the detector returns extras      #
+# --------------------------------------------------------------------------- #
+# An Iranian plate is 7 digits + 1 letter in a fixed order, so a read of 9 boxes
+# used to be thrown away entirely — even when 8 of them were perfectly correct and
+# the 9th was a misread of the plate border / dash (a common case on slightly
+# blurred or half-size frames; see tests/glyph_layout.py). Instead of discarding a
+# good read, pick the confidence-best subset of 8 boxes that *fits the layout*.
+# Nothing is invented: every kept box is a box the detector really produced, and if
+# two candidate subsets score almost the same the read stays ambiguous (unchanged)
+# so the voter can wait for a cleaner frame.
+LAYOUT_TIE_MARGIN = 0.05        # total-confidence gap required between best and 2nd
+_LAYOUT_MAX_BOXES = 11          # keep the subset search tiny (<= 165 combinations)
+
+
+def _fits_layout(chars: list[CharBox]) -> bool:
+    """True when the 8 boxes are exactly 2 digits | letter | 3 digits | 2 digits."""
+    if len(chars) != 8:
+        return False
+    return (all(_is_digit(c.label) for c in chars[:2])
+            and _is_letter(chars[2].label)
+            and all(_is_digit(c.label) for c in chars[3:]))
+
+
+def fit_plate_layout(chars: list[CharBox]) -> list[CharBox]:
+    """Return the 8 boxes that best fit the Iranian layout (or the input unchanged).
+
+    Only acts when more than 8 boxes were detected. The input is left untouched
+    when no valid subset exists or when the best two subsets are too close to call,
+    so the caller still reports an incomplete read instead of guessing.
+    """
+    if len(chars) <= 8:
+        return list(chars)
+    from itertools import combinations
+
+    ordered = sorted(chars, key=lambda c: (c.box[0] + c.box[2]) / 2.0)
+    if len(ordered) > _LAYOUT_MAX_BOXES:
+        keep = sorted(ordered, key=lambda c: -c.conf)[:_LAYOUT_MAX_BOXES]
+        ordered = sorted(keep, key=lambda c: (c.box[0] + c.box[2]) / 2.0)
+
+    best = second = None
+    for idx in combinations(range(len(ordered)), 8):
+        subset = [ordered[i] for i in idx]
+        if not _fits_layout(subset):
+            continue
+        score = sum(float(c.conf) for c in subset)
+        if best is None or score > best[0]:
+            second, best = best, (score, subset)
+        elif second is None or score > second[0]:
+            second = (score, subset)
+
+    if best is None:
+        return list(chars)
+    if second is not None and (best[0] - second[0]) < LAYOUT_TIE_MARGIN:
+        return list(chars)
+    return best[1]
 
 
 # نوع پلاک از روی حرف آن (v1.22.0)

@@ -194,8 +194,18 @@ def live_tests() -> None:
         return
     check("سرور فعال است", bool(h.get("ok")))
     _ver = str(h.get("version") or "")
-    check("نسخهٔ سرور 1.16.x است (خانوادهٔ همین انتشار)",
-          _ver.startswith("1.16."), f"version={_ver}")
+
+    def _ver_num(v: str):
+        try:
+            parts = v.split(".")
+            return (int(parts[0]), int(parts[1]))
+        except Exception:
+            return (0, 0)
+
+    # v1.25.2: این تست از دور ۱.۱۶ می‌آید؛ به‌جای قفل‌کردن روی «1.16.x» هر نسخهٔ
+    # جدیدترِ همان خانواده هم پذیرفته می‌شود تا با ارتقای نرم‌افزار قرمز نشود.
+    check("نسخهٔ سرور ۱.۱۶ یا جدیدتر است (خانوادهٔ همین انتشار)",
+          _ver_num(_ver) >= (1, 16), f"version={_ver}")
 
     st = _get("/api/settings")
     check("تنظیم presence_seconds پیش‌فرض 300 ثانیه", str(st.get("presence_seconds")) == "300",

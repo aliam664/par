@@ -37,8 +37,9 @@ except Exception as exc:  # pragma: no cover
     YOLO = None
     _YOLO_IMPORT_ERROR = exc
 
-from lpr_core import (CharBox, PlateResult, _iou, _is_digit, _is_letter, compose_plate,
-                      detect_plate_type, normalize_char)
+from lpr_core import (CharBox, LOOK_IOU_MIN, PlateResult, _iou, _is_digit, _is_letter,
+                      _plate_signature, _same_plate_signature, compose_plate, detect_plate_type,
+                      fit_plate_layout, normalize_char)
 
 MODELS = Path(__file__).resolve().parent / "models"
 V26_CARS = "ir_lpr_v26_cars.pt"
@@ -255,24 +256,30 @@ class YOLO26Reader:
             if px2 - px1 < 8 or py2 - py1 < 4:
                 continue
             box = (px1, py1, px2, py2)
+            crop = image[py1:py2, px1:px2]
+            if crop.size == 0:
+                continue
+            look_sig = _plate_signature(crop)          # v1.25.2 appearance guard
             hit = None
             for r in reuse_list:
                 rb = getattr(r, "plate_box", None)
-                if (rb and _iou(rb, box) >= 0.55
+                if (rb and _iou(rb, box) >= LOOK_IOU_MIN
                         and (now - getattr(r, "_seen_ts", 0.0)) <= reuse_s
                         and not getattr(r, "error", None)
-                        and getattr(r, "canonical", "")):
+                        and getattr(r, "canonical", "")
+                        and _same_plate_signature(look_sig, getattr(r, "_look_sig", None))):
                     hit = r
                     break
             if hit is not None:
                 out = PlateResult(plate=hit.plate, canonical=hit.canonical, chars=list(hit.chars),
                                   plate_box=box, plate_conf=float(conf_),
                                   plate_type=getattr(hit, "plate_type", "شخصی"), crop=hit.crop)
+                out._look_sig = look_sig
                 results.append(out)
                 continue
-            crop = image[py1:py2, px1:px2]
             sub = self.read_plate_crop(crop)
             sub.plate_box, sub.plate_conf = box, float(conf_)
+            sub._look_sig = look_sig
             if sub.error:
                 results.append(sub)
                 continue
@@ -334,6 +341,7 @@ class YOLO26Reader:
             chars.append(CharBox(label=label, conf=float(c),
                                  box=(int(x1), int(y1), int(x2), int(y2))))
         chars.sort(key=lambda cb: ((cb.box[0] + cb.box[2]) / 2.0, cb.box[1]))
+        chars = fit_plate_layout(chars)      # v1.25.4: ۸ جعبهٔ سازگار با چیدمان
         out.chars = chars
         out.plate, out.canonical = compose_plate(chars)
         out.plate_type = detect_plate_type(chars)
