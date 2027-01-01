@@ -672,6 +672,20 @@ class CameraManager:
         for w in ws:
             w.stop()
 
+    def pause_all(self) -> int:
+        """نگهداشت آپدیت: همهٔ دوربین‌ها متوقف؛ تعداد خاموش‌شده برگردانده می‌شود (autostart بازمی‌گرداند)."""
+        n = 0
+        with self._lock:
+            ws = list(self.workers.values())
+            self.workers.clear()
+        for w in ws:
+            try:
+                w.stop()
+                n += 1
+            except Exception:
+                pass
+        return n
+
     def autostart(self):
         for cam in self.db.cameras():
             if cam["enabled"] and cam["type"] != "webcam":

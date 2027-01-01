@@ -121,6 +121,18 @@
     msg("cmdMsg", err ? ("خطا: " + err.message) : "دستور ثبت شد ✓ — تا یک دقیقه اجرا می‌شود", !!err);
   });
 
+  $("btnUpdateAll").addEventListener("click", async function () {
+    var btn = $("btnUpdateAll");
+    if (!devicesCache.length) { msg("cmdMsg", "دستگاهی نیست", true); return; }
+    if (!confirm("به‌روزرسانی همهٔ " + devicesCache.length + " دستگاه؟ دوربین و راهبند هر دستگاه چند ثانیه خاموش می‌شود.")) return;
+    btn.disabled = true;
+    try {
+      var rows = devicesCache.map(function (d) { return { device_id: d.device_id, command: "UPDATE_ALL" }; });
+      var err = (await sb.from("lpr_device_commands").insert(rows)).error;
+      msg("cmdMsg", err ? ("خطا: " + err.message) : ("دستور برای " + rows.length + " دستگاه ثبت شد ✓ — هر کدام تا یک دقیقه شروع می‌کنند"), !!err);
+    } finally { btn.disabled = false; }
+  });
+
   /* ── قفل سراسری ─────────────────────────────────────────────────────────── */
   async function loadGlobal() {
     var rows = (await sb.from("lpr_global_policy").select("*").eq("id", "global")).data || [];

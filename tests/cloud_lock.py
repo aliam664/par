@@ -158,7 +158,7 @@ def main() -> int:
     n = link5.flush_events()
     check("retry flush", n == 1 and len(fake5.events) == 3)
 
-    # 11) دستور راه دور UPDATE_NOW
+    # 11) دستور راه دور UPDATE_NOW و UPDATE_ALL
     fake6 = FakeHTTP()
     fake6.commands = [{"id": 7, "command": "UPDATE_NOW", "status": "pending"}]
     link6 = make_link(tdir("t6"), fake6)
@@ -166,6 +166,12 @@ def main() -> int:
     flag = cloud_link.UPDATE_NOW_FLAG
     check("UPDATE_NOW executed + flag", done and done[0]["result"] == "ok" and flag.exists())
     check("command marked done", fake6.commands[0]["status"] == "done")
+    if flag.exists():
+        flag.unlink()
+    fake6.commands = [{"id": 8, "command": "UPDATE_ALL", "status": "pending"}]
+    done = link6.poll_commands()
+    check("UPDATE_ALL executed + flag", done and done[0]["result"] == "ok" and flag.exists())
+    check("UPDATE_ALL marked done", fake6.commands[0]["status"] == "done")
 
     # 12) ارزیابی سیاست: اولویت قفل دستگاه بر انقضا
     st = cloud_link.CloudLink.__new__(cloud_link.CloudLink)

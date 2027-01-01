@@ -274,7 +274,7 @@ class CloudLink:
 
     # ------------------------------------------------------------ دستورها (سمت supervisor)
     def poll_commands(self) -> List[dict]:
-        """دستورهای در انتظار این دستگاه را می‌گیرد و اجرا می‌کند (UPDATE_NOW)."""
+        """دستورهای در انتظار این دستگاه را می‌گیرد و اجرا می‌کند (UPDATE_NOW / UPDATE_ALL)."""
         if not self.enabled:
             return []
         done: List[dict] = []
@@ -289,7 +289,7 @@ class CloudLink:
             cid = row.get("id")
             cmd = str(row.get("command") or "").strip().upper()
             try:
-                if cmd == "UPDATE_NOW":
+                if cmd in ("UPDATE_NOW", "UPDATE_ALL"):
                     DATA.mkdir(parents=True, exist_ok=True)
                     UPDATE_NOW_FLAG.write_text(_iso_now(), encoding="utf-8")
                 result = "ok"

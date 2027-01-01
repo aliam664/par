@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.26.3"
+APP_VERSION = "1.26.4"
 from plate_rules import check as check_plate
 import archive as archive_mod
 from vehicle_stats import VehicleStatsService
@@ -2084,6 +2084,25 @@ def barrier_manual(bid: str, action: str):
             _code, _msg = _barrier_missing_message(bid)
             raise HTTPException(_code, _msg)
         return {"ok": bool(res.get("ok")), "test": res, "barrier": st}
+    if action == "pause":
+        # نگهداشت آپدیت: دوربین‌ها و راهبند موقتاً متوقف — تشخیص دستی از بین نمی‌رود
+        if bid == "__all__":
+            barrier_mgr.pause_all()
+            cam_mgr.pause_all()
+            return {"ok": True, "paused": True}
+        try:
+            barrier_mgr.pause_all()
+        except Exception as exc:
+            raise HTTPException(500, f"توقف راهبند ممکن نشد: {exc}")
+        cam_mgr.pause_all()
+        return {"ok": True, "paused": True}
+    if action == "resume":
+        try:
+            barrier_mgr.apply_settings()
+        except Exception as exc:
+            raise HTTPException(500, f"بازگردانی راهبند ممکن نشد: {exc}")
+        cam_mgr.autostart()
+        return {"ok": True, "paused": False}
     if action not in ("open", "close", "stop"):
         raise HTTPException(400, "عمل نامعتبر است")
     try:
