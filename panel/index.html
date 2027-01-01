@@ -3,120 +3,155 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مرکز کنترل — ایران‌پلاک</title>
+<meta name="theme-color" content="#08111f">
+<title>مرکز کنترل هوشمند — ایران‌پلاک</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="./config.js"></script>
-<style>
-  :root{--bg:#0b1220;--card:#131c2e;--line:#243149;--txt:#e7edf7;--mut:#93a3bd;--acc:#3b82f6;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b}
-  *{box-sizing:border-box}body{margin:0;font-family:Tahoma,sans-serif;background:var(--bg);color:var(--txt)}
-  .wrap{max-width:1000px;margin:0 auto;padding:16px}
-  h1{font-size:1.15rem;margin:0}h2{font-size:1rem;color:var(--mut);margin:0 0 12px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
-  input,select,button{font-family:inherit;font-size:.9rem;border-radius:9px;border:1px solid var(--line);
-    background:#0e1729;color:var(--txt);padding:8px 10px;outline:none}
-  input:focus,select:focus{border-color:var(--acc)}
-  button{cursor:pointer;background:var(--acc);border-color:var(--acc);color:#fff}
-  button.ghost{background:transparent;color:var(--mut)}button.danger{background:var(--bad);border-color:var(--bad)}
-  button:disabled{opacity:.5;cursor:default}
-  table{width:100%;border-collapse:collapse;font-size:.85rem}
-  th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-  th{color:var(--mut);font-weight:600}
-  .pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.75rem;border:1px solid}
-  .on{color:var(--ok);border-color:var(--ok)} .off{color:var(--bad);border-color:var(--bad)}
-  .lk{color:var(--bad);border-color:var(--bad)} .ok{color:var(--ok);border-color:var(--ok)}
-  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
-  .msg{color:var(--warn);font-size:.85rem;min-height:1.2em}
-  .locked{color:var(--bad)} .active{color:var(--ok)} .suspended{color:var(--warn)}
-  #login{max-width:360px;margin:8vh auto}
-  .tabs{display:flex;gap:6px;margin-bottom:12px}
-  .tabs button{background:transparent;border:1px solid var(--line);color:var(--mut)}
-  .tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
-  code{direction:ltr;display:inline-block;background:#0e1729;border:1px solid var(--line);
-    border-radius:6px;padding:1px 7px;font-size:.8rem;color:#93c5fd}
-  .hint{color:var(--mut);font-size:.8rem;line-height:1.8}
-</style>
+<link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<div class="wrap" id="login">
-  <div class="card">
-    <h1>🔒 مرکز کنترل ایران‌پلاک</h1>
-    <p class="hint">ورود مدیر — حسابی که در Supabase → Authentication ساخته شده است.</p>
-    <div class="row"><input id="email" type="email" placeholder="ایمیل مدیر" style="flex:1">
-    <input id="pass" type="password" placeholder="رمز ورود" style="flex:1"></div>
-    <div class="row" style="margin-top:10px"><button id="btnLogin">ورود</button><span class="msg" id="loginMsg"></span></div>
+<div class="page-glow page-glow-one" aria-hidden="true"></div>
+<div class="page-glow page-glow-two" aria-hidden="true"></div>
+
+<main id="login" class="login-shell">
+  <section class="login-card">
+    <div class="login-brand">
+      <span class="brand-mark" aria-hidden="true">IR</span>
+      <span class="eyebrow">IRAN LPR · CONTROL CENTER</span>
+    </div>
+    <h1>مرکز کنترل هوشمند</h1>
+    <p class="login-lead">مدیریت امن دستگاه‌ها، قفل سراسری و جست‌وجوی پلاک در یک نگاه.</p>
+    <form id="loginForm" class="login-form">
+      <label class="field-label" for="email">ایمیل مدیر</label>
+      <input id="email" name="email" type="email" placeholder="name@example.com" autocomplete="username" required>
+      <label class="field-label" for="pass">رمز عبور</label>
+      <div class="password-wrap">
+        <input id="pass" name="password" type="password" placeholder="رمز ورود" autocomplete="current-password" required>
+        <button id="btnTogglePass" class="password-toggle" type="button" aria-label="نمایش یا پنهان کردن رمز">نمایش</button>
+      </div>
+      <button id="btnLogin" class="btn btn-primary btn-block btn-large" type="submit">ورود به مرکز کنترل <span aria-hidden="true">←</span></button>
+      <div id="loginMsg" class="msg" role="status" aria-live="polite"></div>
+    </form>
+    <div class="login-foot"><span class="secure-dot" aria-hidden="true"></span> اتصال امن با Supabase Auth · دسترسی بر اساس RLS</div>
+  </section>
+</main>
+
+<div id="app" class="app-shell" hidden>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark brand-mark-small" aria-hidden="true">IR</span>
+        <div><span class="eyebrow">IRAN LPR</span><h1>مرکز کنترل</h1></div>
+      </div>
+      <div class="topbar-actions">
+        <span id="sessionBadge" class="status-chip"><span class="secure-dot"></span> مدیر وارد شده</span>
+        <button id="btnLogout" class="btn btn-ghost btn-small" type="button">خروج</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="eyebrow">COMMAND CENTER</span>
+        <h2>همه‌چیز زیر نظر شما</h2>
+        <p>وضعیت نصب‌ها را ببینید، پلاک را پیدا کنید و در صورت نیاز همهٔ سامانه را یک‌جا مدیریت کنید.</p>
+      </div>
+      <div id="globalHero" class="hero-status">
+        <span class="eyebrow">GLOBAL POLICY</span>
+        <strong id="globalHeroText">در حال بررسی وضعیت سراسری…</strong>
+        <small id="globalHeroNote">وضعیت سراسری سامانه</small>
+      </div>
+    </section>
+
+    <section class="stats-grid" aria-label="خلاصه وضعیت">
+      <article class="stat-card"><div class="stat-top"><span>دستگاه‌ها</span><span class="stat-icon" aria-hidden="true">▤</span></div><strong id="statDevices">—</strong><small>نصب‌های ثبت‌شده</small></article>
+      <article class="stat-card stat-online"><div class="stat-top"><span>آنلاین</span><span class="stat-icon" aria-hidden="true">●</span></div><strong id="statOnline">—</strong><small>در دو ساعت اخیر</small></article>
+      <article class="stat-card stat-locked"><div class="stat-top"><span>قفل‌شده</span><span class="stat-icon" aria-hidden="true">⛔</span></div><strong id="statLocked">—</strong><small>نیازمند بررسی</small></article>
+      <article class="stat-card stat-global"><div class="stat-top"><span>وضعیت سراسری</span><span class="stat-icon" aria-hidden="true">◉</span></div><strong id="statGlobal">—</strong><small>قفل یا بازگشایی همه</small></article>
+    </section>
+
+    <nav class="tabs" aria-label="بخش‌های مرکز کنترل">
+      <button data-t="devices" class="on" type="button"><span class="tab-icon" aria-hidden="true">▤</span><span><strong>دستگاه‌ها</strong><small>وضعیت و به‌روزرسانی</small></span></button>
+      <button data-t="global" type="button"><span class="tab-icon" aria-hidden="true">⛔</span><span><strong>قفل سراسری</strong><small>کنترل اضطراری</small></span></button>
+      <button data-t="search" type="button"><span class="tab-icon" aria-hidden="true">⌕</span><span><strong>جست‌وجوی پلاک</strong><small>بین همهٔ دستگاه‌ها</small></span></button>
+    </nav>
+
+    <section id="tab-devices" class="tab-panel">
+      <div class="section-heading">
+        <div><span class="eyebrow">DEVICES</span><h2>دستگاه‌های نصب‌شده</h2><p>وضعیت اتصال، عملکرد و مهلت هر نصب را مدیریت کنید.</p></div>
+        <button id="btnRefreshDevices" class="btn btn-ghost btn-small" type="button">↻ به‌روزرسانی</button>
+      </div>
+      <div id="devMsg" class="msg" role="status" aria-live="polite"></div>
+      <div class="card table-card">
+        <div class="table-wrap"><table id="devTable">
+          <thead><tr><th>دستگاه</th><th>نسخه</th><th>اتصال</th><th>وضعیت عملکرد</th><th>مهلت</th><th>یادداشت</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p class="hint table-hint"><span class="status-dot status-dot-ok"></span> فعال &nbsp; <span class="status-dot status-dot-bad"></span> قفل &nbsp; <span class="status-dot status-dot-warn"></span> معلق — مهلت خالی یعنی بدون انقضا.</p>
+      </div>
+
+      <div class="card update-card">
+        <div class="section-heading"><div><span class="eyebrow">REMOTE UPDATE</span><h3>دستور راه دور</h3><p>به‌روزرسانی را فقط برای یک دستگاه یا برای همهٔ نصب‌ها ارسال کنید.</p></div></div>
+        <div class="update-controls">
+          <label class="field-label" for="cmdDev">دستگاه مقصد</label>
+          <select id="cmdDev"><option value="">در حال خواندن دستگاه‌ها…</option></select>
+          <div class="button-row">
+            <button id="btnUpdateNow" class="btn btn-primary" type="button">به‌روزرسانی همین دستگاه</button>
+            <button id="btnUpdateAll" class="btn btn-warning" type="button">به‌روزرسانی همهٔ دستگاه‌ها</button>
+          </div>
+        </div>
+        <div id="cmdMsg" class="msg" role="status" aria-live="polite"></div>
+        <p class="hint"><b>همهٔ دستگاه‌ها:</b> پیش از restart، دوربین و راهبند با ترتیب مشخص خاموش می‌شوند و بعد از بررسی سلامت، دوباره بالا می‌آیند.</p>
+      </div>
+    </section>
+
+    <section id="tab-global" class="tab-panel" hidden>
+      <div class="section-heading"><div><span class="eyebrow">EMERGENCY CONTROL</span><h2>قفل سراسری</h2><p>با دو دکمهٔ واضح، همهٔ نصب‌ها را یک‌جا باز یا قفل کنید.</p></div></div>
+      <div id="globalStatusCard" class="global-status-card">
+        <div id="gStatusIcon" class="global-status-icon" aria-hidden="true">✓</div>
+        <div class="global-status-copy"><span id="gStatusBadge" class="pill pill-neutral">در حال بررسی</span><h3 id="gStateTitle">در حال بررسی وضعیت سراسری…</h3><p id="gStateDescription">در حال خواندن سیاست سراسری…</p></div>
+        <div class="global-updated"><span>آخرین تغییر</span><strong id="gUpdatedAt">—</strong></div>
+      </div>
+      <div class="card global-control-card">
+        <div class="section-heading"><div><h3>یک انتخاب، همهٔ دستگاه‌ها</h3><p>یادداشت را اختیاری پر کنید و یکی از دو گزینهٔ زیر را بزنید.</p></div></div>
+        <label class="field-label" for="gNote">یادداشت روی صفحهٔ قفل <span>(اختیاری)</span></label>
+        <input id="gNote" type="text" placeholder="مثلاً: نگهداری دوره‌ای یا قطعی موقت">
+        <div class="global-actions">
+          <button id="btnGlobalLocked" class="btn btn-danger btn-large" type="button"><span aria-hidden="true">⛔</span> قفل اضطراری همهٔ دستگاه‌ها</button>
+          <button id="btnGlobalSave" class="btn btn-success btn-large" type="button"><span aria-hidden="true">✓</span> باز کردن همهٔ دستگاه‌ها</button>
+        </div>
+        <div id="gMsg" class="msg" role="status" aria-live="polite"></div>
+        <input type="hidden" id="gStatus" value="active">
+        <p class="hint">قفل سراسری حتی نصب‌های کپی‌شده را هم در صورت تنظیم <code>unregistered: lock</code> می‌بندد. برای بازگرداندن، دکمهٔ سبز را بزنید.</p>
+      </div>
+    </section>
+
+    <section id="tab-search" class="tab-panel" hidden>
+      <div class="section-heading"><div><span class="eyebrow">PLATE SEARCH</span><h2>جست‌وجوی پلاک</h2><p>پلاک را بنویسید یا بچسبانید؛ نتیجه بین همهٔ دستگاه‌ها نمایش داده می‌شود.</p></div><span class="status-chip">همهٔ دستگاه‌ها</span></div>
+      <div class="card search-card">
+        <form id="searchForm" class="search-form">
+          <div class="search-box"><span class="search-icon" aria-hidden="true">⌕</span><input id="qPlate" type="search" placeholder="مثلاً 12ب345، ۱۲ب۳۴۵ یا 28-ی-689-23" autocomplete="off" dir="ltr" aria-label="شماره پلاک"><button id="btnClearSearch" class="clear-search" type="button" aria-label="پاک کردن جست‌وجو" hidden>×</button></div>
+          <button id="btnSearch" class="btn btn-primary btn-large" type="submit">جست‌وجو</button>
+        </form>
+        <div class="search-help"><span>عدد فارسی/انگلیسی و قالب ساده یا کانونیکال را می‌فهمد.</span><span>با Enter هم جست‌وجو می‌شود.</span></div>
+        <div id="qMsg" class="msg" role="status" aria-live="polite"></div>
+        <div id="qResult" class="search-results"><div class="empty-state"><span aria-hidden="true">⌕</span><strong>پلاک را اینجا جست‌وجو کنید</strong><small>تعداد رد شدن، دستگاه و زمان را یکجا ببینید.</small></div></div>
+      </div>
+
+      <div class="card events-card">
+        <div class="section-heading"><div><h3>آخرین رخدادها</h3><p>آخرین فعالیت‌های ثبت‌شده در همهٔ نصب‌ها.</p></div><button id="btnRefreshEvents" class="btn btn-ghost btn-small" type="button">↻ به‌روزرسانی</button></div>
+        <div id="evMsg" class="msg" role="status" aria-live="polite"></div>
+        <div class="table-wrap"><table id="evTable">
+          <thead><tr><th>زمان</th><th>پلاک</th><th>وضعیت</th><th>جهت</th><th>دوربین</th><th>دستگاه</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+    </section>
   </div>
 </div>
 
-<div class="wrap" id="app" style="display:none">
-  <div class="top">
-    <h1>مرکز کنترل ایران‌پلاک</h1>
-    <button class="ghost" id="btnLogout">خروج</button>
-  </div>
-  <div class="tabs">
-    <button data-t="devices" class="on">دستگاه‌ها</button>
-    <button data-t="global">قفل سراسری</button>
-    <button data-t="search">جست‌وجوی پلاک</button>
-  </div>
-
-  <div id="tab-devices">
-    <div class="card">
-      <h2>دستگاه‌های نصب‌شده (از heartbeat)</h2>
-      <div class="msg" id="devMsg"></div>
-      <div style="overflow-x:auto"><table id="devTable">
-        <thead><tr><th>میزبان</th><th>نسخه</th><th>کد دستگاه</th><th>آنلاین</th><th>وضعیت</th>
-        <th>مهلت</th><th>یادداشت</th><th></th></tr></thead><tbody></tbody></table></div>
-      <p class="hint">وضعیت: <span class="active">active</span> = فعال، <span class="locked">locked</span> = بسته (صفحهٔ قفل)،
-      <span class="suspended">suspended</span> = بسته با یادداشت سفارشی. «مهلت» خالی = بدون انقضا.</p>
-    </div>
-    <div class="card">
-      <h2>دستور راه دور</h2>
-      <div class="row">
-        <select id="cmdDev" style="min-width:260px"></select>
-        <button id="btnUpdateNow">به‌روزرسانی فوری (همین دستگاه)</button>
-        <button id="btnUpdateAll" class="danger">به‌روزرسانی همهٔ دستگاه‌ها</button>
-        <span class="msg" id="cmdMsg"></span>
-      </div>
-      <p class="hint"><b>به‌روزرسانی فوری:</b> همان دستگاه این لحظه بررسی و باند ۱ اعمال می‌شود (منتظر لحظهٔ بیکاری می‌ماند، حداکثر مهلت، بعد اعمال).
-      <b>همهٔ دستگاه‌ها:</b> به هر دستگاه دستور UPDATE_ALL می‌رود — بررسی فوری + اعمال بلافاصله با «نگهداشت» دوربین/راهبند؛ قطعی کمتر از ~۳۰ ثانیه و بعد خودکار بالا می‌آید.</p>
-    </div>
-  </div>
-
-  <div id="tab-global" style="display:none">
-    <div class="card">
-      <h2>کلید اصلی — همهٔ دستگاه‌ها</h2>
-      <div class="row">
-        <label class="hint">وضعیت سراسری:</label>
-        <select id="gStatus"><option value="active">active — همه فعال</option>
-        <option value="locked">locked — همه بسته</option></select>
-        <input id="gNote" placeholder="یادداشت (روی صفحهٔ قفل نمایش داده می‌شود)" style="flex:1">
-        <button id="btnGlobalSave">ذخیره</button>
-        <span class="msg" id="gMsg"></span>
-      </div>
-      <p class="hint">قفل سراسری روی همهٔ نصب‌ها اعمال می‌شود؛ حتی نسخه‌های کپی‌شده‌ای که شناسهٔ ثبت‌شده ندارند
-      (اگر در cloud.json دستگاه‌ها «unregistered: lock» تنظیم شده باشد). برگرداندن با یک کلیک.</p>
-    </div>
-  </div>
-
-  <div id="tab-search" style="display:none">
-    <div class="card">
-      <h2>جست‌وجوی پلاک بین همهٔ دستگاه‌ها</h2>
-      <div class="row">
-        <input id="qPlate" placeholder="پلاک، مثل 12ب345 یا 12ب345ایران" style="flex:1" dir="ltr">
-        <button id="btnSearch">جست‌وجو</button><span class="msg" id="qMsg"></span>
-      </div>
-      <div id="qResult"></div>
-    </div>
-    <div class="card">
-      <h2>آخرین رخدادها</h2>
-      <div style="overflow-x:auto"><table id="evTable">
-        <thead><tr><th>زمان</th><th>پلاک</th><th>وضعیت</th><th>جهت</th><th>دوربین</th><th>دستگاه</th></tr></thead>
-        <tbody></tbody></table></div>
-      <button class="ghost" id="btnRefreshEvents" style="margin-top:8px">به‌روزرسانی</button>
-    </div>
-  </div>
-</div>
-
+<noscript><div class="noscript">برای استفاده از مرکز کنترل، JavaScript را در مرورگر فعال کنید.</div></noscript>
 <script src="./panel.js"></script>
 </body>
 </html>
