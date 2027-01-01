@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مرکز کنترل — ایران‌پلاک</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="./config.js"></script>
+<style>
+  :root{--bg:#0b1220;--card:#131c2e;--line:#243149;--txt:#e7edf7;--mut:#93a3bd;--acc:#3b82f6;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b}
+  *{box-sizing:border-box}body{margin:0;font-family:Tahoma,sans-serif;background:var(--bg);color:var(--txt)}
+  .wrap{max-width:1000px;margin:0 auto;padding:16px}
+  h1{font-size:1.15rem;margin:0}h2{font-size:1rem;color:var(--mut);margin:0 0 12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+  input,select,button{font-family:inherit;font-size:.9rem;border-radius:9px;border:1px solid var(--line);
+    background:#0e1729;color:var(--txt);padding:8px 10px;outline:none}
+  input:focus,select:focus{border-color:var(--acc)}
+  button{cursor:pointer;background:var(--acc);border-color:var(--acc);color:#fff}
+  button.ghost{background:transparent;color:var(--mut)}button.danger{background:var(--bad);border-color:var(--bad)}
+  button:disabled{opacity:.5;cursor:default}
+  table{width:100%;border-collapse:collapse;font-size:.85rem}
+  th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  th{color:var(--mut);font-weight:600}
+  .pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.75rem;border:1px solid}
+  .on{color:var(--ok);border-color:var(--ok)} .off{color:var(--bad);border-color:var(--bad)}
+  .lk{color:var(--bad);border-color:var(--bad)} .ok{color:var(--ok);border-color:var(--ok)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+  .msg{color:var(--warn);font-size:.85rem;min-height:1.2em}
+  .locked{color:var(--bad)} .active{color:var(--ok)} .suspended{color:var(--warn)}
+  #login{max-width:360px;margin:8vh auto}
+  .tabs{display:flex;gap:6px;margin-bottom:12px}
+  .tabs button{background:transparent;border:1px solid var(--line);color:var(--mut)}
+  .tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+  code{direction:ltr;display:inline-block;background:#0e1729;border:1px solid var(--line);
+    border-radius:6px;padding:1px 7px;font-size:.8rem;color:#93c5fd}
+  .hint{color:var(--mut);font-size:.8rem;line-height:1.8}
+</style>
+</head>
+<body>
+<div class="wrap" id="login">
+  <div class="card">
+    <h1>🔒 مرکز کنترل ایران‌پلاک</h1>
+    <p class="hint">ورود مدیر — حسابی که در Supabase → Authentication ساخته شده است.</p>
+    <div class="row"><input id="email" type="email" placeholder="ایمیل مدیر" style="flex:1">
+    <input id="pass" type="password" placeholder="رمز ورود" style="flex:1"></div>
+    <div class="row" style="margin-top:10px"><button id="btnLogin">ورود</button><span class="msg" id="loginMsg"></span></div>
+  </div>
+</div>
+
+<div class="wrap" id="app" style="display:none">
+  <div class="top">
+    <h1>مرکز کنترل ایران‌پلاک</h1>
+    <button class="ghost" id="btnLogout">خروج</button>
+  </div>
+  <div class="tabs">
+    <button data-t="devices" class="on">دستگاه‌ها</button>
+    <button data-t="global">قفل سراسری</button>
+    <button data-t="search">جست‌وجوی پلاک</button>
+  </div>
+
+  <div id="tab-devices">
+    <div class="card">
+      <h2>دستگاه‌های نصب‌شده (از heartbeat)</h2>
+      <div class="msg" id="devMsg"></div>
+      <div style="overflow-x:auto"><table id="devTable">
+        <thead><tr><th>میزبان</th><th>نسخه</th><th>کد دستگاه</th><th>آنلاین</th><th>وضعیت</th>
+        <th>مهلت</th><th>یادداشت</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="hint">وضعیت: <span class="active">active</span> = فعال، <span class="locked">locked</span> = بسته (صفحهٔ قفل)،
+      <span class="suspended">suspended</span> = بسته با یادداشت سفارشی. «مهلت» خالی = بدون انقضا.</p>
+    </div>
+    <div class="card">
+      <h2>دستور راه دور</h2>
+      <div class="row">
+        <select id="cmdDev" style="min-width:260px"></select>
+        <button id="btnUpdateNow">به‌روزرسانی فوری (همین دستگاه)</button>
+        <button id="btnUpdateAll" class="danger">به‌روزرسانی همهٔ دستگاه‌ها</button>
+        <span class="msg" id="cmdMsg"></span>
+      </div>
+      <p class="hint"><b>به‌روزرسانی فوری:</b> همان دستگاه این لحظه بررسی و باند ۱ اعمال می‌شود (منتظر لحظهٔ بیکاری می‌ماند، حداکثر مهلت، بعد اعمال).
+      <b>همهٔ دستگاه‌ها:</b> به هر دستگاه دستور UPDATE_ALL می‌رود — بررسی فوری + اعمال بلافاصله با «نگهداشت» دوربین/راهبند؛ قطعی کمتر از ~۳۰ ثانیه و بعد خودکار بالا می‌آید.</p>
+    </div>
+  </div>
+
+  <div id="tab-global" style="display:none">
+    <div class="card">
+      <h2>کلید اصلی — همهٔ دستگاه‌ها</h2>
+      <div class="row">
+        <label class="hint">وضعیت سراسری:</label>
+        <select id="gStatus"><option value="active">active — همه فعال</option>
+        <option value="locked">locked — همه بسته</option></select>
+        <input id="gNote" placeholder="یادداشت (روی صفحهٔ قفل نمایش داده می‌شود)" style="flex:1">
+        <button id="btnGlobalSave">ذخیره</button>
+        <span class="msg" id="gMsg"></span>
+      </div>
+      <p class="hint">قفل سراسری روی همهٔ نصب‌ها اعمال می‌شود؛ حتی نسخه‌های کپی‌شده‌ای که شناسهٔ ثبت‌شده ندارند
+      (اگر در cloud.json دستگاه‌ها «unregistered: lock» تنظیم شده باشد). برگرداندن با یک کلیک.</p>
+    </div>
+  </div>
+
+  <div id="tab-search" style="display:none">
+    <div class="card">
+      <h2>جست‌وجوی پلاک بین همهٔ دستگاه‌ها</h2>
+      <div class="row">
+        <input id="qPlate" placeholder="پلاک، مثل 12ب345 یا 12ب345ایران" style="flex:1" dir="ltr">
+        <button id="btnSearch">جست‌وجو</button><span class="msg" id="qMsg"></span>
+      </div>
+      <div id="qResult"></div>
+    </div>
+    <div class="card">
+      <h2>آخرین رخدادها</h2>
+      <div style="overflow-x:auto"><table id="evTable">
+        <thead><tr><th>زمان</th><th>پلاک</th><th>وضعیت</th><th>جهت</th><th>دوربین</th><th>دستگاه</th></tr></thead>
+        <tbody></tbody></table></div>
+      <button class="ghost" id="btnRefreshEvents" style="margin-top:8px">به‌روزرسانی</button>
+    </div>
+  </div>
+</div>
+
+<script src="./panel.js"></script>
+</body>
+</html>

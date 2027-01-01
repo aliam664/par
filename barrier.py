@@ -1558,6 +1558,10 @@ class BarrierManager:
                 "faults": sum(1 for r in rows if r.get("state") == "fault"),
                 "barriers": [{"id": r["id"], "name": r["name"], "state": r["state"]} for r in rows]}
 
+    def pause_all(self) -> None:
+        """نگهداشت آپدیت: همهٔ راهبندها خاموش (بدون پالس)؛ apply_settings آنها را بازمی‌گرداند."""
+        self.shutdown()
+
     def shutdown(self) -> None:
         with self._lock:
             ctls = list(self._controllers.values())

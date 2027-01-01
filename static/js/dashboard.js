@@ -1537,7 +1537,7 @@ function barrierRowHtml(b, i, saved) {
     </div>
     <div class="form-grid">
       <div><label>نام راهبند</label><input class="b-name" type="text" value="${esc(name)}"></div>
-      <div><label>پورت سریال (COM جدا برای هر راهبند)</label>
+      <div><label>پورت سریال (COM آردوینو)</label>
         <select class="b-port-sel">${barrierPortSelectHtml(curPort)}</select>
         <input class="b-port" type="text" dir="ltr" value="${manualSel ? esc(curPort) : ''}" placeholder="COM5"${manualSel ? '' : ' style="display:none"'}>
         <div class="hint">پورت‌های USB/Arduino این کامپیوتر خودکار شناسایی می‌شوند؛ برای تست بدون سخت‌افزار SIM را انتخاب کنید.</div></div>
@@ -1545,7 +1545,7 @@ function barrierRowHtml(b, i, saved) {
         <select class="b-channel">
           <option value=""${curChan === '' ? ' selected' : ''}>بدون کانال — آردوینو/پورت اختصاصی</option>
           <option value="A"${curChan === 'A' ? ' selected' : ''}>A — بوم اول (رلهٔ روی D12)</option>
-          <option value="B"${curChan === 'B' ? ' selected' : ''}>B — بوم دوم (رلهٔ روی D11)</option>
+          <option value="B"${curChan === 'B' ? ' selected' : ''}>B — بوم دوم (رلهٔ روی D13)</option>
         </select>
         <div class="hint">دو راهبند روی <b>یک</b> آردوینو: پورت COM یکسان + یکی کانال A و دیگری B. دو آردوینوی جدا: هر دو بدون کانال (COM5 و COM6).</div></div>
       <div><label>سرعت ارتباط</label><select class="b-baud">${baudOpts}</select></div>

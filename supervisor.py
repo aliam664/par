@@ -25,6 +25,7 @@ import random
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -40,6 +41,7 @@ UPDATES = DATA / "updates"
 LOG_FILE = DATA / "autoupdate.log"
 STATUS_FILE = DATA / "autoupdate-status.json"
 DEVICE_FILE = DATA / "device_id.txt"
+UPDATE_NOW_FLAG = DATA / "update_now.flag"
 FAILED_FILE = UPDATES / "failed.json"
 
 DEFAULT_MANIFEST_URL = ("https://github.com/aliam664/par/raw/refs/heads/main/"
@@ -160,6 +162,9 @@ class Supervisor:
         UPDATES.mkdir(parents=True, exist_ok=True)
         self._status = {"state": "starting", "local_version": local_version(),
                         "device_id": self.device_id}
+        self._immediate_check = False   # UPDATE_NOW از مرکز کنترل
+        self._force_apply = False       # UPDATE_ALL: بدون انتظار بیکاری
+        self._cmd_lock = threading.Lock()
 
     # ---------------------------------------------------------- utilities
     def _device_id(self) -> str:
@@ -372,11 +377,24 @@ class Supervisor:
 
         log("update %s staged — waiting for an idle moment" % new_ver)
         self.set_status("ready", target_version=new_ver)
-        if self._wait_idle():
+        with self._cmd_lock:
+            force = self._force_apply
+            self._force_apply = False
+        if force:
+            log("UPDATE_ALL — applying immediately (cameras/barriers paused)")
+        elif self._wait_idle():
             log("system idle — applying %s" % new_ver)
         else:
             log("no idle moment within grace period — applying anyway (brief restart)")
         # اعمال: توقف کوتاه سرور → آپدیتر → بالا آمدن → چک سلامت
+        # مرتب‌سازی خاموشی: نخست دوربین‌ها/راهبند از HTTP توقف می‌شوند (پالس وسط کار نمی‌ماند)
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                "http://127.0.0.1:%d/api/barrier/__all__/pause" % self.cfg.port, method="POST")
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception:
+            pass   # سرور شاید از قبل خاموش باشد؛ مرتب‌سازی تلاشی است
         self.stop_server()
         rc = self._run_updater("update", str(staged))
         self.start_server()
@@ -411,6 +429,14 @@ class Supervisor:
                "ON" if cfg.sb_enabled else "off", local_version()))
         self.start_server()
         self.set_status("running")
+        # مرکز کنترل: حلقهٔ سبک دستورهای راه دور (به‌روزرسانی فوری) — مستقل از فاصلهٔ آپدیت
+        if cfg.sb_enabled:
+            try:
+                import cloud_link
+                threading.Thread(target=self._commands_loop, daemon=True,
+                                 name="cloud-commands").start()
+            except Exception as exc:
+                log("cloud commands loop skipped: %s" % exc)
         last_check = 0.0
         crash_delay = 2.0
         try:
@@ -433,6 +459,14 @@ class Supervisor:
                     crash_delay = min(crash_delay * 2, 60)
                     self.start_server()
                     continue
+                cmd_fired = False
+                with self._cmd_lock:
+                    if self._immediate_check:
+                        self._immediate_check = False
+                        cmd_fired = True
+                if cmd_fired:
+                    log("cloud command — immediate update check")
+                    last_check = 0.0
                 if cfg.enabled and time.time() - last_check >= cfg.check_interval_s:
                     last_check = time.time()
                     try:
@@ -445,6 +479,30 @@ class Supervisor:
             log("stop requested — shutting down server")
             self.stop_server(10)
             return 0
+
+    def _commands_loop(self) -> None:
+        """هر ۶۰ ثانیه دستورهای در انتظار این دستگاه را از مرکز کنترل می‌گیرد و اجرا می‌کند.
+
+        UPDATE_NOW → بررسی فوری آپدیت (باند ۱). UPDATE_ALL → بررسی فوری + آپدیت بدون انتظار
+        برای لحظهٔ بیکاری (باند ۲، از پنل فعال می‌شود)."""
+        try:
+            import cloud_link
+            link = cloud_link.CloudLink()
+        except Exception:
+            return
+        while True:
+            try:
+                for row in link.poll_commands():
+                    cmd = str(row.get("command") or "").upper()
+                    log("cloud command %s → %s" % (cmd, row.get("result")))
+                    if row.get("result") == "ok" and cmd in ("UPDATE_NOW", "UPDATE_ALL"):
+                        with self._cmd_lock:
+                            if cmd == "UPDATE_ALL":
+                                self._force_apply = True
+                            self._immediate_check = True
+            except Exception:
+                pass
+            time.sleep(60)
 
 
 def main() -> int:
