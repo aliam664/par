@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/css/appearance.css">
 <link rel="stylesheet" href="/css/about.css">
 <link rel="stylesheet" href="/css/design3.css">
+<link rel="stylesheet" href="/css/design4.css">
 <link rel="icon" href="data:,">
 </head>
 <body class="simple">
@@ -290,6 +291,85 @@
   </main>
 </div>
 
+
+<!-- ═══ v1.26.0: حالت چهارم طراحی (داشبورد سادهٔ مدرن) ═══ -->
+<div class="d4-wrap hidden" id="d4Wrap">
+  <header class="d4-top">
+    <div class="d4-brand">
+      <span class="d4-brand-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14M4 17l1.6-5.2A2 2 0 0 1 7.5 10h9a2 2 0 0 1 1.9 1.8L20 17"/><path d="M3 17h18v2a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2z"/></svg></span>
+      <b data-i18n="پلاک‌خوان هوشمند">پلاک‌خوان هوشمند</b>
+    </div>
+    <span class="d4-sys" id="d4SysStatus"><i></i><span id="d4SysTxt" data-i18n="آفلاین">آفلاین</span></span>
+    <span class="d4-clock">
+      <span id="d4Date">—</span>
+      <i class="d4-vsep" aria-hidden="true"></i>
+      <b id="d4ClockT" class="num">—</b>
+    </span>
+    <div class="d4-actions">
+      <div class="d4-notif" id="d4Notif">
+        <button type="button" class="d4-iconbtn" id="d4NotifBtn" data-d4-act="notif" data-i18n-aria="اعلان‌ها" data-i18n-title="اعلان‌ها" aria-label="اعلان‌ها" title="اعلان‌ها"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6H4c.5-.5 2-2 2-6z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><span class="d4-badge hidden" id="d4NotifCount">۰</span></button>
+        <div class="d4-notif-list hidden" id="d4NotifList"></div>
+      </div>
+      <button type="button" class="d4-iconbtn" data-d4-act="settings" data-i18n-aria="تنظیمات" data-i18n-title="تنظیمات" aria-label="تنظیمات" title="تنظیمات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></button>
+    </div>
+  </header>
+  <main class="d4-main">
+    <div class="d4-barrier" id="d4BarrierSlot"></div>
+    <section class="d4-cams" aria-label="دوربین‌ها">
+      <article class="d4-cam d4-cam-a" data-d4-panel="A">
+        <header class="d4-cam-head">
+          <span class="d4-cam-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.2"/></svg></span>
+          <span class="d4-cam-title"><b id="d4CamNameA" data-i18n="دوربین شماره یک">دوربین شماره یک</b><small class="d4-cam-num">CAM 1</small></span>
+          <span class="d4-online" id="d4OnlineA"><i></i><span data-i18n="آفلاین">آفلاین</span></span>
+        </header>
+        <div class="d4-slot" id="d4SlotA"></div>
+        <div class="d4-ctl" id="d4CtlA"></div>
+        <div class="d4-idwrap" id="d4CardA"></div>
+      </article>
+      <article class="d4-cam d4-cam-b" data-d4-panel="B">
+        <header class="d4-cam-head">
+          <span class="d4-cam-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.2"/></svg></span>
+          <span class="d4-cam-title"><b id="d4CamNameB" data-i18n="دوربین شماره دوم">دوربین شماره دوم</b><small class="d4-cam-num">CAM 2</small></span>
+          <span class="d4-online" id="d4OnlineB"><i></i><span data-i18n="آفلاین">آفلاین</span></span>
+        </header>
+        <div class="d4-slot" id="d4SlotB"></div>
+        <div class="d4-ctl" id="d4CtlB"></div>
+        <div class="d4-idwrap" id="d4CardB"></div>
+      </article>
+    </section>
+    <section class="d4-bottom">
+      <section class="d4-hist" aria-label="تاریخچه ترددها">
+        <header class="d4-hhead">
+          <h3 data-i18n="تاریخچه ترددها">تاریخچه ترددها</h3>
+          <button type="button" class="d4-search" data-d4-act="history" data-i18n-title="جست‌وجو در تاریخچه" title="جست‌وجو در تاریخچه" aria-label="جست‌وجو در تاریخچه"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span data-i18n="جست‌وجو">جست‌وجو</span></button>
+        </header>
+        <div class="d4-twrap">
+          <table class="d4-table">
+            <thead><tr>
+              <th data-i18n="تصویر خودرو">تصویر خودرو</th>
+              <th data-i18n="شماره پلاک">شماره پلاک</th>
+              <th data-i18n="دوربین ثبت‌کننده">دوربین ثبت‌کننده</th>
+              <th data-i18n="نام مالک">نام مالک</th>
+              <th data-i18n="تاریخ و ساعت">تاریخ و ساعت</th>
+              <th data-i18n="نوع تردد">نوع تردد</th>
+              <th data-i18n="وضعیت تردد">وضعیت تردد</th>
+            </tr></thead>
+            <tbody id="d4HistBody"></tbody>
+          </table>
+        </div>
+      </section>
+      <aside class="d4-stats" aria-label="آمار">
+        <div class="d4-stat"><small data-i18n="تعداد کل ترددها">تعداد کل ترددها</small><b id="d4StatTotal">۰</b></div>
+        <div class="d4-stat ok"><small data-i18n="پلاک‌های مجاز">پلاک‌های مجاز</small><b id="d4StatOk">۰</b></div>
+        <div class="d4-stat bad"><small data-i18n="پلاک‌های غیرمجاز">پلاک‌های غیرمجاز</small><b id="d4StatBad">۰</b></div>
+        <div class="d4-stat warn"><small data-i18n="پلاک‌های ثبت‌نشده">پلاک‌های ثبت‌نشده</small><b id="d4StatUnreg">۰</b></div>
+        <div class="d4-stat c1"><small data-i18n="تردد دوربین اول">تردد دوربین اول</small><b id="d4StatCam1">۰</b></div>
+        <div class="d4-stat c2"><small data-i18n="تردد دوربین دوم">تردد دوربین دوم</small><b id="d4StatCam2">۰</b></div>
+      </aside>
+    </section>
+  </main>
+</div>
+
 <div id="modalRoot"></div>
 <div class="toast-wrap" id="toastWrap"></div>
 <audio id="sndPlayer" preload="auto"></audio>
@@ -298,5 +378,6 @@
 <script src="/js/about.js"></script>
 <script src="/js/easy.js"></script>
 <script src="/js/design3.js"></script>
+<script src="/js/design4.js"></script>
 </body>
 </html>
