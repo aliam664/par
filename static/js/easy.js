@@ -298,6 +298,7 @@ async function ezStop(silent = false) {
   $('#ezPlateWrap')?.classList.add('hidden');
   $('#ezOwnerBox')?.classList.add('hidden');
   window.EZD3?.resetSlot('A');
+  window.EZD4?.resetSlot('A');
   if ($('#ezStart')) $('#ezStart').disabled = false;
   if ($('#ezStop')) $('#ezStop').disabled = true;
   if (!silent) toast(tr('دوربین خاموش شد'));
@@ -625,6 +626,7 @@ async function ez2Stop(silent = false) {
   if ($('#ezStart2')) $('#ezStart2').disabled = false;
   if ($('#ezStop2')) $('#ezStop2').disabled = true;
   window.EZD3?.resetSlot('B');
+  window.EZD4?.resetSlot('B');
   if (!silent) toast(tr('دوربین دوم خاموش شد'));
 }
 
@@ -814,6 +816,7 @@ function ezRender(out, slot = 'A') {
     // v1.9.2 — تا وقتی صبر تمام نشده، نتیجهٔ فعلی روی صفحه می‌ماند (پرش نمی‌کند)
     if (ezHoldActive()) return;
     window.EZD3?.renderSlot(slot, out);
+    window.EZD4?.renderSlot(slot, out);
     // هنوز تصمیمی صادر نشده: یا در حال رأی‌گیری است یا پلاکی دیده نشده
     if (out.canonical || out.plate) {
       ezVerdict('idle', '◌', tr('در حال تأیید…'),
@@ -855,6 +858,7 @@ function ezRender(out, slot = 'A') {
   }
   ezRenderWho(out);
   window.EZD3?.renderSlot(slot, out);
+  window.EZD4?.renderSlot(slot, out);
   ezHoldStart(key);
   // کلید صدا: هر رویداد تازه یک بار؛ اگر سرور شناسه نداد، پلاک+وضعیت+جهت
   ez.lastEventId = d.event_id || ez.lastEventId || 0;
@@ -903,6 +907,7 @@ async function loadEasyHistory() {
     const cnt = $('#ezHistCount'); if (cnt) cnt.textContent = ezNum(rows.length);
     ezUpdateLastCard(rows[0] || null);
     window.EZD3?.fillHistory(rows);
+    window.EZD4?.fillHistory(rows);
     if (!rows.length) { box.innerHTML = `<div class="ez-empty">${esc(tr('فعلاً ترددی ثبت نشده است'))}</div>`; return; }
     box.innerHTML = rows.slice(0, 10).map((e) => {
       const tagCls = e.status === 1 ? 'ok' : e.status === 0 ? 'bad' : 'warn';
@@ -952,6 +957,7 @@ function refreshEasy() {
       if (!tEl) { const el = $('#ezClock'); if (el) el.textContent = c.t; }
     } catch { /* بی‌صدا */ }
     window.EZD3?.tickClock(now);
+    window.EZD4?.tickClock(now);
   };
   ez._tickClock = tickEzClock;
   tickEzClock();
@@ -1078,6 +1084,7 @@ function bindEasy() {
         ez._rsig = '';
       }
       window.EZD3?.updateOwnerPhoto(plate, r.photo);
+      window.EZD4?.updateOwnerPhoto(plate, r.photo);
       ezHoldClear();
       if (ez.lastOut) ezRender(ez.lastOut); else ezRenderWho(ez.lastOut || {});
     } catch (err) {
@@ -1126,17 +1133,20 @@ async function ezHealthTick() {
       if (txt) txt.textContent = tr('خطای موتور تشخیص');
       $('#ezConnDot')?.classList.remove('on');
       window.EZD3?.setHealth(true, true);
+      window.EZD4?.setHealth(true, true);
       return;
     }
     if (bar) bar.classList.add('hidden');
     if (txt) txt.textContent = tr('سامانه وصل');
     $('#ezConnDot')?.classList.add('on');
     window.EZD3?.setHealth(true, false);
+    window.EZD4?.setHealth(true, false);
   } catch {
     if (bar) bar.classList.remove('hidden');
     if (txt) txt.textContent = tr('سامانه قطع');
     $('#ezConnDot')?.classList.remove('on');
     window.EZD3?.setHealth(false, false);
+    window.EZD4?.setHealth(false, false);
   }
 }
 
@@ -1261,6 +1271,7 @@ async function ezBoot() {
   EZAppearance.onChange(ezRelang);
   bindEasy();
   window.EZD3?.init();
+  window.EZD4?.init();
   ezSyncMute();
   EZAppearance.syncLangBtn();
   ezSyncLayoutBtn();
@@ -1418,6 +1429,7 @@ function ezClearDisplay() {
   $('#ezPlateWrap')?.classList.add('hidden');
   $('#ezOwnerBox')?.classList.add('hidden');
   window.EZD3?.resetAll();
+  window.EZD4?.resetAll();
   ezVerdict('idle', '◌', tr('در انتظار خودرو'), tr('خودرو را مقابل دوربین نگه دارید'));
   toast(tr('نمایش پاک شد — اطلاعات دیتابیس دست‌نخورده است'));
 }
@@ -1436,6 +1448,7 @@ function ezRelang() {
   if (ez._tickClock) ez._tickClock();
   ezSyncLayoutBtn();
   window.EZD3?.sync();
+  window.EZD4?.sync();
   if (!$('#ezSndDlg')?.classList.contains('hidden')) ezSndOpen();
   if (!$('#apAboutDlg')?.classList.contains('hidden')) ezAboutRender();
   if (!$('#ezSearchDlg')?.classList.contains('hidden')) ezSearchRun();
@@ -1547,14 +1560,14 @@ async function ezSearchRun() {
 }
 
 /* ───────────────── v1.24.0: جابه‌جایی بین حالت اول (کلاسیک) و حالت دوم (مدرن) ───────────────── */
-const EZ_LAYOUTS = ['classic', 'modern', 'design3'];
+const EZ_LAYOUTS = ['classic', 'modern', 'design3', 'design4'];
 function ezSyncLayoutBtn() {
   const b = $('#ezLayoutBtn');
   if (!b) return;
   const cur = (window.EZAppearance && window.EZAppearance.state.layout) || 'classic';
   const next = EZ_LAYOUTS[(EZ_LAYOUTS.indexOf(cur) + 1) % EZ_LAYOUTS.length];
-  b.textContent = next === 'modern' ? tr('حالت دوم') : next === 'design3' ? tr('حالت سوم') : tr('حالت اول');
-  b.title = next === 'modern' ? tr('نمای مدرن و حرفه‌ای') : next === 'design3' ? tr('نمای جدید داشبورد') : tr('بازگشت به نمای کلاسیک');
+  b.textContent = next === 'modern' ? tr('حالت دوم') : next === 'design3' ? tr('حالت سوم') : next === 'design4' ? tr('حالت چهارم') : tr('حالت اول');
+  b.title = next === 'modern' ? tr('نمای مدرن و حرفه‌ای') : next === 'design3' ? tr('نمای جدید داشبورد') : next === 'design4' ? tr('نمای سادهٔ مدرن') : tr('بازگشت به نمای کلاسیک');
 }
 function ezToggleLayout() {
   const u = window.EZAppearance;
@@ -1566,8 +1579,9 @@ function ezToggleLayout() {
   u.apply();
   ezSyncLayoutBtn();
   window.EZD3?.sync();
+  window.EZD4?.sync();
   if (u.renderPanel && !$('#apDlg')?.classList.contains('hidden')) u.renderPanel();
-  toast(next === 'modern' ? tr('حالت دوم فعال شد') : next === 'design3' ? tr('حالت سوم فعال شد') : tr('حالت اول فعال شد'), 'ok');
+  toast(next === 'modern' ? tr('حالت دوم فعال شد') : next === 'design3' ? tr('حالت سوم فعال شد') : next === 'design4' ? tr('حالت چهارم فعال شد') : tr('حالت اول فعال شد'), 'ok');
 }
 
 document.addEventListener('DOMContentLoaded', ezBoot);

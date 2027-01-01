@@ -56,7 +56,7 @@ function ezApLoad() {
   if (!EZ_SKINS[d.skin]) d.skin = 'classic';
   if (!EZ_RADII[d.radius]) d.radius = 'soft';
   if (!EZ_PATTERNS[d.pattern]) d.pattern = 'none';
-  if (!['classic', 'modern', 'design3'].includes(d.layout)) d.layout = 'classic';
+  if (!['classic', 'modern', 'design3', 'design4'].includes(d.layout)) d.layout = 'classic';
   if (!EZ_HEX.test(d.customAccent || '')) d.customAccent = '';
   if (!['light', 'dark', 'auto'].includes(d.theme)) d.theme = 'dark';
   if (!['fa', 'en'].includes(d.lang)) d.lang = 'fa';
@@ -407,6 +407,29 @@ const AP_EN = {
   'دوربین آماده است': 'Camera is ready',
   'جست‌وجو در تاریخچه': 'Search history',
   'باز کردن منوی کاربر': 'Open user menu',
+  /* v1.26.0 — حالت چهارم طراحی (داشبورد سادهٔ مدرن) */
+  'حالت چهارم': 'Mode 4',
+  'حالت چهارم فعال شد': 'Mode 4 is on',
+  'نمای سادهٔ مدرن': 'Simple modern dashboard',
+  'پلاک‌خوان هوشمند': 'Smart Plate Reader',
+  'اعلان‌ها': 'Notifications',
+  'دوربین شماره یک': 'Camera 1',
+  'دوربین شماره دوم': 'Camera 2',
+  'دوربین ثبت‌کننده': 'Recording camera',
+  'تاریخ و ساعت': 'Date and time',
+  'وضعیت تردد': 'Traffic status',
+  'تعداد کل ترددها': 'Total traffic',
+  'پلاک‌های مجاز': 'Allowed plates',
+  'پلاک‌های غیرمجاز': 'Denied plates',
+  'پلاک‌های ثبت‌نشده': 'Unregistered plates',
+  'تردد دوربین اول': 'Camera 1 traffic',
+  'تردد دوربین دوم': 'Camera 2 traffic',
+  'مدل خودرو': 'Vehicle model',
+  'رنگ خودرو': 'Vehicle color',
+  'وضعیت ثبت پلاک': 'Plate registration',
+  'ثبت‌شده': 'Registered',
+  'در انتظار تشخیص…': 'Waiting for detection…',
+  'اعلان تازه‌ای نیست': 'No new notifications',
 };
 
 /* tr('متن فارسی') → انگلیسی وقتی زبان انگلیسی است */
@@ -482,6 +505,7 @@ function ezApApply() {
   body.dataset.ezLayout = ezApState.layout;
   body.classList.toggle('ez-modern', ezApState.layout === 'modern');
   body.classList.toggle('ez-design3', ezApState.layout === 'design3');
+  body.classList.toggle('ez-design4', ezApState.layout === 'design4');
   body.dataset.ezAnim = ezApState.anim ? 'on' : 'off';
   root.dataset.ezFont = ezApState.font;
   root.style.fontSize = ezApState.font === 'sm' ? '14px' : ezApState.font === 'lg' ? '18px' : '16px';
@@ -572,7 +596,7 @@ function ezApRenderPanel() {
   const curCustom = EZ_HEX.test(s.customAccent || '') ? s.customAccent : '#6c8cff';
   body.innerHTML = `
     <div class="ap-field"><label>${esc(tr('تم آماده'))}</label><div class="ap-swatches ap-skins" data-ap-group="skin">${skinItems}</div></div>
-    <div class="ap-field"><label>${esc(tr('حالت نمایش'))}</label>${ezApSeg('layout', [['classic', tr('حالت اول')], ['modern', tr('حالت دوم')], ['design3', tr('حالت سوم')]], s.layout)}</div>
+    <div class="ap-field"><label>${esc(tr('حالت نمایش'))}</label>${ezApSeg('layout', [['classic', tr('حالت اول')], ['modern', tr('حالت دوم')], ['design3', tr('حالت سوم')], ['design4', tr('حالت چهارم')]], s.layout)}</div>
     <div class="ap-field"><label>${esc(tr('تم'))}</label>${ezApSeg('theme', [['light', tr('روشن')], ['dark', tr('تیره')], ['auto', tr('خودکار')]], s.theme)}</div>
     <div class="ap-field"><label>${esc(tr('رنگ اصلی'))}</label><div class="ap-swatches" data-ap-group="accent">${accItems}<button type="button" data-ap-val="custom" class="${s.accent === 'custom' ? 'on' : ''}"><i style="background:${curCustom}"></i>${esc(tr('رنگ سفارشی'))}</button></div>
       <div class="ap-color-row"><label for="apAccentCustom">${esc(tr('انتخاب رنگ دلخواه'))}</label><input type="color" id="apAccentCustom" value="${esc(curCustom)}"></div></div>

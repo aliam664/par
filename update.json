@@ -1,19 +1,24 @@
 {
-  "version": "1.25.1",
-  "date": "2026-12-29",
-  "title": "رفع باگ راهبند در تنظیمات + حالت سوم حالت ساده + همهٔ قابلیت‌های نسخهٔ ۱.۲۴.۰",
+  "version": "1.27.0",
+  "date": "2027-01-01",
+  "title": "حالت چهارم حالت ساده: داشبورد سادهٔ مدرن با دو دوربین مستقل",
   "from_version": "1.16.0",
   "cumulative": true,
   "notes": [
+    "حالت چهارم طراحی در حالت ساده: هدر کم‌ارتفاع با عنوان «پلاک‌خوان هوشمند»، وضعیت آنلاین، تاریخ و ساعت، اعلان‌ها و تنظیمات",
+    "دو پنل دوربین مستقل (دوربین شماره یک در چپ، دوربین شماره دوم در راست) با تصویر زنده ۱۶:۹، نشانگر اتصال و نام اختصاصی هر دوربین",
+    "کارت شناسایی اختصاصی زیر هر دوربین: عکس مالک، نام، شماره پلاک، مدل خودرو، رنگ خودرو، وضعیت ثبت پلاک و وضعیت مجاز/غیرمجاز/ثبت‌نشده",
+    "جدول تاریخچهٔ ترددها با ستون‌های تصویر خودرو، شماره پلاک، دوربین ثبت‌کننده، نام مالک، تاریخ و ساعت، نوع تردد و وضعیت تردد",
+    "کارت آمار واقعی: تعداد کل ترددها، پلاک‌های مجاز، غیرمجاز و ثبت‌نشده (از /api/stats) و تردد دوربین اول و دوم",
+    "انتخابگر طراحی حالا چهار گزینه دارد: حالت اول، حالت دوم، حالت سوم و حالت چهارم؛ سه طراحی قبلی دست‌نخورده‌اند",
+    "اطلاعات دو دوربین کاملاً مستقل است و هر دوربین فقط داده‌های خودش را نمایش می‌دهد؛ تغییر طراحی بدون قطع دوربین و بدون پاک‌شدن تاریخچه",
+    "این بسته تجمیعی است و از نسخهٔ ۱.۱۶.۰ تا ۱.۲۷.۰ را پوشش می‌دهد؛ شامل تغییرات ۱.۲۵.۱ تا ۱.۲۶.۰ (رفع باگ راهبند، حالت سوم، دو راهبند روی یک آردوینو) نیز هست؛ دادهٔ data/ و تنظیمات تغییر نمی‌کند",
     "رفع باگ تنظیمات راهبند: اگر راهبند ذخیره شده ولی «اتصال راهبند فعال باشد» خاموش باشد، دیگر پیام «ابتدا تنظیمات راهبند را ذخیره کنید» نمایش داده نمی‌شود و پیام درست «ذخیره شده — غیرفعال» می‌آید",
     "نمایش «ذخیره شده — غیرفعال» کنار ردیف راهبند در تنظیمات + هشدار زرد بعد از ذخیره با اتصال خاموش",
-    "این بسته تجمیعی است و از نسخهٔ ۱.۱۶.۰ تا ۱.۲۵.۰ را پوشش می‌دهد؛ شامل قابلیت‌های کامل ۱.۲۴.۰ (راهبند دوکاناله با حالت پله‌ای و جهت بازشدن، آمار تردد، درباره ما) و حالت سوم حالت ساده",
     "قبل از اعمال، نسخهٔ نصب‌شده را با python updater.py info بررسی کنید؛ دادهٔ data/ و تنظیمات تغییر نمی‌کند",
     "حالت سوم حالت ساده: نمای شبانه با دو پنل دوربین ورودی و خروجی، کارت پلاک، نام، شماره واحد، تلفن و تصویر مالک و کادر سبز/قرمز مجاز یا غیرمجاز",
     "نوار بالا با نام «پارکینگ هوشمند»، وضعیت «سامانه فعال»، تاریخ شمسی، ساعت زنده و «کاربر مدیر»؛ نوار کناری با داشبورد، گزارش‌ها، تنظیمات، راهنما و خروج",
-    "جدول تاریخچهٔ ترددها با مرتب‌سازی ستون‌ها و جست‌وجوی پلاک؛ سه کارت آماری کل تردد امروز، ورود مجاز و آخرین زمان ثبت تردد",
-    "همهٔ داده‌ها از پایگاه داده و دوربین‌های واقعی برنامه می‌آید؛ نام، واحد، تلفن و عکس مالک از رویدادهای واقعی خوانده می‌شود",
-    "جابه‌جایی بین حالت اول، دوم و سوم با دکمهٔ سربرگ، پنجرهٔ ظاهر و کلید M؛ حالت‌های اول و دوم تغییر نکرده‌اند"
+    "جدول تاریخچهٔ ترددها با مرتب‌سازی ستون‌ها و جست‌وجوی پلاک؛ سه کارت آماری کل تردد امروز، ورود مجاز و آخرین زمان ثبت تردد"
   ],
   "files": [
     {
@@ -65,6 +70,14 @@
       "op": "replace"
     },
     {
+      "path": "static/css/about.css",
+      "op": "replace"
+    },
+    {
+      "path": "static/css/appearance.css",
+      "op": "replace"
+    },
+    {
       "path": "static/css/base.css",
       "op": "replace"
     },
@@ -73,7 +86,19 @@
       "op": "replace"
     },
     {
+      "path": "static/css/design3.css",
+      "op": "replace"
+    },
+    {
+      "path": "static/css/design4.css",
+      "op": "replace"
+    },
+    {
       "path": "static/css/easy.css",
+      "op": "replace"
+    },
+    {
+      "path": "static/css/vehicle-stats.css",
       "op": "replace"
     },
     {
@@ -85,6 +110,14 @@
       "op": "replace"
     },
     {
+      "path": "static/js/about.js",
+      "op": "replace"
+    },
+    {
+      "path": "static/js/appearance.js",
+      "op": "replace"
+    },
+    {
       "path": "static/js/core.js",
       "op": "replace"
     },
@@ -93,7 +126,95 @@
       "op": "replace"
     },
     {
+      "path": "static/js/design3.js",
+      "op": "replace"
+    },
+    {
+      "path": "static/js/design4.js",
+      "op": "replace"
+    },
+    {
       "path": "static/js/easy.js",
+      "op": "replace"
+    },
+    {
+      "path": "static/js/vehicle-stats.js",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/confirm_bell.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/confirm_bright.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/confirm_double.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/confirm_notes.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/confirm_rise.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/confirm_soft.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/denied_alarm.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/denied_buzz2.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/denied_descend.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/denied_double.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/denied_flat.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/denied_short.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/warn_alert.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/warn_beeps.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/warn_chime.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/warn_knock.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/warn_pulse.wav",
+      "op": "replace"
+    },
+    {
+      "path": "static/sounds/warn_whoop.wav",
+      "op": "replace"
+    },
+    {
+      "path": "vehicle_stats.py",
       "op": "replace"
     },
     {
@@ -101,52 +222,21 @@
       "op": "replace"
     },
     {
+      "path": "توضیح-کارکرد-رله.md",
+      "op": "replace"
+    },
+    {
       "path": "راهنمای-اتصال-راهبند.md",
       "op": "replace"
     },
     {
-      "path": "static/js/appearance.js",
-      "op": "replace"
-    },
-    {
-      "path": "static/css/appearance.css",
-      "op": "replace"
-    },
-    {
-      "path": "update.json",
+      "path": "گزارش-کامل-گفتگو-و-سیستم-راهبند.md",
       "op": "replace"
     }
   ],
   "new_files": [
-    "static/css/about.css",
-    "static/css/appearance.css",
-    "static/css/vehicle-stats.css",
-    "static/js/about.js",
-    "static/js/appearance.js",
-    "static/js/vehicle-stats.js",
-    "static/sounds/confirm_bell.wav",
-    "static/sounds/confirm_bright.wav",
-    "static/sounds/confirm_double.wav",
-    "static/sounds/confirm_notes.wav",
-    "static/sounds/confirm_rise.wav",
-    "static/sounds/confirm_soft.wav",
-    "static/sounds/denied_alarm.wav",
-    "static/sounds/denied_buzz2.wav",
-    "static/sounds/denied_descend.wav",
-    "static/sounds/denied_double.wav",
-    "static/sounds/denied_flat.wav",
-    "static/sounds/denied_short.wav",
-    "static/sounds/warn_alert.wav",
-    "static/sounds/warn_beeps.wav",
-    "static/sounds/warn_chime.wav",
-    "static/sounds/warn_knock.wav",
-    "static/sounds/warn_pulse.wav",
-    "static/sounds/warn_whoop.wav",
-    "vehicle_stats.py",
-    "توضیح-کارکرد-رله.md",
-    "گزارش-کامل-گفتگو-و-سیستم-راهبند.md",
-    "static/css/design3.css",
-    "static/js/design3.js"
+    "static/css/design4.css",
+    "static/js/design4.js"
   ],
   "deleted": []
 }

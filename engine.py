@@ -220,6 +220,7 @@ class AccessEngine:
         resident_public = {
             "id": resident["id"], "full_name": resident["full_name"], "unit": resident["unit"],
             "photo": resident["photo"], "phone": resident["phone"], "role": resident["role"],
+            "make": vehicle.get("make") or "", "color": vehicle.get("color") or "",
         }
         d = Decision(
             status=STATUS_ALLOWED, status_text=STATUS_TEXT[STATUS_ALLOWED], allowed=True,

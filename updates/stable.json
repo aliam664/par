@@ -1,6 +1,6 @@
 {
-  "version": "1.25.1",
-  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.25.1.zip",
-  "sha256": "ffc52941e9c550a6030f8ea5358223377bafbd2cea6db632dcbd6389f05637db",
-  "notes": "بستهٔ تجمیعی نسخهٔ ۱.۲۵.۱: رفع باگ راهبند در تنظیمات + حالت سوم حالت ساده + همهٔ قابلیت‌های کامل ۱.۲۴.۰ — از نسخهٔ ۱.۱۶.۰ تا ۱.۲۵.۱"
+  "version": "1.27.0",
+  "zip_url": "https://github.com/aliam664/par/raw/refs/heads/main/IranLPR-Update-FULL-v1.27.0.zip",
+  "sha256": "e81eea6770d1f81548002ffdaaf37d1881efac07efd7b0f3735d984b21175668",
+  "notes": "بستهٔ تجمیعی نسخهٔ ۱.۲۷.۰: حالت چهارم حالت ساده (داشبورد سادهٔ مدرن با دو دوربین مستقل) + حالت سوم، رفع باگ راهبند و دو راهبند روی یک آردوینو (۱.۲۶.۰) — از نسخهٔ ۱.۱۶.۰ تا ۱.۲۷.۰"
 }

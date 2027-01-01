@@ -1,0 +1,413 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   پارکینگ هوشمند — design4.css (حالت چهارم طراحی، فقط حالت ساده /easy.html)
+   داشبورد سادهٔ مدرن و حرفه‌ای: پس‌زمینهٔ #081426، پنل‌های #10233D، رنگ اصلی
+   #38BDF8، سبز مجاز #10B981، قرمز غیرمجاز #EF4444، نارنجی ثبت‌نشده #F59E0B.
+   فقط وقتی body.ez-design4 فعال است اعمال می‌شود؛ سه طراحی قبلی دست‌نخورده‌اند.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+body.simple.ez-design4 {
+  display: block;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  color: #F8FAFC;
+  background: #081426 !important;
+}
+body.simple.ez-design4::before { display: none !important; }
+body.simple.ez-design4 .ez-top,
+body.simple.ez-design4 .ez-main,
+body.simple.ez-design4 .ez-connbar { display: none !important; }
+
+.d4-wrap.hidden { display: none !important; }
+
+.ez-design4 .d4-wrap {
+  --d4-bg: #081426;
+  --d4-panel: #10233D;
+  --d4-panel-2: #0C1B31;
+  --d4-line: rgba(56, 189, 248, .18);
+  --d4-primary: #38BDF8;
+  --d4-ok: #10B981;
+  --d4-bad: #EF4444;
+  --d4-warn: #F59E0B;
+  --d4-txt: #F8FAFC;
+  --d4-txt2: #94A3B8;
+  /* هم‌راستا کردن اجزای مشترک با پالت حالت چهارم */
+  --brand: #38BDF8;
+  --brand-2: #0EA5E9;
+  --brand-ink: #081426;
+  --txt: #F8FAFC;
+  --txt-2: #94A3B8;
+  --muted: #94A3B8;
+  --line: rgba(56, 189, 248, .18);
+  --line-2: rgba(56, 189, 248, .36);
+  --ok: #10B981;
+  --bad: #EF4444;
+  --warn: #F59E0B;
+  --surface: rgba(255, 255, 255, .04);
+  --surface-2: rgba(255, 255, 255, .07);
+  --surface-3: rgba(255, 255, 255, .10);
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--d4-txt);
+  background: var(--d4-bg);
+  font-size: 16px;
+}
+
+/* ─────────────── هدر کم‌ارتفاع ─────────────── */
+.ez-design4 .d4-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 56px;
+  padding: 0 18px;
+  background: var(--d4-panel);
+  border-bottom: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-brand { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
+.ez-design4 .d4-brand-ic {
+  width: 34px; height: 34px; flex: none; border-radius: 9px;
+  display: grid; place-items: center; color: var(--d4-primary);
+  background: rgba(56, 189, 248, .12); border: 1px solid rgba(56, 189, 248, .30);
+}
+.ez-design4 .d4-brand-ic svg { width: 20px; height: 20px; }
+.ez-design4 .d4-brand b { font-size: clamp(1rem, 1.3vw, 1.15rem); font-weight: 800; color: var(--d4-txt); }
+.ez-design4 .d4-sys {
+  margin-inline-start: auto;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 13px; border-radius: 999px; white-space: nowrap;
+  font-size: .8rem; font-weight: 700; color: var(--d4-txt2);
+  background: rgba(255, 255, 255, .035); border: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-sys i { width: 8px; height: 8px; border-radius: 50%; background: #64748b; flex: none; }
+.ez-design4 .d4-sys.on { color: #6ee7b7; background: rgba(16, 185, 129, .10); border-color: rgba(16, 185, 129, .42); }
+.ez-design4 .d4-sys.on i { background: var(--d4-ok); box-shadow: 0 0 0 4px rgba(16, 185, 129, .15); }
+.ez-design4 .d4-sys.off { color: #fca5a5; background: rgba(239, 68, 68, .10); border-color: rgba(239, 68, 68, .40); }
+.ez-design4 .d4-sys.off i { background: var(--d4-bad); }
+.ez-design4 .d4-clock {
+  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+  font-size: .8rem; color: var(--d4-txt2); font-weight: 600;
+}
+.ez-design4 .d4-clock b { color: var(--d4-txt); font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ez-design4 .d4-vsep { width: 1px; height: 16px; background: var(--d4-line); }
+.ez-design4 .d4-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.ez-design4 .d4-notif { position: relative; }
+.ez-design4 .d4-iconbtn {
+  position: relative; width: 38px; height: 38px; display: grid; place-items: center;
+  border-radius: 10px; cursor: pointer; color: var(--d4-txt2);
+  background: rgba(255, 255, 255, .04); border: 1px solid var(--d4-line);
+  transition: background .18s, color .18s, border-color .18s;
+}
+.ez-design4 .d4-iconbtn:hover { color: var(--d4-txt); background: rgba(56, 189, 248, .12); border-color: rgba(56, 189, 248, .38); }
+.ez-design4 .d4-iconbtn svg { width: 19px; height: 19px; }
+.ez-design4 .d4-badge {
+  position: absolute; top: -5px; inset-inline-end: -5px;
+  min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px;
+  display: grid; place-items: center; font-size: .66rem; font-weight: 800;
+  color: #fff; background: var(--d4-bad); border: 2px solid var(--d4-panel);
+}
+.ez-design4 .d4-badge.hidden { display: none !important; }
+.ez-design4 .d4-notif-list {
+  position: absolute; top: calc(100% + 8px); inset-inline-end: 0; z-index: 50;
+  width: 280px; max-height: 280px; overflow: auto; padding: 6px;
+  display: flex; flex-direction: column; gap: 4px;
+  background: #0C1B31; border: 1px solid rgba(56, 189, 248, .30);
+  border-radius: 12px; box-shadow: 0 18px 40px rgba(0, 0, 0, .5);
+}
+.ez-design4 .d4-notif-list.hidden { display: none !important; }
+.ez-design4 .d4-notif-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 8px;
+  background: rgba(255, 255, 255, .03); font-size: .78rem; color: var(--d4-txt);
+}
+.ez-design4 .d4-notif-item b { font-weight: 700; white-space: nowrap; }
+.ez-design4 .d4-notif-item small { margin-inline-start: auto; color: var(--d4-txt2); font-size: .7rem; white-space: nowrap; }
+.ez-design4 .d4-notif-empty { padding: 14px 8px; text-align: center; color: var(--d4-txt2); font-size: .8rem; }
+
+/* ─────────────── بدنهٔ اصلی ─────────────── */
+.ez-design4 .d4-main {
+  flex: 1 1 auto; min-height: 0; min-width: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) clamp(190px, 25vh, 250px);
+  gap: 12px;
+  padding: 12px 16px 14px;
+  overflow: hidden;
+}
+.ez-design4 .d4-barrier { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ez-design4 .d4-barrier:empty { display: none; }
+.ez-design4 .d4-barrier .ez-brow {
+  background: var(--d4-panel); border: 1px solid var(--d4-line); color: var(--d4-txt2);
+}
+.ez-design4 .d4-barrier .ez-brow b { color: var(--d4-txt); }
+
+/* ─────────────── دو پنل مستقل دوربین (اول چپ، دوم راست) ─────────────── */
+.ez-design4 .d4-cams {
+  min-width: 0; min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  direction: ltr; /* ستون ۱ = چپ = دوربین اول، ستون ۲ = راست = دوربین دوم */
+}
+.ez-design4 .d4-cam {
+  direction: rtl;
+  position: relative; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border-radius: 16px;
+  background: var(--d4-panel);
+  border: 1px solid var(--d4-line);
+  overflow: hidden;
+}
+html[dir="ltr"] .ez-design4 .d4-cam { direction: ltr; }
+.ez-design4 .d4-cam[data-status="1"] { border-color: rgba(16, 185, 129, .55); }
+.ez-design4 .d4-cam[data-status="0"] { border-color: rgba(239, 68, 68, .55); }
+.ez-design4 .d4-cam[data-status="2"] { border-color: rgba(245, 158, 11, .55); }
+.ez-design4 .d4-cam-head { display: flex; align-items: center; gap: 8px; flex: none; min-height: 32px; }
+.ez-design4 .d4-cam-ic {
+  width: 30px; height: 30px; flex: none; border-radius: 8px;
+  display: grid; place-items: center; color: var(--d4-primary);
+  background: rgba(56, 189, 248, .12); border: 1px solid rgba(56, 189, 248, .28);
+}
+.ez-design4 .d4-cam-ic svg { width: 17px; height: 17px; }
+.ez-design4 .d4-cam-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ez-design4 .d4-cam-title b { font-size: clamp(.92rem, 1.15vw, 1.05rem); font-weight: 800; color: var(--d4-txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ez-design4 .d4-cam-num { font-size: .68rem; font-weight: 700; color: var(--d4-txt2); letter-spacing: .4px; }
+.ez-design4 .d4-online {
+  margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+  font-size: .74rem; font-weight: 700; color: var(--d4-txt2);
+  background: rgba(255, 255, 255, .035); border: 1px solid var(--d4-line);
+  transition: color .25s, background .25s, border-color .25s;
+}
+.ez-design4 .d4-online i { width: 7px; height: 7px; border-radius: 50%; background: #64748b; flex: none; }
+.ez-design4 .d4-online.on { color: #6ee7b7; background: rgba(16, 185, 129, .10); border-color: rgba(16, 185, 129, .42); }
+.ez-design4 .d4-online.on i { background: var(--d4-ok); box-shadow: 0 0 0 3px rgba(16, 185, 129, .16); }
+
+/* تصویر زندهٔ دوربین: بزرگ‌ترین بخش صفحه، نسبت 16:9 */
+.ez-design4 .d4-slot {
+  position: relative; flex: 1 1 auto; min-height: 0;
+  border-radius: 12px; overflow: hidden; background: #050d1a;
+  border: 1px solid rgba(56, 189, 248, .16);
+}
+.ez-design4 .d4-slot .ez-tile {
+  position: absolute !important; inset: 0 !important;
+  display: block !important; width: 100%; height: 100%; min-height: 0; flex: none;
+  border: none !important; border-radius: 0 !important; box-shadow: none !important;
+  background: #050d1a !important; overflow: hidden;
+}
+.ez-design4 .d4-slot .ez-tile.hidden { display: block !important; }
+.ez-design4 .d4-slot .ez-video {
+  position: absolute; inset: 0;
+  background: radial-gradient(60% 50% at 50% 45%, rgba(56, 189, 248, .08), transparent 70%), #050d1a;
+}
+.ez-design4 .d4-slot .ez-video video,
+.ez-design4 .d4-slot .ez-video img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center; display: block;
+}
+.ez-design4 .d4-slot .ez-live,
+.ez-design4 .d4-slot .ez-tile-last,
+.ez-design4 .d4-slot .ez-res { display: none !important; }
+.ez-design4 .d4-slot .ez-ph {
+  background: transparent; color: var(--d4-txt2); font-size: .88rem;
+}
+.ez-design4 .d4-slot .ez-ph-ic {
+  background: rgba(255, 255, 255, .04); border-color: var(--d4-line);
+  color: var(--d4-txt2); width: 48px; height: 48px; font-size: 22px;
+}
+.ez-design4 .d4-slot .ez-cam-problem {
+  position: absolute; top: 8px; inset-inline: 8px; z-index: 6; max-width: none;
+  padding: 8px 11px; border-radius: 10px; font-size: .78rem; line-height: 1.8;
+  background: rgba(58, 8, 18, .94); border: 1px solid rgba(239, 68, 68, .5); color: #fecdd3;
+}
+.ez-design4 .d4-slot .ez-boxes { z-index: 4; }
+
+/* ردیف کنترل دوربین واقعی (انتخاب/شروع/توقف) */
+.ez-design4 .d4-ctl { position: relative; z-index: 1; flex: none; min-height: 0; }
+.ez-design4 .d4-ctl:empty { display: none; }
+.ez-design4 .d4-ctl .ez-ctl-group {
+  display: flex !important; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.ez-design4 .d4-ctl .ez-ctl-title,
+.ez-design4 .d4-ctl #ezAddCam2 { display: none !important; }
+.ez-design4 .d4-ctl .ez-select {
+  flex: 1 1 120px; min-width: 0; max-width: none; height: 32px; min-height: 32px;
+  padding: 0 8px; border-radius: 8px; font: inherit; font-size: .76rem;
+  color: var(--d4-txt); background: var(--d4-panel-2); border: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-ctl .btn {
+  min-height: 32px; height: 32px; padding: 0 11px; border-radius: 8px; flex: none;
+  font: inherit; font-size: .76rem; font-weight: 700; cursor: pointer;
+}
+.ez-design4 .d4-ctl .btn.primary {
+  color: #06202e; border: 1px solid transparent;
+  background: var(--d4-primary);
+}
+.ez-design4 .d4-ctl .btn.ghost,
+.ez-design4 .d4-ctl .btn:not(.primary):not(.ghost) {
+  color: var(--d4-txt); background: rgba(255, 255, 255, .05); border: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-ctl .btn:disabled { opacity: .42; cursor: not-allowed; }
+.ez-design4 .d4-ctl .ez-ctl-x {
+  width: 30px; height: 30px; flex: none; border-radius: 8px; cursor: pointer;
+  color: #fca5a5; background: rgba(239, 68, 68, .10); border: 1px solid rgba(239, 68, 68, .30);
+}
+
+/* ─────────────── کارت شناسایی اختصاصی هر دوربین ─────────────── */
+.ez-design4 .d4-idwrap { flex: none; min-width: 0; }
+.ez-design4 .d4-id {
+  display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 10px; align-items: center;
+  min-height: 92px; padding: 9px 10px; border-radius: 12px;
+  background: var(--d4-panel-2); border: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-id-photo {
+  width: 68px; height: 78px; border-radius: 9px; overflow: hidden;
+  display: grid; place-items: center;
+  background: #16294a; border: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-id-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ez-design4 .d4-id-photo.noimg { color: var(--d4-txt2); }
+.ez-design4 .d4-id-photo.noimg svg { width: 30px; height: 30px; }
+.ez-design4 .d4-id-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ez-design4 .d4-id-row1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ez-design4 .d4-id-name {
+  min-width: 0; font-size: clamp(.86rem, 1.05vw, 1rem); font-weight: 800; color: var(--d4-txt);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ez-design4 .d4-id-row1 .d4-status { margin-inline-start: auto; flex: none; }
+.ez-design4 .d4-id-plate {
+  display: flex; align-items: center; min-height: 38px; overflow: hidden;
+}
+.ez-design4 .d4-id-plate .plate-widget { --pw-fs: clamp(15px, 1.4vw, 21px); border-radius: 7px; max-width: 100%; animation: none; }
+.ez-design4 .d4-id-plate-empty { font-size: .8rem; font-weight: 600; color: var(--d4-txt2); }
+.ez-design4 .d4-id-meta { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.ez-design4 .d4-id-meta span { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
+.ez-design4 .d4-id-meta small { font-size: .66rem; color: var(--d4-txt2); font-weight: 600; }
+.ez-design4 .d4-id-meta b { font-size: .76rem; color: var(--d4-txt); font-weight: 700; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+
+/* نشان وضعیت: مجاز/غیرمجاز/ثبت‌نشده */
+.ez-design4 .d4-status {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 9px; border-radius: 999px;
+  font-size: .7rem; font-weight: 800; border: 1px solid; white-space: nowrap;
+}
+.ez-design4 .d4-status.ok { color: #6ee7b7; border-color: rgba(16, 185, 129, .55); background: rgba(16, 185, 129, .12); }
+.ez-design4 .d4-status.bad { color: #fca5a5; border-color: rgba(239, 68, 68, .55); background: rgba(239, 68, 68, .12); }
+.ez-design4 .d4-status.warn { color: #fcd34d; border-color: rgba(245, 158, 11, .55); background: rgba(245, 158, 11, .12); }
+.ez-design4 .d4-status.idle { color: var(--d4-txt2); border-color: var(--d4-line); background: rgba(255, 255, 255, .03); }
+
+/* ─────────────── ردیف پایین: تاریخچه + کارت آمار ─────────────── */
+.ez-design4 .d4-bottom {
+  min-width: 0; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 330px);
+  gap: 12px; align-items: stretch;
+}
+.ez-design4 .d4-hist {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 12px; border-radius: 14px; overflow: hidden;
+  background: var(--d4-panel); border: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-hhead { display: flex; align-items: center; gap: 8px; flex: none; min-height: 26px; }
+.ez-design4 .d4-hhead h3 { margin: 0; font-size: .95rem; font-weight: 800; color: var(--d4-txt); white-space: nowrap; }
+.ez-design4 .d4-search {
+  margin-inline-start: auto; display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  background: rgba(56, 189, 248, .10); border: 1px solid rgba(56, 189, 248, .28);
+  color: #bae6fd; font: inherit; font-size: .72rem; font-weight: 600; white-space: nowrap;
+}
+.ez-design4 .d4-search:hover { background: rgba(56, 189, 248, .18); border-color: rgba(56, 189, 248, .5); }
+.ez-design4 .d4-search svg { width: 13px; height: 13px; }
+.ez-design4 .d4-twrap {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  scrollbar-width: thin; scrollbar-color: rgba(56, 189, 248, .3) transparent;
+}
+.ez-design4 .d4-twrap::-webkit-scrollbar { width: 6px; height: 6px; }
+.ez-design4 .d4-twrap::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, .28); border-radius: 999px; }
+.ez-design4 .d4-table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+.ez-design4 .d4-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: #0C1B31; color: var(--d4-txt2);
+  font-size: .7rem; font-weight: 700; padding: 6px 7px; text-align: start;
+  white-space: nowrap; border-bottom: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-table tbody td {
+  padding: 5px 7px; vertical-align: middle; text-align: start; white-space: nowrap;
+  color: var(--d4-txt); border-bottom: 1px solid rgba(56, 189, 248, .08);
+}
+.ez-design4 .d4-table tbody tr:hover td { background: rgba(56, 189, 248, .06); }
+.ez-design4 .d4-table .d4-empty { text-align: center; color: var(--d4-txt2); padding: 18px 8px; }
+.ez-design4 .d4-td-plate { font-weight: 800; letter-spacing: .2px; }
+.ez-design4 .d4-td-time { color: var(--d4-txt2); font-variant-numeric: tabular-nums; }
+.ez-design4 .d4-td-owner { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.ez-design4 .d4-td-thumb button {
+  display: block; width: 50px; height: 30px; padding: 0; overflow: hidden;
+  border-radius: 6px; border: 1px solid var(--d4-line); background: #081426; cursor: zoom-in;
+}
+.ez-design4 .d4-td-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ez-design4 .d4-noimg-cell { color: var(--d4-txt2); }
+.ez-design4 .d4-camtag {
+  display: inline-grid; place-items: center; width: 18px; height: 18px;
+  border-radius: 5px; font-size: .66rem; font-weight: 800; vertical-align: middle;
+}
+.ez-design4 .d4-camtag-a { color: #bae6fd; background: rgba(56, 189, 248, .16); border: 1px solid rgba(56, 189, 248, .38); }
+.ez-design4 .d4-camtag-b { color: #ddd6fe; background: rgba(139, 92, 246, .16); border: 1px solid rgba(139, 92, 246, .38); }
+.ez-design4 .d4-dir {
+  display: inline-block; padding: 1px 8px; border-radius: 999px;
+  font-size: .68rem; font-weight: 700; border: 1px solid;
+}
+.ez-design4 .d4-dir.in { color: #6ee7b7; border-color: rgba(16, 185, 129, .45); background: rgba(16, 185, 129, .08); }
+.ez-design4 .d4-dir.out { color: #7dd3fc; border-color: rgba(56, 189, 248, .45); background: rgba(56, 189, 248, .08); }
+
+/* کارت آمار جمع‌وجور با ۶ شاخص واقعی */
+.ez-design4 .d4-stats {
+  min-width: 0; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px; align-content: stretch;
+}
+.ez-design4 .d4-stat {
+  min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  gap: 2px; padding: 7px 10px; border-radius: 10px; overflow: hidden;
+  background: var(--d4-panel); border: 1px solid var(--d4-line);
+}
+.ez-design4 .d4-stat small { font-size: .66rem; font-weight: 600; color: var(--d4-txt2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ez-design4 .d4-stat b { font-size: clamp(1rem, 1.45vw, 1.3rem); font-weight: 800; color: var(--d4-txt); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ez-design4 .d4-stat.ok b { color: #6ee7b7; }
+.ez-design4 .d4-stat.bad b { color: #fca5a5; }
+.ez-design4 .d4-stat.warn b { color: #fcd34d; }
+.ez-design4 .d4-stat.c1 b { color: var(--d4-primary); }
+.ez-design4 .d4-stat.c2 b { color: #c4b5fd; }
+
+/* ─────────────── واکنش‌گرا ─────────────── */
+@media (max-width: 1280px) {
+  .ez-design4 .d4-top { gap: 10px; padding: 0 12px; }
+  .ez-design4 .d4-bottom { grid-template-columns: minmax(0, 1fr) 250px; }
+  .ez-design4 .d4-id { grid-template-columns: 58px minmax(0, 1fr); }
+  .ez-design4 .d4-id-photo { width: 58px; height: 68px; }
+  .ez-design4 .d4-id-meta { gap: 8px; }
+}
+@media (max-width: 1024px) {
+  body.simple.ez-design4 { height: auto; min-height: 100dvh; overflow: auto; }
+  .ez-design4 .d4-wrap { height: auto; min-height: 100dvh; overflow: visible; }
+  .ez-design4 .d4-top { height: auto; min-height: 52px; flex-wrap: wrap; padding: 6px 12px; }
+  .ez-design4 .d4-sys { margin-inline-start: auto; }
+  .ez-design4 .d4-main { grid-template-rows: auto auto auto; overflow: visible; padding: 10px 10px 14px; }
+  .ez-design4 .d4-cams { grid-template-columns: minmax(0, 1fr); }
+  .ez-design4 .d4-slot { flex: none; aspect-ratio: 16 / 9; min-height: 0; }
+  .ez-design4 .d4-bottom { grid-template-columns: minmax(0, 1fr); }
+  .ez-design4 .d4-hist { max-height: 320px; }
+  .ez-design4 .d4-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .ez-design4 .d4-clock #d4Date { display: none; }
+  .ez-design4 .d4-brand b { font-size: .95rem; }
+  .ez-design4 .d4-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ez-design4 .d4-id { grid-template-columns: 52px minmax(0, 1fr); }
+  .ez-design4 .d4-id-photo { width: 52px; height: 62px; }
+  .ez-design4 .d4-search span { display: none; }
+  .ez-design4 .d4-td-owner { max-width: 90px; }
+}
