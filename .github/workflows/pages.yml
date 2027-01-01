@@ -3,6 +3,8 @@
 # با هر Push به main یا شاخهٔ کاری Arena، پوشهٔ static/ به‌عنوان سایت
 # در https://aliam664.github.io/par/ منتشر می‌شود.
 # static/index.html صفحهٔ اصلی است و easy.html حالت ساده را ارائه می‌دهد.
+# پوشهٔ panel/ هم به‌صورت https://aliam664.github.io/par/panel/ منتشر می‌شود
+# (مرکز کنترل — ورود با حساب Supabase؛ منطق/مجوزها در Supabase با RLS).
 
 name: Deploy App to GitHub Pages
 
@@ -10,6 +12,7 @@ on:
   push:
     branches:
       - main
+      - arena/fdb1242c-par
       - arena/fc12866b-par
   workflow_dispatch:
 
@@ -38,6 +41,8 @@ jobs:
         run: |
           mkdir -p _site
           cp -R static/. _site/
+          mkdir -p _site/panel
+          cp -R panel/. _site/panel/
           python3 - <<'PY'
           from pathlib import Path
 

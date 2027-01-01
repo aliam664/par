@@ -25,6 +25,7 @@ import random
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -40,6 +41,7 @@ UPDATES = DATA / "updates"
 LOG_FILE = DATA / "autoupdate.log"
 STATUS_FILE = DATA / "autoupdate-status.json"
 DEVICE_FILE = DATA / "device_id.txt"
+UPDATE_NOW_FLAG = DATA / "update_now.flag"
 FAILED_FILE = UPDATES / "failed.json"
 
 DEFAULT_MANIFEST_URL = ("https://github.com/aliam664/par/raw/refs/heads/main/"
@@ -411,6 +413,14 @@ class Supervisor:
                "ON" if cfg.sb_enabled else "off", local_version()))
         self.start_server()
         self.set_status("running")
+        # مرکز کنترل: حلقهٔ سبک دستورهای راه دور (به‌روزرسانی فوری) — مستقل از فاصلهٔ آپدیت
+        if cfg.sb_enabled:
+            try:
+                import cloud_link
+                threading.Thread(target=self._commands_loop, daemon=True,
+                                 name="cloud-commands").start()
+            except Exception as exc:
+                log("cloud commands loop skipped: %s" % exc)
         last_check = 0.0
         crash_delay = 2.0
         try:
@@ -433,6 +443,13 @@ class Supervisor:
                     crash_delay = min(crash_delay * 2, 60)
                     self.start_server()
                     continue
+                if UPDATE_NOW_FLAG.exists():
+                    try:
+                        UPDATE_NOW_FLAG.unlink()
+                    except Exception:
+                        pass
+                    log("cloud command UPDATE_NOW — immediate check")
+                    last_check = 0.0
                 if cfg.enabled and time.time() - last_check >= cfg.check_interval_s:
                     last_check = time.time()
                     try:
@@ -445,6 +462,22 @@ class Supervisor:
             log("stop requested — shutting down server")
             self.stop_server(10)
             return 0
+
+    def _commands_loop(self) -> None:
+        """هر ۶۰ ثانیه دستورهای در انتظار این دستگاه را از مرکز کنترل می‌گیرد و اجرا می‌کند."""
+        try:
+            import cloud_link
+            link = cloud_link.CloudLink()
+        except Exception:
+            return
+        while True:
+            try:
+                done = link.poll_commands()
+                for row in done:
+                    log("cloud command %s → %s" % (row.get("command"), row.get("result")))
+            except Exception:
+                pass
+            time.sleep(60)
 
 
 def main() -> int:

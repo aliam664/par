@@ -2,5 +2,8 @@
   "enabled": false,
   "supabase_url": "",
   "supabase_anon_key": "",
-  "table_prefix": "lpr_"
+  "table_prefix": "lpr_",
+  "grace_hours": 72,
+  "unregistered": "allow",
+  "events_share": true
 }

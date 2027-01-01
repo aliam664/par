@@ -37,7 +37,7 @@ from typing import Any, Optional, Union, List, Dict, Tuple, Set
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -49,7 +49,7 @@ from engine import AccessEngine, delivery_bridge
 from lpr_core import PlateReader, PlateResult, fa_digits, parse_canonical, canonical_from_parts, THREADS, _iou
 from lpr_v26 import YOLO26Reader
 
-APP_VERSION = "1.26.2"
+APP_VERSION = "1.26.3"
 from plate_rules import check as check_plate
 import archive as archive_mod
 from vehicle_stats import VehicleStatsService
@@ -68,6 +68,48 @@ for p in (FRAMES, PHOTOS):
     p.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="سامانه هوشمند کنترل تردد پارکینگ", version="1.0")
+
+# ── پیوند ابری (مرکز کنترل) — قفل از راه دور + رخدادها ──────────────────────
+from cloud_link import CloudLink, LockState  # noqa: E402
+
+cloud = CloudLink()
+
+
+def _barrier_apply_enabled(enabled: bool) -> None:
+    """راهبند را در سطح مدیر روشن/خاموش می‌کند (قفل ابری)."""
+    with barrier_mgr._lock:
+        barrier_mgr._enabled = bool(enabled)
+        if not enabled:
+            ctls = list(barrier_mgr._controllers.values())
+            barrier_mgr._controllers = {}
+            barrier_mgr._by_camera = {}
+        else:
+            ctls = []
+    for ctl in ctls:
+        try:
+            ctl.shutdown()
+        except Exception:
+            pass
+    if enabled:
+        try:
+            barrier_mgr.apply_settings()
+        except Exception:
+            pass
+
+
+LOCK_PAGE_HTML = """<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>سامانه بسته است</title>
+<style>body{font-family:Tahoma,sans-serif;background:#111827;color:#f9fafb;display:flex;
+align-items:center;justify-content:center;min-height:100vh;margin:0}div{max-width:520px;padding:2rem;
+text-align:center;border:1px solid #374151;border-radius:16px;background:#1f2937}
+h1{font-size:1.4rem;margin:0 0 1rem}p{line-height:1.9;color:#d1d5db;margin:.4rem 0}
+code{direction:ltr;display:inline-block;background:#111827;padding:.2rem .6rem;border-radius:8px;color:#93c5fd}</style>
+</head><body><div><h1>🔒 سامانه از مرکز کنترل بسته شده است</h1>
+<p>دسترسی به این نصب موقتاً بسته شده؛ برای باز شدن با مدیر سامانه تماس بگیرید.</p>
+<p id="msg">__NOTE__</p><p>کد دستگاه: <code>__DID__</code></p>
+<script>setInterval(function(){fetch('/api/lock-status',{cache:'no-store'}).then(function(r){return r.json()})
+.then(function(j){if(j&&j.locked===false)location.reload()}).catch(function(){})},15000);</script>
+</div></body></html>"""
 
 DB_PATH = os.environ.get("PARKING_DB", str(ROOT / "data" / "parking.db"))
 db = DB(DB_PATH)
@@ -630,6 +672,12 @@ def _run_pipeline_inner(img: np.ndarray, session: str, camera: str, commit: bool
         barrier_mgr.on_decision(camera_id, d.direction, d.status == 1, read.key, status=d.status)
     except Exception:
         pass          # راهبند هرگز پاسخ تشخیص را نمی‌شکند
+    try:
+        # v1.26.3: خلاصهٔ رخداد برای مرکز کنترل (جست‌وجوی پلاک بین دستگاه‌ها) — فقط اگر cloud.json فعال باشد
+        cloud.submit_event(read.key, read.plate, d.status,
+                           direction=d.direction or "", camera=camera)
+    except Exception:
+        pass
     if single:
         out["single_frame"] = True
     elif primary_voter is not None:
@@ -662,6 +710,15 @@ def _startup():
             print("[startup] settings healed:", ", ".join(f"{k}={v}" for k, v in fixed.items()))
     except Exception as e:  # never block startup on a settings repair
         print("[startup] settings heal skipped:", e)
+    # مرکز کنترل: اولین ارزیابی سیاست، بعد شروع حلقهٔ پس‌زمینه؛ اگر بسته بود، راهبند از ابتدا خاموش
+    try:
+        st = cloud.refresh_policy()
+        cloud.start_background()
+        threading.Thread(target=_cloud_enforcer, daemon=True, name="cloud-enforcer").start()
+        if cloud.enabled:
+            print("[startup] cloud control:", "LOCKED (%s)" % st.reason if st.locked else "unlocked")
+    except Exception as e:
+        print("[startup] cloud control skipped:", e)
     cam_mgr.autostart()
     try:
         barrier_mgr.apply_settings()
@@ -677,6 +734,46 @@ def _shutdown():
         pass
     if cam_mgr:
         cam_mgr.stop_all()
+    try:
+        cloud.stop_background()
+        cloud.flush_events()
+    except Exception:
+        pass
+
+
+# ── قفل ابری: میان‌افزار + وضعیت برای صفحهٔ قفل ──────────────────────────────
+_LOCK_BYPASS = ("/api/health", "/api/lock-status")
+
+
+@app.get("/api/lock-status")
+def lock_status():
+    st = cloud.state()
+    return {"locked": bool(cloud.locked), "reason": st.reason, "note": st.note,
+            "device_id": cloud.device_id, "cloud_enabled": bool(cloud.enabled)}
+
+
+@app.middleware("http")
+async def _cloud_lock_middleware(request, call_next):
+    if cloud.locked and request.url.path not in _LOCK_BYPASS:
+        html = LOCK_PAGE_HTML.replace("__NOTE__", cloud.state().note or "بدون توضیح")
+        html = html.replace("__DID__", cloud.device_id)
+        return HTMLResponse(html, status_code=503,
+                            headers={"Cache-Control": "no-store"})
+    return await call_next(request)
+
+
+def _cloud_enforcer() -> None:
+    """گذارهای قفل/آزاد را به راهبند اعمال می‌کند (خاموش هنگام قفل، بازسازی هنگام آزاد)."""
+    last: Optional[bool] = None
+    while True:
+        try:
+            locked = bool(cloud.locked)
+            if last is None or locked != last:
+                _barrier_apply_enabled(not locked)
+                last = locked
+        except Exception:
+            pass
+        time.sleep(20)
 
 
 # --------------------------------------------------------------------------- #
